@@ -11,7 +11,6 @@ from clean_room_agent.db.queries import (
     insert_symbol,
     upsert_co_change,
     upsert_file,
-    upsert_file_metadata,
     upsert_repo,
 )
 from clean_room_agent.query.api import KnowledgeBase
@@ -166,19 +165,14 @@ class TestExpandScope:
         results = expand_scope(task, kb, repo_id)
         assert results == []
 
-    def test_tier_4_metadata_match(self, populated_kb):
+    def test_metadata_only_keywords_do_not_expand_scope(self, populated_kb):
         kb, repo_id, fids = populated_kb
-        # Add metadata
-        upsert_file_metadata(kb._conn, fids["utils"], concepts='["authentication", "helper"]')
-        kb._conn.commit()
-
         task = TaskQuery(
-            raw_task="fix auth", task_id="t1", mode="plan", repo_id=repo_id,
+            raw_task="authentication helper", task_id="t1", mode="plan", repo_id=repo_id,
             seed_file_ids=[], keywords=["authentication"],
         )
         results = expand_scope(task, kb, repo_id)
-        tier4 = [sf for sf in results if sf.tier == 4]
-        assert len(tier4) >= 1
+        assert results == []
 
 
 def _binary_scope_llm(path_verdicts):
@@ -289,24 +283,15 @@ class TestR6OrderedCaps:
         # With max_deps=1, only the most connected dep should survive
         assert len(tier2) <= 1
 
-    def test_keywords_ordered_by_length(self, populated_kb):
-        """R6b: Keywords sorted by length (specificity) before capping."""
+    def test_no_tier_4_candidates(self, populated_kb):
+        """Scope no longer performs Tier 4 metadata expansion."""
         kb, repo_id, fids = populated_kb
-        # Add metadata for both keywords
-        upsert_file_metadata(kb._conn, fids["utils"], concepts='["authentication_handler"]')
-        upsert_file_metadata(kb._conn, fids["config"], concepts='["auth"]')
-        kb._conn.commit()
-
         task = TaskQuery(
-            raw_task="fix auth", task_id="t1", mode="plan", repo_id=repo_id,
-            seed_file_ids=[], keywords=["auth", "authentication_handler"],
+            raw_task="auth", task_id="t1", mode="plan", repo_id=repo_id,
+            seed_file_ids=[fids["auth"]], keywords=["authentication_handler"],
         )
         results = expand_scope(task, kb, repo_id)
-        tier4 = [sf for sf in results if sf.tier == 4]
-        # Metadata search with "auth" matches config ("auth") and utils ("authentication_handler")
-        assert len(tier4) >= 1, "Expected tier 4 metadata matches"
-        tier4_ids = {sf.file_id for sf in tier4}
-        assert tier4_ids <= {fids["utils"], fids["config"]}
+        assert all(sf.tier in (1, 2, 3) for sf in results)
 
 
 class TestParseJsonResponse:
@@ -315,8 +300,8 @@ class TestParseJsonResponse:
         assert result == [{"path": "a.py"}]
 
     def test_fenced_json(self):
-        result = parse_json_response('```json\n[{"path": "a.py"}]\n```')
-        assert result == [{"path": "a.py"}]
+        with pytest.raises(ValueError, match="code fences are not allowed"):
+            parse_json_response('```json\n[{"path": "a.py"}]\n```')
 
     def test_invalid_json(self):
         with pytest.raises(ValueError, match="Failed to parse"):

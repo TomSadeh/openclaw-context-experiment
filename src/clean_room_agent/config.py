@@ -1,9 +1,11 @@
 """TOML config loader and validation."""
 
+import logging
 import tomllib
 from pathlib import Path
 
 _DEFAULT_CODING_STYLE = "development"
+logger = logging.getLogger(__name__)
 
 
 def load_config(repo_path: Path) -> dict | None:
@@ -106,7 +108,7 @@ def create_default_config(repo_path: Path) -> Path:
         'reserved_tokens = 4096\n'
         '\n'
         '[stages]\n'
-        'default = "scope,precision"\n'
+        'default = "kb_retrieval,scope,precision"\n'
         '\n'
         '[testing]\n'
         'test_command = "pytest tests/"\n'
@@ -132,11 +134,17 @@ def create_default_config(repo_path: Path) -> Path:
         '# [retrieval]\n'
         '# max_deps = 30\n'
         '# max_co_changes = 20\n'
-        '# max_metadata = 20\n'
-        '# max_keywords = 5\n'
         '# max_symbol_matches = 10\n'
         '# max_callees = 5\n'
         '# max_callers = 5\n'
+        '# max_candidate_pairs = 50\n'
+        '# min_composite_score = 0.3\n'
+        '# max_group_size = 8\n'
+        '# max_kb_candidates = 30\n'
+        '# max_kb_domains = 4\n'
+        '# max_kb_functions = 8\n'
+        '# max_kb_headers = 4\n'
+        '# max_kb_keywords = 8\n'
         '\n'
         '# [indexer]\n'
         '# max_file_size = 1048576\n'
@@ -145,6 +153,7 @@ def create_default_config(repo_path: Path) -> Path:
         '# max_commits = 500\n'
         '# library_sources = ["auto"]\n'
         '# library_paths = []\n'
+        '# library_skip_dirs = ["tests", "test", "_vendor", "examples", "docs", "__pycache__", ".git"]\n'
         '# library_max_file_size = 524288\n'
         '\n'
         '[environment]\n'
@@ -162,9 +171,17 @@ def require_environment_config(config: dict | None) -> dict:
     from clean_room_agent.environment import CODING_STYLES
 
     if config is None:
+        logger.info(
+            "Environment config missing (no config loaded); defaulting coding_style to %s",
+            _DEFAULT_CODING_STYLE,
+        )
         return {"coding_style": _DEFAULT_CODING_STYLE}
     section = config.get("environment")
     if section is None:
+        logger.info(
+            "Environment section missing; defaulting coding_style to %s",
+            _DEFAULT_CODING_STYLE,
+        )
         return {"coding_style": _DEFAULT_CODING_STYLE}
     try:
         coding_style = section["coding_style"]

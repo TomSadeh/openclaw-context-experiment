@@ -1,4 +1,4 @@
-"""Scope stage: tiered expansion + binary LLM judgment."""
+"""Scope stage: project-file expansion + binary LLM judgment."""
 
 import logging
 from typing import NamedTuple
@@ -14,8 +14,6 @@ logger = logging.getLogger(__name__)
 # Per-tier caps to avoid explosion
 MAX_DEPS = 30
 MAX_CO_CHANGES = 20
-MAX_METADATA = 20
-MAX_KEYWORDS = 5
 
 class ScopeCandidate(NamedTuple):
     """A candidate file for scope expansion with its sort score."""
@@ -53,12 +51,10 @@ def expand_scope(
     *,
     max_deps: int = MAX_DEPS,
     max_co_changes: int = MAX_CO_CHANGES,
-    max_metadata: int = MAX_METADATA,
-    max_keywords: int = MAX_KEYWORDS,
 ) -> list[ScopedFile]:
-    """Deterministic tiered expansion from seeds.
+    """Deterministic tiered expansion from project-file seeds.
 
-    Tiers: 0=plan, 1=seed, 2=dep, 3=co-change, 4=metadata.
+    Tiers: 0=plan, 1=seed, 2=dep, 3=co-change.
     Lower tier wins on dedup.
     """
     seen: dict[int, ScopedFile] = {}
@@ -127,8 +123,16 @@ def expand_scope(
                     f"imports {fid}", seed_conns))
 
     # R6: dedup by file_id (highest score wins), sort descending, then cap
-    for c in _dedup_by_score(dep_candidates)[:max_deps]:
+    dep_ranked = _dedup_by_score(dep_candidates)
+    dep_kept = dep_ranked[:max_deps]
+    dep_dropped = dep_ranked[max_deps:]
+    for c in dep_kept:
         _add(c.file_id, c.path, c.language, 2, c.reason)
+    if dep_dropped:
+        logger.info(
+            "Scope tier 2 dropped candidates beyond cap: %s",
+            [(c.path, c.score, c.reason) for c in dep_dropped],
+        )
 
     # Tier 3: co-change neighbors — R6: collect globally, sort by count, then cap
     co_candidates: list[ScopeCandidate] = []
@@ -144,31 +148,16 @@ def expand_scope(
                 ))
 
     # R6: dedup by file_id (highest score wins), sort descending, then cap
-    for c in _dedup_by_score(co_candidates)[:max_co_changes]:
+    co_ranked = _dedup_by_score(co_candidates)
+    co_kept = co_ranked[:max_co_changes]
+    co_dropped = co_ranked[max_co_changes:]
+    for c in co_kept:
         _add(c.file_id, c.path, c.language, 3, c.reason)
-
-    # Tier 4: metadata search (enrichment)
-    if task.keywords:
-        # R6b: order keywords by length (longer = more specific) before capping
-        ordered_keywords = sorted(task.keywords, key=len, reverse=True)[:max_keywords]
-        meta_candidates: list[ScopeCandidate] = []
-        for kw_idx, kw in enumerate(ordered_keywords):
-            matches = kb.search_files_by_metadata(repo_id, concepts=kw)
-            if not matches:
-                continue
-            for f in matches:
-                if f.id not in seen:
-                    # R6b: specificity = keyword length + position priority (earlier = more specific)
-                    specificity = len(kw) * 10 + (len(ordered_keywords) - kw_idx)
-                    meta_candidates.append(ScopeCandidate(
-                        f.id, f.path, f.language, f"metadata match: {kw}", specificity))
-
-        # R6: dedup by file_id (highest score wins), sort descending, then cap
-        for c in _dedup_by_score(meta_candidates)[:max_metadata]:
-            _add(c.file_id, c.path, c.language, 4, c.reason)
-
-        if not meta_candidates:
-            logger.info("No enrichment data matched keywords; Tier 4 skipped.")
+    if co_dropped:
+        logger.info(
+            "Scope tier 3 dropped candidates beyond cap: %s",
+            [(c.path, c.score, c.reason) for c in co_dropped],
+        )
 
     return list(seen.values())
 
@@ -244,7 +233,7 @@ def judge_scope(
 
 @register_stage("scope", description=(
     "Finds related files beyond those explicitly mentioned, using import "
-    "dependencies, co-change history, and metadata search, then judges "
+    "dependencies and co-change history, then judges "
     "each file's relevance."
 ))
 class ScopeStage:
@@ -265,6 +254,13 @@ class ScopeStage:
         task: TaskQuery,
         llm: LLMClient,
     ) -> StageContext:
+        # Preserve non-project files scoped by earlier stages (e.g., kb_retrieval).
+        preserved: list[ScopedFile] = []
+        for sf in context.scoped_files:
+            f = kb.get_file_by_id(sf.file_id)
+            if f is not None and f.file_source != "project":
+                preserved.append(sf)
+
         plan_file_ids = [
             sf.file_id for sf in context.scoped_files if sf.tier == 0
         ] or None
@@ -274,15 +270,17 @@ class ScopeStage:
             task, kb, context.repo_id, plan_file_ids,
             max_deps=resolve_retrieval_param(rp, "max_deps"),
             max_co_changes=resolve_retrieval_param(rp, "max_co_changes"),
-            max_metadata=resolve_retrieval_param(rp, "max_metadata"),
-            max_keywords=resolve_retrieval_param(rp, "max_keywords"),
         )
 
         judged = judge_scope(candidates, task, llm, kb=kb)
-
-        context.scoped_files = judged
+        merged: dict[int, ScopedFile] = {}
+        for sf in preserved + judged:
+            prev = merged.get(sf.file_id)
+            if prev is None or sf.tier < prev.tier:
+                merged[sf.file_id] = sf
+        context.scoped_files = list(merged.values())
         context.included_file_ids = {
-            sf.file_id for sf in judged if sf.relevance == "relevant"
+            sf.file_id for sf in context.scoped_files if sf.relevance == "relevant"
         }
 
         return context

@@ -174,6 +174,11 @@ _RETRIEVAL_DEFAULTS: dict[str, int | float] = {
     "max_candidate_pairs": 50,
     "min_composite_score": 0.3,
     "max_group_size": 8,
+    "max_kb_candidates": 30,
+    "max_kb_domains": 4,
+    "max_kb_functions": 8,
+    "max_kb_headers": 4,
+    "max_kb_keywords": 8,
 }
 
 

@@ -270,6 +270,38 @@ class TestSearchFilesByMetadataModule:
         assert files == []
 
 
+class TestGetFileMetadataBatch:
+    def test_empty_input(self, kb):
+        api, *_ = kb
+        assert api.get_file_metadata_batch([]) == {}
+
+    def test_large_input_chunked(self, curated_conn):
+        rid = queries.upsert_repo(curated_conn, "/test/metadata-batch", None)
+        file_ids = []
+        for i in range(1205):
+            fid = queries.upsert_file(
+                curated_conn, rid, f"src/f{i}.py", "python", f"h{i}", 10,
+            )
+            file_ids.append(fid)
+            # Populate metadata for every file so result cardinality is exact.
+            queries.upsert_file_metadata(
+                curated_conn, fid,
+                purpose=f"purpose-{i}",
+                module="batch",
+                domain="test",
+                concepts='["chunk"]',
+                public_api_surface='[]',
+            )
+        curated_conn.commit()
+
+        api = KnowledgeBase(curated_conn)
+        result = api.get_file_metadata_batch(file_ids)
+
+        assert len(result) == 1205
+        assert result[file_ids[0]].purpose == "purpose-0"
+        assert result[file_ids[-1]].purpose == "purpose-1204"
+
+
 class TestGetSymbolNeighborsWithKinds:
     def test_kinds_filter(self, kb):
         """get_symbol_neighbors with kinds filters results by symbol kind."""
@@ -365,3 +397,110 @@ class TestDependencySubgraphDepth:
         assert len(deps) == 2
         file_ids = {d.source_file_id for d in deps} | {d.target_file_id for d in deps}
         assert file_ids == {fa, fb}
+
+
+@pytest.fixture
+def kb_refs(curated_conn):
+    """KnowledgeBase fixture populated with KB bridge rows and section metadata."""
+    rid = queries.upsert_repo(curated_conn, "/kbtest", None)
+
+    source_id = queries.upsert_ref_source(
+        curated_conn, "cppreference", "api_reference", "/tmp/cppreference", "html",
+    )
+    parent_section_id = queries.insert_ref_section(
+        curated_conn, source_id, "Memory management", "library/memory", "parent content",
+        "hparent", 100, "section", 0,
+    )
+    child_section_id = queries.insert_ref_section(
+        curated_conn, source_id, "malloc", "library/memory/malloc", "child content",
+        "hchild", 120, "function_ref", 1, parent_section_id=parent_section_id,
+    )
+    queries.insert_ref_section_metadata(
+        curated_conn, parent_section_id,
+        domain="memory_management",
+        concepts="memory,allocation",
+        header="<stdlib.h>",
+        related_functions="malloc,free",
+    )
+    queries.insert_ref_section_metadata(
+        curated_conn, child_section_id,
+        domain="memory_management",
+        concepts="malloc,allocation",
+        header="<stdlib.h>",
+        related_functions="malloc,free",
+    )
+
+    f_parent = queries.upsert_file(
+        curated_conn, rid, "kb/cppreference/library/memory", "text", "hparent", 100,
+        file_source="knowledge_base",
+    )
+    f_child = queries.upsert_file(
+        curated_conn, rid, "kb/cppreference/library/memory/malloc", "text", "hchild", 120,
+        file_source="knowledge_base",
+    )
+
+    source2_id = queries.upsert_ref_source(
+        curated_conn, "knr2", "book", "/tmp/knr2", "text",
+    )
+    knr_section = queries.insert_ref_section(
+        curated_conn, source2_id, "Pointers chapter", "ch5", "pointer chapter content",
+        "hknr", 200, "chapter", 0,
+    )
+    queries.insert_ref_section_metadata(
+        curated_conn, knr_section,
+        domain="pointers",
+        concepts="pointer,address",
+        header=None,
+        related_functions=None,
+    )
+    f_knr = queries.upsert_file(
+        curated_conn, rid, "kb/knr2/ch5", "text", "hknr", 200,
+        file_source="knowledge_base",
+    )
+
+    curated_conn.commit()
+    return KnowledgeBase(curated_conn), rid, f_parent, f_child, f_knr
+
+
+class TestKnowledgeBaseQueries:
+    def test_search_kb_sections_by_domain(self, kb_refs):
+        api, rid, f_parent, f_child, f_knr = kb_refs
+        rows = api.search_kb_sections_by_domain(rid, "memory_management")
+        ids = {r.id for r in rows}
+        assert f_parent in ids
+        assert f_child in ids
+        assert f_knr not in ids
+
+    def test_search_kb_sections_by_related_function(self, kb_refs):
+        api, rid, f_parent, f_child, f_knr = kb_refs
+        rows = api.search_kb_sections_by_related_function(rid, "malloc")
+        ids = {r.id for r in rows}
+        assert ids == {f_parent, f_child}
+
+    def test_search_kb_sections_by_header(self, kb_refs):
+        api, rid, f_parent, f_child, f_knr = kb_refs
+        rows = api.search_kb_sections_by_header(rid, "<stdlib.h>")
+        ids = {r.id for r in rows}
+        assert ids == {f_parent, f_child}
+
+    def test_search_kb_sections_by_source_type(self, kb_refs):
+        api, rid, f_parent, f_child, f_knr = kb_refs
+        api_rows = api.search_kb_sections_by_source_type(rid, "api_reference")
+        book_rows = api.search_kb_sections_by_source_type(rid, "book")
+        assert {r.id for r in api_rows} == {f_parent, f_child}
+        assert {r.id for r in book_rows} == {f_knr}
+
+    def test_get_kb_parent_file_id(self, kb_refs):
+        api, rid, f_parent, f_child, f_knr = kb_refs
+        assert api.get_kb_parent_file_id(f_child) == f_parent
+        assert api.get_kb_parent_file_id(f_parent) is None
+        assert api.get_kb_parent_file_id(99999) is None
+
+    def test_get_kb_section_context_batch(self, kb_refs):
+        api, rid, f_parent, f_child, f_knr = kb_refs
+        ctx = api.get_kb_section_context_batch([f_child, f_knr])
+        assert ctx[f_child]["source_name"] == "cppreference"
+        assert ctx[f_child]["source_type"] == "api_reference"
+        assert ctx[f_child]["title"] == "malloc"
+        assert "child content" in ctx[f_child]["content"]
+        assert ctx[f_knr]["source_name"] == "knr2"

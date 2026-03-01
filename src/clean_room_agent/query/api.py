@@ -39,6 +39,10 @@ _row_to_co_change = _make_row_converter(CoChange)
 _row_to_file_metadata = _make_row_converter(FileMetadata)
 _row_to_adapter_info = _make_row_converter(AdapterInfo)
 
+# Conservative chunk size for SQLite IN-clause variables.
+# Keeps us below the common SQLITE_MAX_VARIABLE_NUMBER default (999).
+_IN_CHUNK_SIZE = 900
+
 
 class KnowledgeBase:
     """Query API for the curated knowledge base."""
@@ -126,12 +130,16 @@ class KnowledgeBase:
         """Get enrichment metadata for multiple files. Returns {file_id: FileMetadata}."""
         if not file_ids:
             return {}
-        placeholders = ",".join("?" * len(file_ids))
-        rows = self._conn.execute(
-            f"SELECT * FROM file_metadata WHERE file_id IN ({placeholders})",
-            file_ids,
-        ).fetchall()
-        return {row["file_id"]: _row_to_file_metadata(row) for row in rows}
+        result: dict[int, FileMetadata] = {}
+        for i in range(0, len(file_ids), _IN_CHUNK_SIZE):
+            chunk = file_ids[i:i + _IN_CHUNK_SIZE]
+            placeholders = ",".join("?" * len(chunk))
+            rows = self._conn.execute(
+                f"SELECT * FROM file_metadata WHERE file_id IN ({placeholders})",
+                chunk,
+            ).fetchall()
+            result.update({row["file_id"]: _row_to_file_metadata(row) for row in rows})
+        return result
 
     # --- Symbol queries ---
 
@@ -348,6 +356,127 @@ class KnowledgeBase:
         from clean_room_agent.db.queries import get_ref_section_content_by_file_id
 
         return get_ref_section_content_by_file_id(self._conn, file_id)
+
+    def search_kb_sections_by_domain(self, repo_id: int, domain: str) -> list[File]:
+        """Search KB bridge files by exact metadata domain."""
+        rows = self._conn.execute(
+            "SELECT f.* FROM files f "
+            "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
+            "JOIN ref_sections rs ON rs.source_id = src.id "
+            "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+            "JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
+            "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' AND rsm.domain = ?",
+            (repo_id, domain),
+        ).fetchall()
+        return [_row_to_file(r) for r in rows]
+
+    def search_kb_sections_by_related_function(self, repo_id: int, function_name: str) -> list[File]:
+        """Search KB bridge files by related_functions metadata."""
+        escaped = function_name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        rows = self._conn.execute(
+            "SELECT f.* FROM files f "
+            "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
+            "JOIN ref_sections rs ON rs.source_id = src.id "
+            "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+            "JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
+            "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' "
+            "  AND rsm.related_functions LIKE ? ESCAPE '\\'",
+            (repo_id, f"%{escaped}%"),
+        ).fetchall()
+        return [_row_to_file(r) for r in rows]
+
+    def search_kb_sections_by_header(self, repo_id: int, header: str) -> list[File]:
+        """Search KB bridge files by header metadata."""
+        escaped = header.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        rows = self._conn.execute(
+            "SELECT f.* FROM files f "
+            "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
+            "JOIN ref_sections rs ON rs.source_id = src.id "
+            "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+            "JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
+            "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' "
+            "  AND rsm.header LIKE ? ESCAPE '\\'",
+            (repo_id, f"%{escaped}%"),
+        ).fetchall()
+        return [_row_to_file(r) for r in rows]
+
+    def search_kb_sections_by_concept(self, repo_id: int, concept: str) -> list[File]:
+        """Search KB bridge files by concepts metadata."""
+        escaped = concept.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        rows = self._conn.execute(
+            "SELECT f.* FROM files f "
+            "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
+            "JOIN ref_sections rs ON rs.source_id = src.id "
+            "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+            "JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
+            "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' "
+            "  AND rsm.concepts LIKE ? ESCAPE '\\'",
+            (repo_id, f"%{escaped}%"),
+        ).fetchall()
+        return [_row_to_file(r) for r in rows]
+
+    def search_kb_sections_by_source_type(self, repo_id: int, source_type: str) -> list[File]:
+        """Search KB bridge files by source type (book/api_reference/etc)."""
+        rows = self._conn.execute(
+            "SELECT f.* FROM files f "
+            "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
+            "JOIN ref_sections rs ON rs.source_id = src.id "
+            "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+            "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' AND src.source_type = ?",
+            (repo_id, source_type),
+        ).fetchall()
+        return [_row_to_file(r) for r in rows]
+
+    def get_kb_parent_file_id(self, file_id: int) -> int | None:
+        """Resolve a KB bridge file_id's parent section bridge file_id."""
+        row = self._conn.execute(
+            "SELECT pf.id AS parent_file_id FROM files f "
+            "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
+            "JOIN ref_sections rs ON rs.source_id = src.id "
+            "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+            "JOIN ref_sections prs ON prs.id = rs.parent_section_id "
+            "JOIN files pf ON pf.repo_id = f.repo_id "
+            "  AND pf.file_source = 'knowledge_base' "
+            "  AND pf.path = ('kb/' || src.name || '/' || prs.section_path) "
+            "WHERE f.id = ? AND f.file_source = 'knowledge_base'",
+            (file_id,),
+        ).fetchone()
+        return row["parent_file_id"] if row else None
+
+    def get_kb_section_context_batch(self, file_ids: list[int]) -> dict[int, dict]:
+        """Get rich KB section metadata for bridge file_ids."""
+        if not file_ids:
+            return {}
+        out: dict[int, dict] = {}
+        for i in range(0, len(file_ids), _IN_CHUNK_SIZE):
+            chunk = file_ids[i:i + _IN_CHUNK_SIZE]
+            placeholders = ",".join("?" * len(chunk))
+            rows = self._conn.execute(
+                "SELECT f.id AS file_id, rs.title, rs.section_type, rs.content, "
+                "src.name AS source_name, src.source_type, "
+                "rsm.domain, rsm.concepts, rsm.related_functions, rsm.header, rsm.c_standard "
+                "FROM files f "
+                "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
+                "JOIN ref_sections rs ON rs.source_id = src.id "
+                "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+                "LEFT JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
+                f"WHERE f.file_source = 'knowledge_base' AND f.id IN ({placeholders})",
+                chunk,
+            ).fetchall()
+            for row in rows:
+                out[row["file_id"]] = {
+                    "title": row["title"],
+                    "section_type": row["section_type"],
+                    "content": row["content"],
+                    "source_name": row["source_name"],
+                    "source_type": row["source_type"],
+                    "domain": row["domain"],
+                    "concepts": row["concepts"],
+                    "related_functions": row["related_functions"],
+                    "header": row["header"],
+                    "c_standard": row["c_standard"],
+                }
+        return out
 
     # --- Row converters ---
 

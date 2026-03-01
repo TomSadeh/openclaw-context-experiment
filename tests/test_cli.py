@@ -73,11 +73,37 @@ class TestCLI:
         assert result.exit_code == 0
         assert "--promote" in result.output
 
+    def test_index_libraries_help(self):
+        runner = CliRunner()
+        result = runner.invoke(cli, ["index-libraries", "--help"])
+        assert result.exit_code == 0
+        assert "--verbose" in result.output
+
+    def test_index_libraries_invokes_orchestrator(self, tmp_path):
+        runner = CliRunner()
+        with patch("clean_room_agent.indexer.orchestrator.index_libraries") as mock_index_libraries:
+            mock_index_libraries.return_value = type(
+                "R", (), {
+                    "libraries_found": 2,
+                    "files_scanned": 10,
+                    "files_new": 4,
+                    "files_unchanged": 6,
+                    "parse_errors": 0,
+                    "duration_ms": 123,
+                }
+            )()
+            result = runner.invoke(cli, ["index-libraries", str(tmp_path)])
+        assert result.exit_code == 0
+        mock_index_libraries.assert_called_once()
+        assert "Library indexing complete" in result.output
+        assert "Libraries found: 2" in result.output
+
     def test_commands_registered(self):
         runner = CliRunner()
         result = runner.invoke(cli, ["--help"])
         assert "init" in result.output
         assert "index" in result.output
+        assert "index-libraries" in result.output
         assert "enrich" in result.output
         assert "retrieve" in result.output
         assert "plan" in result.output

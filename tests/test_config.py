@@ -1,5 +1,6 @@
 """Tests for config.py."""
 
+import logging
 import tomllib
 
 import pytest
@@ -101,7 +102,7 @@ class TestCreateDefaultConfig:
         create_default_config(tmp_path)
         config = load_config(tmp_path)
         assert "stages" in config
-        assert config["stages"]["default"] == "scope,precision"
+        assert config["stages"]["default"] == "kb_retrieval,scope,precision"
 
     def test_default_config_has_testing_section(self, tmp_path):
         create_default_config(tmp_path)
@@ -125,6 +126,16 @@ class TestRequireEnvironmentConfig:
     def test_missing_environment_section_returns_default(self):
         result = require_environment_config({"models": {}})
         assert result["coding_style"] == "development"
+
+    def test_none_config_logs_default_application(self, caplog):
+        with caplog.at_level(logging.INFO, logger="clean_room_agent.config"):
+            require_environment_config(None)
+        assert any("Environment config missing" in r.message for r in caplog.records)
+
+    def test_missing_environment_section_logs_default_application(self, caplog):
+        with caplog.at_level(logging.INFO, logger="clean_room_agent.config"):
+            require_environment_config({"models": {}})
+        assert any("Environment section missing" in r.message for r in caplog.records)
 
     def test_valid_coding_style(self):
         config = {"environment": {"coding_style": "development"}}
