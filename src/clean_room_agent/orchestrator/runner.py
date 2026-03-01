@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import sys
 import uuid
 from collections import defaultdict, deque
 from dataclasses import dataclass
@@ -611,28 +612,63 @@ def _cleanup_orchestrator(
     total_steps: int = 0,
 ) -> None:
     """Run orchestrator finally block: finalize, session, git, archive, close."""
-    _finalize_orchestrator_run(
-        ctx.raw_conn, ctx.orch_run_id, status,
-        error_message=error_message,
-        total_parts=total_parts,
-        total_steps=total_steps,
-        parts_completed=parts_completed,
-        steps_completed=steps_completed,
-    )
+    primary_exc = sys.exc_info()[1]
+    cleanup_errors: list[Exception] = []
 
-    set_state(ctx.session_conn, "cumulative_diff", cumulative_diff)
-    set_state(ctx.session_conn, "orchestrator_progress", {
-        "parts_completed": parts_completed,
-        "steps_completed": steps_completed,
-        "status": status,
-    })
-    ctx.session_conn.close()
+    def _record_cleanup_error(step: str, err: Exception) -> None:
+        cleanup_errors.append(err)
+        if primary_exc is None:
+            logger.error("Orchestrator cleanup step failed: %s", step, exc_info=True)
+        else:
+            logger.error(
+                "Secondary cleanup failure (%s) while primary exception is in flight",
+                step,
+                exc_info=True,
+            )
+
+    try:
+        _finalize_orchestrator_run(
+            ctx.raw_conn, ctx.orch_run_id, status,
+            error_message=error_message,
+            total_parts=total_parts,
+            total_steps=total_steps,
+            parts_completed=parts_completed,
+            steps_completed=steps_completed,
+        )
+    except Exception as e:
+        _record_cleanup_error("finalize_orchestrator_run", e)
+
+    try:
+        set_state(ctx.session_conn, "cumulative_diff", cumulative_diff)
+        set_state(ctx.session_conn, "orchestrator_progress", {
+            "parts_completed": parts_completed,
+            "steps_completed": steps_completed,
+            "status": status,
+        })
+    except Exception as e:
+        _record_cleanup_error("session_state_persist", e)
+    finally:
+        try:
+            ctx.session_conn.close()
+        except Exception as e:
+            _record_cleanup_error("session_close", e)
+
+    # Archive before git cleanup so traceability is persisted even if git cleanup fails.
+    try:
+        _archive_session(ctx.raw_conn, ctx.repo_path, ctx.task_id)
+    except Exception as e:
+        _record_cleanup_error("session_archive", e)
 
     if ctx.git is not None:
-        _git_cleanup(ctx.git, status)
+        try:
+            _git_cleanup(ctx.git, status)
+        except Exception as e:
+            _record_cleanup_error("git_cleanup", e)
 
-    _archive_session(ctx.raw_conn, ctx.repo_path, ctx.task_id)
-    ctx.raw_conn.close()
+    try:
+        ctx.raw_conn.close()
+    except Exception as e:
+        _record_cleanup_error("raw_close", e)
 
     try:
         for f in ctx.tmp_dir.glob("plan_*.json"):
@@ -641,6 +677,11 @@ def _cleanup_orchestrator(
         logger.warning(
             "Failed to clean up temp files in %s: %s", ctx.tmp_dir, cleanup_err
         )
+
+    if primary_exc is None and cleanup_errors:
+        raise RuntimeError(
+            f"Orchestrator cleanup failed in {len(cleanup_errors)} step(s); see logs for details."
+        ) from cleanup_errors[0]
 
 
 def run_orchestrator(
@@ -791,6 +832,12 @@ def run_orchestrator(
 
             except (ValueError, RuntimeError, OSError) as e:
                 logger.error("Part plan failed for %s: %s", part.id, e)
+                insert_orchestrator_pass(
+                    raw_conn, orch_run_id, None, "part_plan", sequence_order,
+                    part_id=part.id,
+                )
+                raw_conn.commit()
+                sequence_order += 1
                 pass_results.append(PassResult(
                     pass_type="part_plan", task_run_id=None, success=False,
                 ))
@@ -1193,6 +1240,12 @@ def run_orchestrator(
 
                         except (ValueError, RuntimeError, OSError) as e:
                             logger.error("Step implement failed for %s:%s: %s", part.id, step.id, e)
+                            insert_orchestrator_pass(
+                                raw_conn, orch_run_id, None, "step_implement", sequence_order,
+                                part_id=part.id, step_id=step.id,
+                            )
+                            raw_conn.commit()
+                            sequence_order += 1
                             pass_results.append(PassResult(
                                 pass_type="step_implement", task_run_id=None, success=False,
                             ))
@@ -1420,6 +1473,12 @@ def run_orchestrator(
 
                 except (ValueError, RuntimeError, OSError) as e:
                     logger.error("Test plan failed for %s: %s", part.id, e)
+                    insert_orchestrator_pass(
+                        raw_conn, orch_run_id, None, "test_plan", sequence_order,
+                        part_id=part.id,
+                    )
+                    raw_conn.commit()
+                    sequence_order += 1
                     pass_results.append(PassResult(
                         pass_type="test_plan", task_run_id=None, success=False,
                     ))
@@ -1501,6 +1560,12 @@ def run_orchestrator(
 
                         except (ValueError, RuntimeError, OSError) as e:
                             logger.error("Test step implement failed for %s:%s: %s", part.id, test_step.id, e)
+                            insert_orchestrator_pass(
+                                raw_conn, orch_run_id, None, "test_implement", sequence_order,
+                                part_id=part.id, step_id=test_step.id,
+                            )
+                            raw_conn.commit()
+                            sequence_order += 1
                             pass_results.append(PassResult(
                                 pass_type="test_implement", task_run_id=None, success=False,
                             ))

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import sqlite3
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -17,6 +19,7 @@ from clean_room_agent.environment import build_environment_brief, build_repo_fil
 from clean_room_agent.db.connection import _db_path, get_connection
 from clean_room_agent.db.raw_queries import (
     insert_audit_event,
+    insert_context_package,
     insert_retrieval_decision,
     insert_retrieval_llm_call,
     insert_session_archive,
@@ -41,6 +44,7 @@ from clean_room_agent.retrieval.stage import StageContext, get_stage, get_stage_
 from clean_room_agent.retrieval.task_analysis import analyze_task
 
 logger = logging.getLogger(__name__)
+_CONTEXT_PACKAGE_SCHEMA_VERSION = 1
 
 
 def run_pipeline(
@@ -388,7 +392,24 @@ def run_pipeline(
         # 11. Save final context to session
         set_state(session_conn, "final_context", context.to_dict())
 
-        # 12. Update task_run
+        # 12. Persist immutable ContextPackage for downstream report/review replay.
+        if task_run_id is None:
+            raise RuntimeError("task_run_id was not initialized before context package persistence")
+        package_json = json.dumps(package.to_dict(), sort_keys=True, separators=(",", ":"))
+        package_sha256 = hashlib.sha256(package_json.encode("utf-8")).hexdigest()
+        context_package_id = insert_context_package(
+            raw_conn,
+            task_id=task_id,
+            task_run_id=task_run_id,
+            schema_version=_CONTEXT_PACKAGE_SCHEMA_VERSION,
+            package_json=package_json,
+            package_sha256=package_sha256,
+        )
+        raw_conn.commit()
+        package.metadata["context_package_id"] = context_package_id
+        package.metadata["context_package_sha256"] = package_sha256
+
+        # 13. Update task_run
         total_elapsed = int((time.monotonic() - total_start) * 1000)
         update_task_run(
             raw_conn, task_run_id,
@@ -421,13 +442,25 @@ def run_pipeline(
         # Never swallow interrupts or system-exit paths.
         raise
     finally:
+        primary_exc = sys.exc_info()[1]
+
         curated_conn.close()
         session_conn.close()
 
-        # Archive session DB to raw, then delete the file
-        _archive_session_finally(raw_conn, repo_path, task_id)
-
-        raw_conn.close()
+        # Archive session DB to raw, then delete the file.
+        # Preserve the primary pipeline exception if one is already in flight.
+        try:
+            _archive_session_finally(raw_conn, repo_path, task_id)
+        except RuntimeError:
+            if primary_exc is None:
+                raise
+            logger.error(
+                "Secondary cleanup failure during session archival for task %s",
+                task_id,
+                exc_info=True,
+            )
+        finally:
+            raw_conn.close()
 
 
 def _mark_task_failed(raw_conn, task_run_id: int | None, total_start: float) -> None:

@@ -162,6 +162,20 @@ class TestRunPipeline:
         assert package.total_token_estimate > 0
         assert len(package.files) >= 1
         assert package.task.task_id == "test-pipeline-001"
+        assert "context_package_id" in package.metadata
+        assert "context_package_sha256" in package.metadata
+
+        raw_conn = get_connection("raw", repo_path=tmp_path, read_only=True)
+        try:
+            cp = raw_conn.execute(
+                "SELECT id, package_sha256 FROM context_packages WHERE task_id = ? ORDER BY id DESC LIMIT 1",
+                ("test-pipeline-001",),
+            ).fetchone()
+            assert cp is not None
+            assert cp["id"] == package.metadata["context_package_id"]
+            assert cp["package_sha256"] == package.metadata["context_package_sha256"]
+        finally:
+            raw_conn.close()
 
     @patch("clean_room_agent.retrieval.pipeline.LoggedLLMClient")
     def test_session_archived_and_deleted(self, mock_llm_class, pipeline_repo):
@@ -469,6 +483,43 @@ class TestPipelineExceptionHandling:
                 )
 
         assert not any("Unexpected error in retrieval pipeline" in r.message for r in caplog.records)
+
+    @patch("clean_room_agent.retrieval.pipeline._archive_session_finally")
+    @patch("clean_room_agent.retrieval.pipeline.LoggedLLMClient")
+    def test_secondary_archive_failure_does_not_mask_primary(
+        self, mock_llm_class, mock_archive, pipeline_repo,
+    ):
+        """Cleanup archival failure must not override the original pipeline exception."""
+        tmp_path, repo_id, fid1, fid2 = pipeline_repo
+        mock_archive.side_effect = RuntimeError("archive failed")
+
+        call_count = 0
+
+        def _side_effect(prompt, system=None, *, sub_stage=None):
+            nonlocal call_count
+            call_count += 1
+            if call_count <= 1:
+                return _mock_llm_complete(prompt, system)
+            raise ValueError("primary failure")
+
+        mock_instance = _make_mock_llm_instance()
+        mock_instance.complete.side_effect = _side_effect
+        mock_llm_class.return_value = mock_instance
+
+        import clean_room_agent.retrieval.scope_stage  # noqa: F401
+        import clean_room_agent.retrieval.precision_stage  # noqa: F401
+
+        budget = BudgetConfig(context_window=32768, reserved_tokens=4096)
+        with pytest.raises(ValueError, match="primary failure"):
+            run_pipeline(
+                raw_task="Fix the main function in src/main.py",
+                repo_path=tmp_path,
+                stage_names=["scope", "precision"],
+                budget=budget,
+                mode="plan",
+                task_id="test-secondary-cleanup-001",
+                config=_make_config(),
+            )
 
 
 class TestPipelineTraceability:

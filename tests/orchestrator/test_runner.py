@@ -1749,3 +1749,82 @@ class TestMaxRetriesPerTestStepFallback:
 
         assert ctx.max_test_retries == 3
         assert not any("max_retries_per_test_step not set" in r.message for r in caplog.records)
+
+
+class TestCleanupOrderingAndPrecedence:
+    def _make_ctx(self, tmp_path):
+        from clean_room_agent.orchestrator.runner import _OrchestratorContext
+
+        (tmp_path / ".clean_room" / "tmp").mkdir(parents=True, exist_ok=True)
+        raw_conn = MagicMock()
+        session_conn = MagicMock()
+        return _OrchestratorContext(
+            task_id="task-1",
+            repo_path=tmp_path,
+            config={},
+            raw_conn=raw_conn,
+            session_conn=session_conn,
+            git=MagicMock(),
+            trace_logger=None,
+            orch_run_id=1,
+            sequence_order=0,
+            cumulative_diff="",
+            max_diff_chars=1000,
+            pass_results=[],
+            stage_names=[],
+            impl_budget=BudgetConfig(context_window=32768, reserved_tokens=4096),
+            coding_config=MagicMock(),
+            plan_budget=None,
+            reasoning_config=None,
+            tmp_dir=tmp_path / ".clean_room" / "tmp",
+            router=MagicMock(),
+            max_retries=0,
+            max_test_retries=0,
+            max_adj_rounds=0,
+            doc_pass_enabled=False,
+            scaffold_enabled=False,
+            scaffold_compiler="gcc",
+            scaffold_compiler_flags="",
+        )
+
+    def test_archive_runs_before_git_cleanup(self, tmp_path):
+        from clean_room_agent.orchestrator.runner import _cleanup_orchestrator
+
+        ctx = self._make_ctx(tmp_path)
+        calls: list[str] = []
+        def _archive(*args, **kwargs):
+            _ = (args, kwargs)
+            calls.append("archive")
+        def _git_cleanup(*args, **kwargs):
+            _ = (args, kwargs)
+            calls.append("git")
+            raise RuntimeError("git fail")
+
+        with patch("clean_room_agent.orchestrator.runner._finalize_orchestrator_run"), \
+             patch("clean_room_agent.orchestrator.runner.set_state"), \
+             patch("clean_room_agent.orchestrator.runner._archive_session", side_effect=_archive), \
+             patch("clean_room_agent.orchestrator.runner._git_cleanup", side_effect=_git_cleanup):
+            with pytest.raises(RuntimeError, match="cleanup failed"):
+                _cleanup_orchestrator(ctx, status="failed")
+
+        assert calls[:2] == ["archive", "git"]
+
+    def test_primary_exception_not_masked_by_cleanup_error(self, tmp_path):
+        from clean_room_agent.orchestrator.runner import _cleanup_orchestrator
+
+        ctx = self._make_ctx(tmp_path)
+
+        with patch("clean_room_agent.orchestrator.runner._finalize_orchestrator_run"), \
+             patch("clean_room_agent.orchestrator.runner.set_state"), \
+             patch("clean_room_agent.orchestrator.runner._archive_session"), \
+             patch("clean_room_agent.orchestrator.runner._git_cleanup", side_effect=RuntimeError("git fail")):
+
+            def _invoke():
+                try:
+                    raise ValueError("root failure")
+                except ValueError:
+                    _cleanup_orchestrator(ctx, status="failed")
+                    raise
+
+            with pytest.raises(ValueError, match="root failure"):
+                _invoke()
