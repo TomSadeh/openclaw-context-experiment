@@ -1,6 +1,6 @@
 # ML Workstation — Endgame Build Spec
 
-**Purpose:** Self-contained ML workstation for the clean-room agent's self-improvement loop. Dual RTX 5090 for: LoRA/QLoRA/DPO training, full fine-tuning of sub-4B base models (primary: Qwen3-1.7B, optional: 0.6B for binary classification), training mini-models from scratch (up to ~3.5B), plan validation harness inference, and all agent inference. Target: fully air-gapped post-migration.
+**Purpose:** Self-contained ML workstation for the clean-room agent's self-improvement loop. Dual RTX 5090 for: LoRA/QLoRA/DPO training, full fine-tuning of sub-4B base models (reasoning: Qwen3-1.7B, classifier: Qwen3-0.6B with per-task LoRAs), training smaller purpose-built models from scratch on curated data, plan validation harness inference, and all agent inference (8-12 concurrent reasoning instances). Target: fully air-gapped post-migration.
 
 **OS:** Ubuntu Server 24.04 LTS + i3 window manager (X11)
 
@@ -17,14 +17,15 @@
 | **RAM** | 2× Kingston Fury Beast 32GB DDR5-6400 CL32 | 4,772 | 64GB total |
 | **GPU 1** | RTX 5090 32GB (cheapest compact AIB) | ~13,000 | See GPU selection notes |
 | **GPU 2** | RTX 5090 32GB (cheapest compact AIB) | ~13,000 | Same model as GPU 1 |
-| **Storage** | Samsung 990 Pro 2TB NVMe (MZ-V9P2T0BW) | 1,822 | OS + models + active repos |
-| **Storage 2** | Samsung 990 Pro 2TB NVMe | ~1,000 | Datasets, raw DB, checkpoints |
+| **Storage (NVMe)** | Samsung 990 Pro 2TB NVMe (MZ-V9P2T0BW) | 1,822 | OS + models + active repos |
+| **Storage (NVMe 2)** | Samsung 990 Pro 2TB NVMe | ~1,000 | Active training data, checkpoints in progress |
+| **Storage (HDD)** | Seagate Exos X20 16TB 7200RPM SATA | ~1,200 | Cold storage: raw DB archives, completed checkpoints, training project artifacts |
 | **Case** | Antec Performance 1 FT White (Full Tower, E-ATX, Mesh) | 704 | 400mm GPU clearance |
 | **PSU** | be quiet! Dark Power Pro 13 1600W Titanium | ~2,500 | 2× 12V-2x6, ATX 3.1 |
 | **CPU Cooler** | Thermalright Peerless Assassin 120 Digital ARGB White | 390 | |
 | **Peripherals** | Logitech MK120 Wired USB Keyboard + Mouse | 63 | |
 | | | | |
-| **Total** | | **~41,622** | |
+| **Total** | | **~42,822** | |
 
 **Pricing note (Feb 2026):** RTX 5090 supply is severely constrained globally. Israeli market prices for cheapest AIB models (MSI Ventus 3X OC, Gigabyte Windforce OC) are ₪12,800–13,000 per card. Premium models run ₪14,000–16,800. Prices will likely decrease as supply stabilizes. PSU price is estimated from US pricing ($460) with typical Israeli markup.
 
@@ -68,7 +69,7 @@ RTX 5090 cards vary significantly in physical size. For dual-GPU, thickness matt
 
 ## ML Training Capabilities
 
-*Model architecture revision (Feb 2026): primary model shifted from Qwen2.5-Coder-3B + Qwen3-4B to Qwen3-1.7B (+ optional 0.6B for binary classification). The 4B model is likely eliminated — planning decomposition reduced per-call cognitive complexity to the point where 1.7B handles all tasks. Estimates below updated accordingly; original 3B/4B estimates preserved in parentheses for reference.*
+*Model architecture revision (Feb 2026): primary model shifted from Qwen2.5-Coder-3B + Qwen3-4B to Qwen3-1.7B (reasoning) + Qwen3-0.6B (classifier, per-task LoRAs). The 4B model is eliminated — planning decomposition reduced per-call cognitive complexity to the point where 1.7B handles all reasoning tasks. Models trend smaller over time as from-scratch training on curated data replaces the generalist base. Estimates below updated accordingly; original 3B/4B estimates preserved in parentheses for reference.*
 
 | Operation | VRAM Used | Duration (10K examples) |
 |---|---|---|
@@ -163,7 +164,7 @@ The dual RTX 5090 configuration is the endgame GPU setup. No further GPU upgrade
 
 **RAM (DDR5-6400 CL32, 64GB):** Sufficient for dataset loading, multi-process harness operations, and model training. 128GB upgrade path exists if needed for larger dataset preprocessing.
 
-**Dual NVMe:** Separate drives for OS+models (990 Pro #1) and data+checkpoints (990 Pro #2). Prevents I/O contention during training when checkpoints are written to disk while data loading continues.
+**Dual NVMe + HDD:** Separate NVMe drives for OS+models (#1) and active training data+checkpoints (#2). Prevents I/O contention during training when checkpoints are written to disk while data loading continues. 16TB HDD for cold storage — raw DB archives (append-only, grows continuously), completed training checkpoints, archived session DBs, training project artifacts. The air-gapped machine runs 24/7; cold data accumulates indefinitely. HDD sequential read speeds are sufficient for archived data that is accessed infrequently.
 
 **Case (Antec Performance 1 FT):** Full tower with 400mm GPU clearance and high-airflow mesh front. Critical for thermal management with dual 575W GPUs. Front-to-back airflow path with 4 included fans.
 
@@ -177,6 +178,6 @@ The dual RTX 5090 configuration is the endgame GPU setup. No further GPU upgrade
 |---|---|---|---|
 | GPU | 1× RTX 5060 Ti 16GB (₪2,225) | 2× RTX 5090 32GB (~₪26,000) | +₪23,775 |
 | PSU | Antec HCG1200 1200W (₪1,072) | be quiet! DPP13 1600W (~₪2,500) | +₪1,428 |
-| Storage | 1× 2TB NVMe (₪1,822) | 2× 2TB NVMe (~₪2,822) | +₪1,000 |
+| Storage | 1× 2TB NVMe (₪1,822) | 2× 2TB NVMe + 16TB HDD (~₪4,022) | +₪2,200 |
 | Everything else | ₪10,300 | ₪10,300 | — |
-| **Total** | **₪15,419** | **~₪41,622** | **+₪26,203** |
+| **Total** | **₪15,419** | **~₪42,822** | **+₪27,403** |

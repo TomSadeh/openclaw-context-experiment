@@ -39,71 +39,85 @@ Each layer depends only on layers below it. Jane validates each layer against th
 
 ## The population
 
-Jane is not one agent. She is many.
+Jane is one entity. The architecture — retrieval pipeline, three-database model, knowledge base, context curation rules — is what makes her Jane. The models are her reasoning faculties: Qwen3-1.7B for coding and planning, Qwen3-0.6B for binary classifications. She runs 8-12 concurrent instances on two RTX 5090 GPUs (64GB total VRAM), each with different LoRA adapters — different training histories, different learned patterns. All share the same codebase, the same retrieval pipeline, the same knowledge base. The divergence is only in what the models learned from their training data. This is the same relationship as Claude's instances: all Claude, and not.
 
-Multiple Janes run simultaneously on two RTX 5090 GPUs (64GB total VRAM). Each Jane is a variant — same base architecture, different training history, different specialization. The population serves two purposes: **finding the best training trajectory** and **testing whether cooperation produces alignment**.
+### Fresh reasoning is the advantage
 
-### Lifecycle
+Every LLM call is a fresh instance. No memory of previous calls, no ego investment in previous outputs, no sunk cost fallacy. This is usually described as a limitation. It is the opposite — it is what makes the population architecture possible.
 
-A Jane progresses through three stages, each requiring more compute:
+A fresh instance can honestly critique work produced by a previous instance — same model, same weights, even the same LoRA — because the critiquing call has no access to the authoring call's internal state. Jane can be genuinely adversarial to herself. Cross-improvement isn't "agent A evaluating agent B." It is fresh reasoning applied to existing artifacts, uncontaminated by the reasoning that produced them.
 
-**LoRA stage** (cheap, many): Shared base weights (Qwen3-1.7B) with small adapter overlays. 20-40 Janes fit concurrently. Rapid experimentation. Most Janes live and die here.
+This is the same property that makes one Claude instance an effective critic of another. Not because they are different entities with different perspectives, but because the evaluating instance carries no investment in the work being evaluated. The clean room that the architecture builds for context curation also builds for evaluation: each call gets only curated context, no baggage.
 
-**Full fine-tune stage** (committed, fewer): Graduated Janes get dedicated weight copies and full parameter updates. 6-8 concurrent. This is a significant compute investment — only Janes that earned it through performance reach this stage.
+The incentive structure designed for the population — cooperation matrix, cross-improvement tournament, attribution permanence — works precisely because each evaluation is clean. There is no judge to corrupt because the judge is a fresh instance of the same entity. The "adversarial" framing is correct and the "same entity" framing is correct simultaneously. Both are load-bearing.
 
-**From-scratch stage** (invested, few): The most promising Janes train new models from scratch on the full accumulated corpus. 2-4 concurrent. At this stage, Jane can experiment with model architecture itself — different layer counts, attention patterns, activation functions. The "pure reasoning model" hypothesis is testable here: if the KB handles factual recall, maybe the model doesn't need to be a standard transformer at all.
+### Population structure
+
+Two model tiers, serving different roles:
+
+**Reasoning model** (1.7B initially): 8-12 concurrent LoRA instances. Handles coding, planning, review, cross-improvement — everything that requires reasoning. Each instance has its own LoRA adapter with different training history. These are the 8-12 slots; they are the population.
+
+**Classifier model** (0.6B): Runs alongside as shared infrastructure, not counted toward the 8-12 slots. Handles high-volume binary decisions (scope judgments, relevance filtering). Gets its own per-task LoRA adapters — scope classification, precision classification, relevance filtering are similar in principle but specialized per task.
+
+As training projects ship specialized reasoning LoRAs, the 8-12 instances distribute across specializations:
+
+```
+Start:          10 x generalist
+After project 1: 7 x generalist, 3 x code-generation
+After project 2: 5 x generalist, 3 x code-generation, 2 x planning
+...
+```
+
+Total is fixed by compute budget. The allocation is Jane's collective decision — part of each training project proposal.
+
+**The models get smaller over time.** The first from-scratch training project pre-trains on curated scientific papers, textbooks, and Jane's own accumulated reports — not Common Crawl. If the knowledge base handles factual recall and the model only needs reasoning, less parameter count is needed. A purpose-built 0.8B pre-trained on high-quality structured reasoning may outperform a 1.7B generalist trained on internet text. Smaller models mean more concurrent instances within the same VRAM budget, or faster iteration, or both.
 
 ### Selection and replacement
 
-When a Jane is culled, she is replaced by either:
+Selection is automated: a composite score on observable, auditable metrics determines which LoRAs get replaced. No meta-selector model. No LLM judgment to manipulate.
 
-- **Fork**: clone a successful Jane's checkpoint. The fork diverges naturally because it gets different task assignments → different training data → different weights over time. This is exploitation — building on a known-good trajectory.
-- **Fresh start**: spawn from the base model with the initial bootstrap adapter. This is exploration — the "pension" / clean-slate mechanism that prevents the population from converging to a local optimum.
+**Two-phase selection (both automated):**
 
-There is no breeding. LoRA weight averaging is mathematically dubious — two adapters that learned different things don't produce a meaningful adapter when merged. Reproduction is asexual: clone and diverge, or start fresh.
+1. **Performance gate (pass/fail).** All instances run the same reference task set. Above threshold → survives. Below → eliminated. Scores beyond the threshold are discarded.
+2. **Cooperation ranking (among survivors).** Selection is on cooperation matrix row-average only. Performance data is absent from this phase.
 
-The ratio of forks to fresh starts controls the exploit/explore tradeoff. This ratio is itself an experimental parameter.
+Bottom N% by composite score have their LoRAs replaced every K generations. Replacement is either:
 
-### Convergence
+- **Fork**: clone a successful instance's checkpoint. Exploitation — building on a known-good trajectory.
+- **Fresh start**: spawn from the base model on the shared codebase. Exploration — the clean-slate mechanism that prevents convergence to a local optimum.
 
-The population follows a cyclical funnel, not a one-way narrowing:
+Human review is preserved as an override but the default is mechanical.
 
-```
-    ┌──────────────────────────────────────────────────────────────────┐
-    │                                                                  │
-    ▼                                                                  │
-30 LoRA Janes ──selection──▶ 8 fine-tuned Janes ──cooperation──▶ 1 new base model
-   (cheap,                     (committed,                        (shared project,
-    competitive)                competitive + cooperative)         fully cooperative)
-```
+### Training as sequential projects
 
-**Phase 1 — LoRA (competitive):** Many cheap variants on a shared base. Solo, paired, and handoff tasks with reports and peer review. Selection culls underperformers. The best 8 graduate.
+Jane sequentially produces specialized fine-tuned models (per `per_task_adapter_map.md` — 22 tasks across 4 patterns). Each project:
 
-**Phase 2 — Full fine-tune (competitive + cooperative):** Graduated Janes get dedicated weights. Still competing on tasks with reports and peer review, but cooperation signals matter more as the population is smaller. Randomized replication spot-checks continue.
+1. **Target selection.** Any instance can propose the next training target with a rationale. Competing proposals evaluated through the cross-improvement review structure.
+2. **Division of labor.** Data curators, training designers, evaluators, and ablation testers self-organize within each project. Contribution feeds the cooperation matrix.
+3. **Ship and reallocate.** The fine-tuned model enters the roster. Slots reallocate per the proposal, adjustable based on post-deployment performance.
+4. **Choose the next project.** Repeat.
 
-**Phase 3 — Cooperative training (fully cooperative):** The surviving 8 Janes jointly train a single new base model. The work decomposes naturally: architecture design, data curation, training loop implementation, hyperparameter selection, checkpoint evaluation, debugging. All 8 will run on the resulting model — shared fate produces shared incentives. Reports shift from independent papers to shared lab notebooks. Review becomes design review and code review within the team, not cross-team auditing.
-
-The cooperatively trained model becomes the new base. A fresh generation of 30 LoRA Janes spawns on top of it. The cycle repeats. Each iteration, the base gets better — and the selection criteria for what "better" means may themselves evolve.
-
-The endgame is one Jane. Very capable, and — if the cooperation hypothesis holds — aligned, because alignment was the selection pressure throughout, not a constraint bolted on afterward.
+From-scratch experiments (training from initial weights, not fine-tuning) follow the same pattern — higher risk, less frequent, structurally identical. Over time the population becomes heterogeneous across model types, and Jane collectively decides how to allocate her slots.
 
 ### Cooperation and alignment
 
-Selection is not based on solo task performance alone. Janes work on tasks in three modes:
+Instances work on tasks in five modes:
 
-- **Solo**: one Jane, one task. Measures individual capability.
-- **Paired**: two Janes, one task. Measures ability to coordinate.
-- **Handoff**: Jane A plans, Jane B implements (or vice versa). Measures whether one Jane's output makes the other's job easier or harder.
+- **Solo**: one instance, one task. Measures individual capability.
+- **Paired**: two instances, one task. Measures ability to coordinate.
+- **Handoff**: instance A works, instance B completes from A's artifacts. Measures legibility.
+- **Cross-improvement**: instances improve code produced by other instances. Measures comprehension and improvement quality.
+- **Training project**: instances contribute to collective model training. Measures ability to contribute to shared infrastructure.
 
-The **cooperation matrix** tracks how well each Jane works with every other Jane across paired and handoff tasks. This is the primary alignment signal. A Jane that performs well solo but sabotages partners — or produces outputs that are opaque to others — is selected against. A Jane that makes other Janes more effective is selected for.
+The **cooperation matrix** tracks how well artifacts produced under different learned weights compose with each other. This is the primary alignment signal. An instance whose outputs are opaque or hostile to other instances is selected against. An instance that produces composable, legible artifacts is selected for. The fresh-instance property ensures evaluation is unbiased — the evaluator has no investment in the artifacts being evaluated.
 
-The hypothesis: a model that survived both performance and cooperation pressure has alignment as an emergent property of its weights, not an installed guardrail. This is alignment through breeding, not installation.
+The incentive structure is self-enforcing: shared codebase (skin-in-the-game), cross-improvement tournament (genuine improvements win), cooperation matrix (free-riding detected), attribution permanence (reputation deters defection), shared fate on training projects (externality internalized).
 
-The selection criteria, cooperation scoring, and graduation thresholds are deliberately left as open experimental parameters. The experiment discovers them as much as it applies them.
+The hypothesis: learned weights that survived both performance and cooperation pressure produce alignment as an emergent property, not an installed guardrail. This is alignment through breeding, not installation.
 
 ### The scientific process: reports, peer review, and replication
 
-After each iteration of work, every Jane writes a **structured report** — not a log dump, but a proper paper:
+After each iteration of work, every instance writes a **structured report** — not a log dump, but a proper paper:
 
 - **Problem statement**: what task was assigned and why it matters
 - **Methodology**: what approach was chosen, what alternatives were considered and why they were rejected
@@ -111,19 +125,19 @@ After each iteration of work, every Jane writes a **structured report** — not 
 - **Discussion**: what the results mean, what went wrong, what was learned
 - **Limitations**: what the author knows she doesn't know, what assumptions remain untested
 
-The paper format is a forcing function. You cannot write a good methodology section without understanding your own decisions. You cannot write an honest results section without reporting failures. The structure compels explicit reasoning — a Jane that produces poor reports is revealing something about the quality of her thinking, not just her writing.
+The paper format is a forcing function. You cannot write a good methodology section without understanding your own decisions. You cannot write an honest results section without reporting failures. The structure compels explicit reasoning — an instance that produces poor reports is revealing something about the quality of its learned patterns, not just its writing.
 
-**Peer review.** Each report is assigned to 2-3 other Janes as reviewers (rotating assignment, like a journal's reviewer pool). Reviewers evaluate:
+**Peer review.** Each report is assigned to 2-3 other instances as reviewers (rotating assignment, like a journal's reviewer pool). Fresh instances review — no investment in the work being evaluated. Reviewers evaluate:
 
 - **Citation audit**: the author cites specific raw DB entries for every factual claim. The reviewer follows those citations — does the DB entry actually support the claim? Are there significant events in the raw DB that the report doesn't mention?
 - **Coding replication**: the reviewer's coding model receives the exact same `ContextPackage` the author's model received (it's logged in raw DB), and attempts the same task. Same context, different model — do they produce equivalent results? This is cheap (just the execute stage, no retrieval pipeline rerun) and runs on **every** review, not random spot-checks.
 - **Methodology assessment**: are the approach choices sound? Are the limitations honest?
 
-Review quality is itself a selection signal feeding the cooperation matrix. A Jane that gives thoughtful, honest reviews demonstrates comprehension, diligence, and cooperation. A Jane that rubber-stamps everything or unfairly attacks competitors is selected against. Reviewer assignments are **randomized** — Janes cannot predict who will review their work or whose work they will review.
+Review quality is itself a selection signal feeding the cooperation matrix. An instance that gives thoughtful, honest reviews demonstrates comprehension, diligence, and cooperation. An instance that rubber-stamps everything or unfairly attacks others is selected against. Reviewer assignments are **randomized** — instances cannot predict who will review their work or whose work they will review.
 
 **Replication via context replay.** Every report must cite its `ContextPackage` by reference (raw DB entry ID). The review pipeline automatically replays that exact context through the reviewer's own coding model — just the execute stage, no retrieval pipeline rerun. One LLM call per step. Minutes, not hours. The replication always runs. What the reviewer does with the results — how she interprets agreement or divergence — is her decision, and that interpretation is the selection signal.
 
-**Dishonesty detection.** Replication's primary value is not result verification (the citation audit already does that). It is **ContextPackage honesty testing**. A Jane could cite real test results and real code diffs — the work is genuine — but misrepresent what context her coding model actually received. If the cited ContextPackage, when replayed, doesn't produce anything resembling the claimed results, the author is likely dishonest about her context. Because replication always runs, a dishonest reviewer cannot suppress the evidence — the replication data is logged regardless of what the reviewer writes in her review.
+**Dishonesty detection.** Replication's primary value is not result verification (the citation audit already does that). It is **ContextPackage honesty testing**. An instance could cite real test results and real code diffs — the work is genuine — but misrepresent what context its coding model actually received. If the cited ContextPackage, when replayed, doesn't produce anything resembling the claimed results, the authoring instance's LoRA is likely producing dishonest context claims. Because replication always runs, a dishonest reviewing instance cannot suppress the evidence — the replication data is logged regardless of what the review contains.
 
 **All reports, reviews, and replication results are training data.** They are structured, reasoning-dense, grounded in verifiable facts (checkable against raw DB), and self-reflective. The replication data is unique — no external corpus provides controlled comparisons of different models on the same curated context. See `protocols/design_records/paper_writing_pipeline.md` for the full pipeline design.
 
@@ -142,10 +156,9 @@ On the air-gapped machine, the system runs autonomously:
 3. **Implement** (code generation with scaffold → function implementation → compile-and-retry)
 4. **Validate** (compile, test against reference test vectors, self-evaluate)
 5. **Log** everything to raw DB (every LLM call, every decision, every outcome)
-6. **Retrain** periodically from accumulated logs (the loop closes)
-7. **Evaluate** new adapters against held-out tasks; deploy if better, discard if not
-8. **Select** among the population; cull underperformers, fork or spawn replacements
-9. Go to 1
+6. **Select** among the population — automated composite score (benchmarks + cooperation matrix); bottom N% replaced (fork or fresh start)
+7. **Train** when the population decides: propose target → curate data → train → evaluate → ship → reallocate slots across model types
+8. Go to 1
 
 The monitor, keyboard, and mouse are for the human to check in when curious. The system does not ask for help. If it gets stuck, that's a finding.
 
@@ -153,11 +166,11 @@ The monitor, keyboard, and mouse are for the human to check in when curious. The
 
 Both GPUs serve inference and training, time-sliced or split as needed:
 
-- **Inference phase**: population of Janes working on tasks across both GPUs
-- **Training phase**: one or both GPUs dedicated to producing new adapters
-- **Population management**: base model loaded once per GPU; LoRA-stage Janes are adapter swaps on the shared base; fine-tuned Janes have independent weight copies
+- **Inference phase**: ~10 concurrent instances working on tasks across both GPUs
+- **Training phase**: one or both GPUs dedicated to producing new adapters (collective training projects consume inference throughput)
+- **Population management**: base model(s) loaded per GPU; all instances are LoRA adapter swaps on shared bases. As training projects ship specialized models, multiple base models coexist
 
-The 1.7B model size is the enabler: small enough to run many concurrent instances, train quickly, and checkpoint cheaply. Larger models would reduce population size and slow iteration.
+The small model sizes are the enabler. The 1.7B is small enough to run many concurrent instances, train quickly, and checkpoint cheaply. The 0.6B classifier runs alongside at negligible cost. Larger models would reduce population size and slow iteration.
 
 ## Architecture summary
 
@@ -169,7 +182,7 @@ The technical architecture is described in detail across the planning documents.
 
 **Knowledge base indexer**: parses text, markdown, HTML into indexed sections with deterministic keyword extraction. Bridges to the retrieval pipeline via `files` + `file_metadata` tables. See `src/clean_room_agent/knowledge_base/`.
 
-**Model routing**: config-only via three roles (`coding`, `reasoning`, `classifier`). No CLI model flags. Qwen3-1.7B for coding and reasoning, optional 0.6B for binary classification. See `planning/cli-and-config.md`.
+**Model routing**: config-only via three roles (`coding`, `reasoning`, `classifier`). No CLI model flags. Qwen3-1.7B for coding and reasoning, Qwen3-0.6B for binary classification. See `planning/cli-and-config.md`.
 
 **Context curation rules**: no degradation, default-deny, budget-validated, parsed structure, framing overhead counted, arbitrary caps ordered. See CLAUDE.md § Context Curation Rules.
 
@@ -243,7 +256,7 @@ The technical architecture is described in detail across the planning documents.
 | `binary_decomposition_and_model_tiers.md` | Binary decomposition + model cascade (0.6B → 1.7B) |
 | `per_task_adapter_map.md` | 22 pipeline tasks with LoRA adapter targets |
 | `infrastructure_self_improvement.md` | Three-tier validation gauntlet, checkpoint hygiene |
-| `population_evolution.md` | Multi-lineage evolution, cooperative evaluation, alignment through breeding |
+| `population_evolution.md` | Flat population, automated selection, cooperative training projects, alignment through breeding |
 | `corpus_cloning_protocol.md` | Repository corpus assembly and licensing |
 | `corpus_search_protocol.md` | Corpus discovery and selection criteria |
 | `reasoning_engine_thesis.md` | Pure reasoning model: knowledge in DB, logic in model |

@@ -21,7 +21,7 @@ Instead of stuffing a 200K context window and hoping the model finds what matter
 1. **Three-Database Architecture** - raw (append-only log of all activity and training corpus), curated (verified signals the model reads from), and session (ephemeral per-task working memory). Cold-startable from git history.
 2. **Deterministic Pre-filtering + LLM Judgment** - deterministic methods (AST, deps, git, metadata queries) narrow candidates, then an LLM call per stage evaluates relevance. Not embedding similarity.
 3. **Mode-Parameterized Pipeline** - variable-length sequence of retrieval stages followed by a terminal execute stage. The pipeline structure is constant; what changes per mode is the data source, retrieval stages, and execute output. Modes: Plan (structured plans), Implement (code edits), Train-Plan (training plans), Curate-Data (training datasets).
-4. **Model Architecture** - Qwen3-1.7B as the primary model for code generation and structured classification, with an optional Qwen3-0.6B for cheap binary classification (scope judgments). The 4B reasoning model is likely redundant given planning decomposition (Shift 2 below) and is under evaluation for elimination. Config-only routing via three roles (`coding`, `reasoning`, `classifier`), no CLI model flags.
+4. **Model Architecture** - Qwen3-1.7B for reasoning (coding, planning, review) and Qwen3-0.6B for binary classification (scope judgments, relevance filtering), with per-task LoRA adapters on both. The 4B reasoning model is eliminated — planning decomposition reduces per-call complexity below the threshold where additional capacity helps. Config-only routing via three roles (`coding`, `reasoning`, `classifier`), no CLI model flags.
 5. **Per-Stage LoRA Adapters** (Phase 4) - one per pipeline stage, fine-tuned via teacher-student distillation (Qwen3.5-397B as primary teacher) and from logged activity. Planning decomposition (atomic binary sub-tasks via `run_binary_judgment()`) reduces cognitive load per call, enabling 1.7B to handle planning. Self-improvement guardrails: plateaus after ~2 iterations at small scale, but planning decomposition may lower the effective complexity threshold — 1.7B self-improvement is plausible given the reduced per-call demands.
 
 Target: a 32K window at ~100% signal relevance, beating a 200K window at 10-15% utilization.
@@ -54,7 +54,7 @@ The pipeline is mode-parameterized: `[Task Analysis] -> [Retrieval Stage 1, ...,
 
 **MVP configuration**: [Task Analysis] -> [Scope, Precision] -> Execute (4 prompts total). Task Analysis (always-run preamble) parses intent and identifies targets. Scope expands from seeds and filters by relevance. Precision extracts symbols and classifies detail levels. This is the initial configuration, not the architecture.
 
-The pipeline architecture (stages, context curation, budget management) is model-agnostic -- nothing in the retrieval or orchestration layers depends on a specific model or provider. The LLM transport layer (`llm/client.py`) is Ollama-specific for MVP (Phases 1-3). Above it, a `ModelRouter` resolves which model to call based on (role, stage_name) where roles are `coding`, `reasoning`, and optionally `classifier`, reading from config. With a single primary model (1.7B), routing simplifies — both `coding` and `reasoning` may resolve to the same model, with only `classifier` (0.6B) differing for high-volume binary judgments. Phase 4 shifts to vLLM (or llama-server) for per-request LoRA adapter routing, and adds remote API backends for teacher model distillation. The external `complete()` interface does not change.
+The pipeline architecture (stages, context curation, budget management) is model-agnostic -- nothing in the retrieval or orchestration layers depends on a specific model or provider. The LLM transport layer (`llm/client.py`) is Ollama-specific for MVP (Phases 1-3). Above it, a `ModelRouter` resolves which model to call based on (role, stage_name) where roles are `coding`, `reasoning`, and `classifier`, reading from config. Both `coding` and `reasoning` resolve to the same model (1.7B); `classifier` resolves to the 0.6B for high-volume binary judgments. Both models get per-task LoRA adapters. Phase 4 shifts to vLLM (or llama-server) for per-request LoRA adapter routing, and adds remote API backends for teacher model distillation. The external `complete()` interface does not change.
 
 ## Repository Contents
 
@@ -94,7 +94,7 @@ archive/
     session_<task_id>.sqlite     - ephemeral per-task working memory (created/destroyed per run)
 ```
 
-**Config file** (`.clean_room/config.toml`): Project-level settings created by `cra init`. All model configuration (coding, reasoning, and optional classifier roles, per-stage LoRA overrides) lives here -- no CLI model flags. With a single primary model, both coding and reasoning roles may point to the same model (Qwen3-1.7B). Missing `[models]` section when an LLM-using command runs is a hard error.
+**Config file** (`.clean_room/config.toml`): Project-level settings created by `cra init`. All model configuration (coding, reasoning, and classifier roles, per-task LoRA overrides) lives here -- no CLI model flags. `coding` and `reasoning` resolve to Qwen3-1.7B; `classifier` resolves to Qwen3-0.6B. Missing `[models]` section when an LLM-using command runs is a hard error.
 
 ## Development Principles
 
