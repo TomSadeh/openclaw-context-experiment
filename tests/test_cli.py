@@ -108,6 +108,8 @@ class TestCLI:
         assert "retrieve" in result.output
         assert "plan" in result.output
         assert "solve" in result.output
+        assert "report" in result.output
+        assert "review" in result.output
 
 
 class TestRetrieveCLI:
@@ -232,6 +234,34 @@ class TestSolveCLI:
         # Should fail on missing [testing] section (RuntimeError, not click output)
         assert result.exception is not None
         assert "testing" in str(result.exception).lower()
+
+
+class TestReportCLI:
+    def test_report_help(self):
+        runner = CliRunner()
+        result = runner.invoke(cli, ["report", "--help"])
+        assert result.exit_code == 0
+        assert "--output" in result.output
+
+    def test_report_no_config(self, tmp_path):
+        runner = CliRunner()
+        result = runner.invoke(cli, ["report", "TASK-1", "--repo", str(tmp_path)])
+        assert result.exit_code != 0
+        assert "No config file found" in result.output
+
+
+class TestReviewCLI:
+    def test_review_help(self):
+        runner = CliRunner()
+        result = runner.invoke(cli, ["review", "--help"])
+        assert result.exit_code == 0
+        assert "--output" in result.output
+
+    def test_review_no_config(self, tmp_path):
+        runner = CliRunner()
+        result = runner.invoke(cli, ["review", "1", "--repo", str(tmp_path)])
+        assert result.exit_code != 0
+        assert "No config file found" in result.output
 
 
 class TestResolveBudgetDirectly:

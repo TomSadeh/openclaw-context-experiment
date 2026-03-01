@@ -117,6 +117,19 @@ class TestCreateDefaultConfig:
         assert "orchestrator" in config
         assert config["orchestrator"]["documentation_pass"] is True
 
+    def test_default_config_has_report_section(self, tmp_path):
+        create_default_config(tmp_path)
+        config = load_config(tmp_path)
+        assert "report" in config
+        assert config["report"]["max_sections"] == 8
+        assert config["report"]["max_section_revision_rounds"] == 2
+
+    def test_default_config_has_review_section(self, tmp_path):
+        create_default_config(tmp_path)
+        config = load_config(tmp_path)
+        assert "review" in config
+        assert config["review"]["max_citation_audit_items"] == 200
+
 
 class TestRequireEnvironmentConfig:
     def test_none_config_returns_default(self):

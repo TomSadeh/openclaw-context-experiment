@@ -222,6 +222,34 @@ def solve(task, repo_path, plan_path, trace_flag, trace_output, verbose):
 
 
 @cli.command()
+@click.argument("task_id")
+@click.option("--repo", "repo_path", default=".", type=click.Path(exists=True), help="Repository path.")
+@click.option("--output", type=click.Path(), default=None, help="Write report markdown to file.")
+@click.option("--trace", "trace_flag", is_flag=True, help="Enable report trace log.")
+@click.option("--trace-output", type=click.Path(), default=None, help="Custom trace output path (implies --trace).")
+@click.option("-v", "--verbose", is_flag=True, help="Verbose output.")
+def report(task_id, repo_path, output, trace_flag, trace_output, verbose):
+    """Generate a report from raw DB evidence for a completed task_id."""
+    from clean_room_agent.commands.report import run_report
+
+    run_report(task_id, repo_path, output, trace_flag, trace_output, verbose)
+
+
+@cli.command()
+@click.argument("report_id", type=int)
+@click.option("--repo", "repo_path", default=".", type=click.Path(exists=True), help="Repository path.")
+@click.option("--output", type=click.Path(), default=None, help="Write review summary to file.")
+@click.option("--trace", "trace_flag", is_flag=True, help="Enable review trace log.")
+@click.option("--trace-output", type=click.Path(), default=None, help="Custom trace output path (implies --trace).")
+@click.option("-v", "--verbose", is_flag=True, help="Verbose output.")
+def review(report_id, repo_path, output, trace_flag, trace_output, verbose):
+    """Review a generated report by id."""
+    from clean_room_agent.commands.review import run_review
+
+    run_review(report_id, repo_path, output, trace_flag, trace_output, verbose)
+
+
+@cli.command()
 @click.option("--repo", "repo_path", default=".", type=click.Path(exists=True), help="Repository path.")
 @click.option("--task", "task_filter", default=None, help="Run only tasks matching this ID (e.g. RT-001).")
 @click.option("--stages", default=None, help="Comma-separated stage names.")
