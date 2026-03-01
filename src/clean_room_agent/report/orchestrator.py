@@ -32,6 +32,8 @@ from clean_room_agent.token_estimation import validate_prompt_budget
 
 logger = logging.getLogger(__name__)
 _CONTEXT_PACKAGE_SCHEMA_VERSION = 1
+_DEFAULT_MAX_SECTION_REVISION_ROUNDS = 2
+_DEFAULT_MAX_COHERENCE_REVISION_ROUNDS = 1
 
 
 class _SqliteCitationResolver(CitationResolver):
@@ -119,12 +121,20 @@ def generate_report(
     router = ModelRouter(models_config)
     model = router.resolve("reasoning", stage_name="report_outline")
     report_task_id = f"report:{target_task_id}:{uuid.uuid4().hex[:8]}"
-    max_section_retries = int(report_cfg.get("max_section_revision_rounds", 2))
-    max_sections = int(report_cfg.get("max_sections", 8))
-    if max_sections <= 0:
-        raise RuntimeError("report.max_sections must be > 0")
+    section_rounds_cfg = report_cfg.get("max_section_revision_rounds")
+    if section_rounds_cfg is None:
+        max_section_retries = _DEFAULT_MAX_SECTION_REVISION_ROUNDS
+    else:
+        max_section_retries = int(section_rounds_cfg)
+    coherence_rounds_cfg = report_cfg.get("max_coherence_revision_rounds")
+    if coherence_rounds_cfg is None:
+        max_coherence_retries = _DEFAULT_MAX_COHERENCE_REVISION_ROUNDS
+    else:
+        max_coherence_retries = int(coherence_rounds_cfg)
     if max_section_retries < 0:
         raise RuntimeError("report.max_section_revision_rounds must be >= 0")
+    if max_coherence_retries < 0:
+        raise RuntimeError("report.max_coherence_revision_rounds must be >= 0")
 
     raw_conn = get_connection("raw", repo_path=repo_path)
     resolver = _SqliteCitationResolver(raw_conn)
@@ -134,7 +144,7 @@ def generate_report(
 
         with LoggedLLMClient(model) as llm:
             section_names = _generate_outline(
-                llm, model, raw_conn, report_task_id, summary, max_sections, trace_logger
+                llm, model, raw_conn, report_task_id, summary, trace_logger
             )
             sections = _draft_sections(
                 llm, model, raw_conn, resolver, report_task_id, target_task_id, section_names,
@@ -142,21 +152,26 @@ def generate_report(
             )
             content = _assemble_report(sections)
 
-            # Coherence pass and optional revision.
-            coherence_prompt = (
-                "Full report markdown:\n\n"
-                f"{content}\n\n"
-                "Return PASS if coherent and complete; else FAIL: <issues>"
-            )
-            coherence = _complete_stage(
-                llm, raw_conn, report_task_id, model.model, "coherence_review",
-                SYSTEM_PROMPTS["coherence_review"], coherence_prompt, trace_logger,
-            )
-            if coherence.strip().upper().startswith("FAIL:"):
+            # Coherence pass with bounded configurable revision rounds.
+            coherence_round = 0
+            while True:
+                coherence_prompt = (
+                    "Full report markdown:\n\n"
+                    f"{content}\n\n"
+                    "Return PASS if coherent and complete; else FAIL: <issues>"
+                )
+                coherence = _complete_stage(
+                    llm, raw_conn, report_task_id, model.model, "coherence_review",
+                    SYSTEM_PROMPTS["coherence_review"], coherence_prompt, trace_logger,
+                )
+                if not coherence.strip().upper().startswith("FAIL:"):
+                    break
                 _log_report_audit(
                     raw_conn, target_task_id, "coherence_failure",
-                    f"coherence issues: {coherence}",
+                    f"coherence_round={coherence_round} issues: {coherence}",
                 )
+                if coherence_round >= max_coherence_retries:
+                    break
                 revision_prompt = (
                     "Revise this report to resolve these issues.\n"
                     f"Issues:\n{coherence}\n\nReport:\n{content}"
@@ -165,6 +180,7 @@ def generate_report(
                     llm, raw_conn, report_task_id, model.model, "report_revision",
                     SYSTEM_PROMPTS["report_revision"], revision_prompt, trace_logger,
                 )
+                coherence_round += 1
 
         validate_report_structure(content)
         refs = parse_citations(content)
@@ -275,7 +291,6 @@ def _generate_outline(
     raw_conn,
     report_task_id: str,
     summary: str,
-    max_sections: int,
     trace_logger,
 ) -> list[str]:
     prompt = (
@@ -304,8 +319,6 @@ def _generate_outline(
         names.append(item.strip())
     if len(names) == 0:
         raise RuntimeError("report_outline returned zero sections")
-    if len(names) > max_sections:
-        names = names[:max_sections]
     # Enforce required headings deterministically.
     for required in ("Abstract", "Problem Statement", "Methodology", "Results", "Appendix"):
         if required not in names:
@@ -326,18 +339,84 @@ def _draft_sections(
     trace_logger,
 ) -> list[ReportSection]:
     sections: list[ReportSection] = []
-    prior = ""
+    prior_sections: list[dict] = []
     for section_name in section_names:
         retries = 0
         last_error = ""
         content = ""
         while retries <= max_section_retries:
+            prior_blocks = []
+            for item in prior_sections:
+                prior_blocks.append(
+                    f"## {item['heading']}\n{item['content']}\n"
+                )
+            prior_text = "\n".join(prior_blocks)
             prompt = (
                 f"Section: {section_name}\n"
-                f"Prior section summaries:\n{prior}\n\n"
+                f"Prior sections:\n{prior_text}\n\n"
                 f"Work summary:\n{summary}\n\n"
                 "Write markdown body text for this section only."
             )
+            if prior_sections and not _prompt_fits(
+                prompt,
+                SYSTEM_PROMPTS["section_draft"],
+                llm.config.context_window,
+                llm.config.max_tokens,
+                "section_draft",
+            ):
+                heading_manifest = [
+                    {
+                        "heading": item["heading"],
+                        "content_chars": len(item["content"]),
+                    }
+                    for item in prior_sections
+                ]
+                filter_prompt = (
+                    f"Target section: {section_name}\n"
+                    f"Work summary:\n{summary}\n\n"
+                    f"Prior section manifest:\n{json.dumps(heading_manifest, sort_keys=True)}\n"
+                )
+                filter_response = _complete_stage(
+                    llm,
+                    raw_conn,
+                    report_task_id,
+                    model.model,
+                    "section_prior_filter",
+                    SYSTEM_PROMPTS["section_prior_filter"],
+                    filter_prompt,
+                    trace_logger,
+                    sub_stage=section_name,
+                )
+                data = _extract_json_object(filter_response)
+                selected_headings = data.get("selected_headings")
+                if not isinstance(selected_headings, list):
+                    raise RuntimeError("section_prior_filter.selected_headings must be a list")
+                selected_set = set()
+                for heading in selected_headings:
+                    if not isinstance(heading, str):
+                        raise RuntimeError("section_prior_filter heading entries must be strings")
+                    selected_set.add(heading)
+                filtered_prior_blocks = []
+                for item in prior_sections:
+                    if item["heading"] in selected_set:
+                        filtered_prior_blocks.append(f"## {item['heading']}\n{item['content']}\n")
+                filtered_prior_text = "\n".join(filtered_prior_blocks)
+                prompt = (
+                    f"Section: {section_name}\n"
+                    f"Prior sections:\n{filtered_prior_text}\n\n"
+                    f"Work summary:\n{summary}\n\n"
+                    "Write markdown body text for this section only."
+                )
+                if not _prompt_fits(
+                    prompt,
+                    SYSTEM_PROMPTS["section_draft"],
+                    llm.config.context_window,
+                    llm.config.max_tokens,
+                    "section_draft",
+                ):
+                    raise RuntimeError(
+                        "section_draft prompt still exceeds budget after section_prior_filter selection"
+                    )
             content = _complete_stage(
                 llm, raw_conn, report_task_id, model.model, "section_draft",
                 SYSTEM_PROMPTS["section_draft"], prompt, trace_logger, sub_stage=section_name,
@@ -370,7 +449,7 @@ def _draft_sections(
                         status="complete",
                     )
                 )
-                prior += f"\n[{section_name}] {content[:300]}"
+                prior_sections.append({"heading": section_name, "content": content})
                 break
             except (
                 CitationCoverageError,
@@ -471,6 +550,20 @@ def _extract_json_object(text: str) -> dict:
     if not isinstance(data, dict):
         raise RuntimeError("Expected JSON object response")
     return data
+
+
+def _prompt_fits(
+    prompt: str,
+    system_prompt: str,
+    context_window: int,
+    max_tokens: int,
+    stage_name: str,
+) -> bool:
+    try:
+        validate_prompt_budget(prompt, system_prompt, context_window, max_tokens, stage_name)
+    except ValueError:
+        return False
+    return True
 
 
 def _is_scoped_task_id(target_task_id: str, row_task_id: str | None) -> bool:

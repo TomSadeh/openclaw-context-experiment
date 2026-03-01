@@ -18,7 +18,11 @@ from clean_room_agent.db.raw_queries import (
 )
 from clean_room_agent.llm.client import ModelConfig
 from clean_room_agent.report.citations import parse_citations
-from clean_room_agent.report.review_orchestrator import generate_review
+from clean_room_agent.report.review_orchestrator import (
+    _parse_supported_json,
+    _materialize_row_evidence,
+    generate_review,
+)
 
 
 class _FakeLLM:
@@ -70,10 +74,7 @@ def _base_config():
             "overrides": {},
             "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
         },
-        "review": {
-            "max_citation_audit_items": 200,
-            "max_omission_scan_items": 200,
-        },
+        "review": {},
     }
 
 
@@ -127,9 +128,15 @@ def _seed_report(raw_conn, tmp_repo):
 def test_generate_review_persists_review(monkeypatch, raw_conn, tmp_repo):
     report_id = _seed_report(raw_conn, tmp_repo)
     _FakeLLM.responses = [
-        "PASS",  # citation 1
-        "PASS",  # citation 2
-        "PASS",  # citation 3
+        '{"selected_fields":["id","task_id"]}',  # citation 1 plan
+        '{"supported":true,"notes":"match"}',  # citation 1 check
+        '{"supported":true,"notes":"supported"}',  # citation 1 verdict
+        '{"selected_fields":["id","stage","reason"]}',  # citation 2 plan
+        '{"supported":true,"notes":"match"}',  # citation 2 check
+        '{"supported":true,"notes":"supported"}',  # citation 2 verdict
+        '{"selected_fields":["id","success","test_output"]}',  # citation 3 plan
+        '{"supported":true,"notes":"match"}',  # citation 3 check
+        '{"supported":true,"notes":"supported"}',  # citation 3 verdict
         '<edit file="a.py"><search>x=1</search><replacement>x=2</replacement></edit>',  # replication
         "Methodology is acceptable.",  # methodology
         '{"recommendation":"accept","score":0.95,"summary":"Strong evidence and replication match."}',  # synthesis
@@ -144,8 +151,10 @@ def test_generate_review_persists_review(monkeypatch, raw_conn, tmp_repo):
     try:
         rr = conn.execute("SELECT * FROM report_reviews WHERE id = ?", (result.review_id,)).fetchone()
         assert rr is not None
-        details = json.loads(rr["citation_details_json"])
+        details = json.loads(rr["citation_reviews_json"])
         assert len(details) == 3
+        assert rr["replication_json"] != ""
+        assert rr["methodology_review"] == "Methodology is acceptable."
     finally:
         conn.close()
 
@@ -161,4 +170,42 @@ def test_generate_review_fails_on_materialization_mismatch(monkeypatch, raw_conn
     _FakeLLM.responses = []
     monkeypatch.setattr("clean_room_agent.report.review_orchestrator.LoggedLLMClient", _FakeLLM)
     with pytest.raises(Exception, match="materialization|Inline citation parse"):
+        generate_review(tmp_repo, report_id, _base_config())
+
+
+def test_materialize_row_evidence_chunks_without_loss():
+    units = _materialize_row_evidence(
+        "retrieval_llm_calls",
+        42,
+        {"id": 42, "response": "x" * 6100, "model": "m"},
+    )
+    response_units = [u for u in units if u.field == "response"]
+    assert len(response_units) == 3
+    rebuilt = "".join(u.content for u in response_units)
+    assert rebuilt == "x" * 6100
+
+
+def test_parse_supported_json_missing_notes_raises():
+    with pytest.raises(RuntimeError, match="missing 'notes'"):
+        _parse_supported_json('{"supported": true}', "citation_evidence_check")
+
+
+def test_generate_review_missing_synthesis_key_raises(monkeypatch, raw_conn, tmp_repo):
+    report_id = _seed_report(raw_conn, tmp_repo)
+    _FakeLLM.responses = [
+        '{"selected_fields":["id","task_id"]}',
+        '{"supported":true,"notes":"match"}',
+        '{"supported":true,"notes":"supported"}',
+        '{"selected_fields":["id","stage","reason"]}',
+        '{"supported":true,"notes":"match"}',
+        '{"supported":true,"notes":"supported"}',
+        '{"selected_fields":["id","success","test_output"]}',
+        '{"supported":true,"notes":"match"}',
+        '{"supported":true,"notes":"supported"}',
+        '<edit file="a.py"><search>x=1</search><replacement>x=2</replacement></edit>',
+        "Methodology is acceptable.",
+        '{"recommendation":"accept","score":0.95}',
+    ]
+    monkeypatch.setattr("clean_room_agent.report.review_orchestrator.LoggedLLMClient", _FakeLLM)
+    with pytest.raises(RuntimeError, match="missing 'summary'"):
         generate_review(tmp_repo, report_id, _base_config())

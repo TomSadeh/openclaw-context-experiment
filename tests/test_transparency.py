@@ -32,6 +32,7 @@ _CORE_DIRS = [
     _SRC_ROOT / "orchestrator",
     _SRC_ROOT / "llm",
     _SRC_ROOT / "execute",
+    _SRC_ROOT / "report",
 ]
 
 
@@ -95,11 +96,11 @@ CURATED_UPDATE_ALLOWLIST: list[tuple[str, int, str]] = [
 # .get(key, False) silently hides missing data.
 VERDICT_GET_FALSE_ALLOWLIST: list[tuple[str, int, str]] = [
     # -- orchestrator/runner.py: boolean config flags, not verdict maps --
-    ("orchestrator/runner.py", 84, "config flag: decomposed_planning is Supplementary, defaults to False"),
-    ("orchestrator/runner.py", 92, "config flag: decomposed_part_grouping is Supplementary, defaults to False"),
-    ("orchestrator/runner.py", 100, "config flag: decomposed_scaffold is Supplementary, defaults to False"),
-    ("orchestrator/runner.py", 108, "config flag: decomposed_adjustment is Supplementary, defaults to False"),
-    ("orchestrator/runner.py", 116, "config flag: decomposed_error_classification is Supplementary, defaults to False"),
+    ("orchestrator/runner.py", 85, "config flag: decomposed_planning is Supplementary, defaults to False"),
+    ("orchestrator/runner.py", 93, "config flag: decomposed_part_grouping is Supplementary, defaults to False"),
+    ("orchestrator/runner.py", 101, "config flag: decomposed_scaffold is Supplementary, defaults to False"),
+    ("orchestrator/runner.py", 109, "config flag: decomposed_adjustment is Supplementary, defaults to False"),
+    ("orchestrator/runner.py", 117, "config flag: decomposed_error_classification is Supplementary, defaults to False"),
 ]
 
 # T-F: %.Ns format specifier in string constants — silent truncation of audit data.

@@ -30,6 +30,7 @@ _CORE_DIRS = [
     _SRC_ROOT / "orchestrator",
     _SRC_ROOT / "llm",
     _SRC_ROOT / "execute",
+    _SRC_ROOT / "report",
 ]
 
 # All src dirs (broader scan for some patterns).
@@ -60,7 +61,8 @@ def _rel(path: Path) -> str:
 
 # Pattern A: getattr with 3 args (silent default) in core logic.
 GETATTR_ALLOWLIST: list[tuple[str, int, str]] = [
-    # No entries — all getattr-with-default violations have been fixed.
+    # -- llm/client.py: interpreter-shutdown-safe stderr lookup in __del__ --
+    ("llm/client.py", 109, "Cleanup: __del__ uses stderr if available during interpreter shutdown"),
 ]
 
 # Pattern B: except blocks that catch and continue/return without re-raise.
@@ -90,6 +92,12 @@ CATCH_CONTINUE_ALLOWLIST: list[tuple[str, int, str]] = [
     ("execute/documentation.py", -1, "Boundary: LLM response with no edit blocks is valid (no changes needed)"),
     # -- execute/scaffold.py: compiler timeout is a structured result, not a crash --
     ("execute/scaffold.py", -1, "Boundary: compiler subprocess timeout translated to structured result"),
+    # -- retrieval/kb_stage.py: malformed date parse falls back to unknown age bucket --
+    ("retrieval/kb_stage.py", 192, "Boundary: malformed external date metadata treated as unknown age"),
+    # -- report/orchestrator.py: bounded retry loops and prompt-fit probes --
+    ("report/orchestrator.py", -1, "Boundary: report generation retries and budget probes use catch-and-continue"),
+    # -- report/review_orchestrator.py: bounded verification retries and prompt-fit probes --
+    ("report/review_orchestrator.py", -1, "Boundary: review verification loops use catch-and-continue"),
 ]
 
 # Pattern D: try/import/except — soft import failures.
@@ -310,3 +318,5 @@ def test_stage_preferred_roles_are_valid():
             f"Stage {name!r} declares preferred_role={role!r} which is not "
             f"a valid model role. Must be one of {valid_roles}."
         )
+
+

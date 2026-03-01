@@ -33,6 +33,7 @@ from clean_room_agent.retrieval.dataclasses import ContextPackage
 from clean_room_agent.token_estimation import validate_prompt_budget
 
 _CONTEXT_PACKAGE_SCHEMA_VERSION = 1
+_EVIDENCE_CHUNK_CHARS = 3000
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,16 @@ class _Divergence:
     reviewer_validation_executed: bool
     author_failing_tests: list[str]
     reviewer_failing_tests: list[str]
+
+
+@dataclass(frozen=True)
+class _EvidenceUnit:
+    unit_id: str
+    field: str
+    chunk_index: int
+    char_start: int
+    char_end: int
+    content: str
 
 
 class _SqliteCitationResolver(CitationResolver):
@@ -131,13 +142,7 @@ def generate_review(
 ) -> ReviewResult:
     """Generate a review for an existing report id."""
     run_review_preflight(repo_path, report_id)
-    review_cfg = require_config_section(config, "review")
-    max_citation_items = int(review_cfg.get("max_citation_audit_items", 200))
-    max_omission_items = int(review_cfg.get("max_omission_scan_items", 200))
-    if max_citation_items <= 0:
-        raise RuntimeError("review.max_citation_audit_items must be > 0")
-    if max_omission_items <= 0:
-        raise RuntimeError("review.max_omission_scan_items must be > 0")
+    require_config_section(config, "review")
 
     models_config = require_models_config(config)
     router = ModelRouter(models_config)
@@ -146,8 +151,10 @@ def generate_review(
 
     raw_conn = get_connection("raw", repo_path=repo_path)
     resolver = _SqliteCitationResolver(raw_conn)
+    audit_task_id: str | None = None
     try:
         report = get_report_by_id(raw_conn, report_id)
+        audit_task_id = report.task_id
         refs = parse_citations(report.content)
         citations_json = json.loads(report.citations_json)
         if not isinstance(citations_json, list):
@@ -158,10 +165,10 @@ def generate_review(
         with LoggedLLMClient(model) as llm:
             citation_details, citations_verified = _audit_citations(
                 llm, raw_conn, resolver, review_task_id, report.task_id, report.content, refs,
-                max_citation_items, trace_logger,
+                trace_logger,
             )
             omissions = _scan_omissions(
-                llm, raw_conn, review_task_id, report.task_id, refs, max_omission_items, trace_logger
+                llm, raw_conn, review_task_id, report.task_id, refs, trace_logger
             )
             divergence = _run_replication(
                 llm, raw_conn, review_task_id, report.task_id, report.context_package_id, trace_logger
@@ -195,12 +202,39 @@ def generate_review(
                     f"methodology={methodology}\n"
                 ),
                 trace_logger,
+            ) if _prompt_fits(
+                (
+                    f"citation_details={json.dumps(citation_details, sort_keys=True)}\n"
+                    f"omissions={json.dumps(omissions, sort_keys=True)}\n"
+                    f"replication={json.dumps(_divergence_to_dict(divergence), sort_keys=True)}\n"
+                    f"methodology={methodology}\n"
+                ),
+                SYSTEM_PROMPTS["review_synthesis"],
+                llm.config.context_window,
+                llm.config.max_tokens,
+                "review_synthesis",
+            ) else _run_synthesis_with_filter(
+                llm,
+                raw_conn,
+                review_task_id,
+                model.model,
+                citation_details,
+                omissions,
+                _divergence_to_dict(divergence),
+                methodology,
+                trace_logger,
             )
 
         synthesis = _extract_json_object(synthesis_json)
-        recommendation = synthesis.get("recommendation", "revise")
-        score = float(synthesis.get("score", 0.0))
-        summary = synthesis.get("summary", "")
+        if "recommendation" not in synthesis:
+            raise RuntimeError("review_synthesis response missing 'recommendation'")
+        if "score" not in synthesis:
+            raise RuntimeError("review_synthesis response missing 'score'")
+        if "summary" not in synthesis:
+            raise RuntimeError("review_synthesis response missing 'summary'")
+        recommendation = synthesis["recommendation"]
+        score = float(synthesis["score"])
+        summary = synthesis["summary"]
         if not isinstance(recommendation, str):
             raise RuntimeError("review_synthesis.recommendation must be string")
         if not isinstance(summary, str):
@@ -222,8 +256,11 @@ def generate_review(
             raw_review=raw_review,
             citations_checked=len(citation_details),
             citations_verified=citations_verified,
-            citation_details_json=json.dumps(citation_details, separators=(",", ":")),
-            omissions=json.dumps(omissions, separators=(",", ":")),
+            citation_reviews_json=json.dumps(citation_details, separators=(",", ":")),
+            omissions_json=json.dumps(omissions, separators=(",", ":")),
+            replication_json=json.dumps(_divergence_to_dict(divergence), separators=(",", ":")),
+            methodology_review=methodology,
+            synthesis_json=json.dumps(synthesis, separators=(",", ":")),
             recommendation=recommendation,
             score=score,
         )
@@ -240,7 +277,10 @@ def generate_review(
             summary=summary,
         )
     except CitationMaterializationMismatchError as e:
-        _log_review_audit(raw_conn, None, "materialization_mismatch", str(e))
+        _log_review_audit(raw_conn, audit_task_id, "materialization_mismatch", str(e))
+        raise
+    except Exception as e:
+        _log_review_audit(raw_conn, audit_task_id, "review_failure", str(e))
         raise
     finally:
         raw_conn.close()
@@ -254,54 +294,160 @@ def _audit_citations(
     target_task_id: str,
     report_content: str,
     refs,
-    max_items: int,
     trace_logger,
 ) -> tuple[list[dict], int]:
     details: list[dict] = []
     verified = 0
-    count = 0
     for ref in refs:
         for row_id in ref.ids():
-            if count >= max_items:
-                _log_review_audit(
-                    raw_conn,
-                    target_task_id,
-                    "citation_audit_cap_drop",
-                    f"dropped citation rows beyond cap={max_items}",
-                )
-                break
             if not resolver.row_exists(ref.table, row_id):
                 raise RuntimeError(f"Citation row missing during audit: {ref.table}:{row_id}")
             row = raw_conn.execute(f"SELECT * FROM {ref.table} WHERE id = ?", (row_id,)).fetchone()
-            prompt = (
+            claim_context = _citation_claim_contexts(report_content, ref.raw)
+            row_data = dict(row)
+            evidence_units = _materialize_row_evidence(ref.table, row_id, row_data)
+            manifest = _build_evidence_manifest(row_data, evidence_units)
+            plan_prompt = (
                 f"Citation: [@raw:{ref.table}:{row_id}]\n"
-                f"Claim context:\n{_citation_context(report_content, ref.raw)}\n"
-                f"DB row:\n{json.dumps(dict(row), sort_keys=True)}\n"
+                f"Claim context:\n{claim_context}\n"
+                f"Field manifest:\n{json.dumps(manifest, sort_keys=True)}\n"
             )
-            verdict = _complete_stage(
+            plan_response = _complete_stage(
                 llm,
                 raw_conn,
                 review_task_id,
                 llm.config.model,
-                "citation_audit",
-                SYSTEM_PROMPTS["citation_audit"],
-                prompt,
+                "citation_evidence_plan",
+                SYSTEM_PROMPTS["citation_evidence_plan"],
+                plan_prompt,
                 trace_logger,
                 sub_stage=f"{ref.table}:{row_id}",
-            ).strip()
-            is_verified = verdict.upper().startswith("PASS")
+            )
+            selected_fields = _parse_selected_fields(plan_response, manifest)
+            selected_units = [u for u in evidence_units if u.field in selected_fields]
+            if not selected_units:
+                raise RuntimeError(f"citation_evidence_plan selected zero fields for {ref.table}:{row_id}")
+            batches = _batch_evidence_units(
+                selected_units,
+                ref.table,
+                row_id,
+                claim_context,
+                llm.config.context_window,
+                llm.config.max_tokens,
+                SYSTEM_PROMPTS["citation_evidence_check"],
+                "citation_evidence_check",
+            )
+
+            checks: list[dict] = []
+            for batch_idx, batch in enumerate(batches, start=1):
+                check_prompt = (
+                    f"Citation: [@raw:{ref.table}:{row_id}]\n"
+                    f"Claim context:\n{claim_context}\n"
+                    f"Evidence units:\n{json.dumps([_evidence_unit_to_dict(u) for u in batch], sort_keys=True)}\n"
+                )
+                check_response = _complete_stage(
+                    llm,
+                    raw_conn,
+                    review_task_id,
+                    llm.config.model,
+                    "citation_evidence_check",
+                    SYSTEM_PROMPTS["citation_evidence_check"],
+                    check_prompt,
+                    trace_logger,
+                    sub_stage=f"{ref.table}:{row_id}:batch_{batch_idx}",
+                )
+                check = _parse_supported_json(check_response, "citation_evidence_check")
+                checks.append(
+                    {
+                        "batch_index": batch_idx,
+                        "unit_ids": [u.unit_id for u in batch],
+                        "supported": check["supported"],
+                        "notes": check["notes"],
+                    }
+                )
+
+            verdict_prompt = (
+                f"Citation: [@raw:{ref.table}:{row_id}]\n"
+                f"Claim context:\n{claim_context}\n"
+                f"Batch checks:\n{json.dumps(checks, sort_keys=True)}\n"
+            )
+            if not _prompt_fits(
+                verdict_prompt,
+                SYSTEM_PROMPTS["citation_verdict"],
+                llm.config.context_window,
+                llm.config.max_tokens,
+                "citation_verdict",
+            ):
+                filter_prompt = (
+                    f"Citation: [@raw:{ref.table}:{row_id}]\n"
+                    f"Claim context:\n{claim_context}\n"
+                    f"Batch checks:\n{json.dumps(checks, sort_keys=True)}\n"
+                )
+                filter_response = _complete_stage(
+                    llm,
+                    raw_conn,
+                    review_task_id,
+                    llm.config.model,
+                    "citation_verdict_filter",
+                    SYSTEM_PROMPTS["citation_verdict_filter"],
+                    filter_prompt,
+                    trace_logger,
+                    sub_stage=f"{ref.table}:{row_id}",
+                )
+                filter_data = _extract_json_object(filter_response)
+                selected_indices = filter_data.get("selected_batch_indices")
+                if not isinstance(selected_indices, list):
+                    raise RuntimeError("citation_verdict_filter.selected_batch_indices must be a list")
+                selected_set: set[int] = set()
+                for item in selected_indices:
+                    if not isinstance(item, int):
+                        raise RuntimeError("citation_verdict_filter.selected_batch_indices entries must be integers")
+                    selected_set.add(item)
+                filtered_checks = [c for c in checks if c["batch_index"] in selected_set]
+                if not filtered_checks:
+                    raise RuntimeError("citation_verdict_filter selected zero checks")
+                verdict_prompt = (
+                    f"Citation: [@raw:{ref.table}:{row_id}]\n"
+                    f"Claim context:\n{claim_context}\n"
+                    f"Batch checks:\n{json.dumps(filtered_checks, sort_keys=True)}\n"
+                )
+                if not _prompt_fits(
+                    verdict_prompt,
+                    SYSTEM_PROMPTS["citation_verdict"],
+                    llm.config.context_window,
+                    llm.config.max_tokens,
+                    "citation_verdict",
+                ):
+                    raise RuntimeError(
+                        "citation_verdict prompt still exceeds budget after citation_verdict_filter selection"
+                    )
+            verdict_response = _complete_stage(
+                llm,
+                raw_conn,
+                review_task_id,
+                llm.config.model,
+                "citation_verdict",
+                SYSTEM_PROMPTS["citation_verdict"],
+                verdict_prompt,
+                trace_logger,
+                sub_stage=f"{ref.table}:{row_id}",
+            )
+            verdict = _parse_supported_json(verdict_response, "citation_verdict")
+            is_verified = verdict["supported"]
             if is_verified:
                 verified += 1
             details.append({
                 "ref": f"[@raw:{ref.table}:{row_id}]",
                 "table": ref.table,
                 "ids": [row_id],
-                "claim_context": _citation_context(report_content, ref.raw),
-                "db_content_summary": json.dumps(dict(row), sort_keys=True),
+                "claim_context": claim_context,
+                "evidence_manifest": manifest,
+                "selected_fields": selected_fields,
+                "checks": checks,
+                "verdict": verdict,
                 "verified": is_verified,
-                "notes": "" if is_verified else verdict,
+                "notes": verdict["notes"],
             })
-            count += 1
     return details, verified
 
 
@@ -311,7 +457,6 @@ def _scan_omissions(
     review_task_id: str,
     target_task_id: str,
     refs,
-    max_items: int,
     trace_logger,
 ) -> list[str]:
     cited = {f"validation_results:{r}" for ref in refs if ref.table == "validation_results" for r in ref.ids()}
@@ -333,36 +478,278 @@ def _scan_omissions(
             continue
         status = "success" if row["success"] else "failure"
         candidates.append(f"Row [@raw:validation_results:{row['id']}] status={status} is not cited.")
-        if len(candidates) >= max_items:
-            _log_review_audit(
-                raw_conn,
-                target_task_id,
-                "omission_scan_cap_drop",
-                f"dropped omissions beyond cap={max_items}",
-            )
-            break
     if len(candidates) == 0:
         return []
-    response = _complete_stage(
+    model_cfg = llm.config
+    stage_name = "omission_scan"
+    system_prompt = SYSTEM_PROMPTS[stage_name]
+    batches = _batch_omission_candidates(
+        candidates,
+        model_cfg.context_window,
+        model_cfg.max_tokens,
+        system_prompt,
+        stage_name,
+    )
+    significant: list[str] = []
+    for idx, batch in enumerate(batches, start=1):
+        response = _complete_stage(
+            llm,
+            raw_conn,
+            review_task_id,
+            llm.config.model,
+            stage_name,
+            system_prompt,
+            "Candidates:\n" + "\n".join(batch),
+            trace_logger,
+            sub_stage=f"batch_{idx}",
+        )
+        data = _extract_json_object(response)
+        if "significant" not in data:
+            raise RuntimeError("omission_scan response missing 'significant'")
+        batch_significant = data["significant"]
+        if not isinstance(batch_significant, list):
+            raise RuntimeError("omission_scan.significant must be a list")
+        for item in batch_significant:
+            if not isinstance(item, str):
+                raise RuntimeError("omission_scan significant items must be strings")
+            significant.append(item)
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in significant:
+        if item in seen:
+            continue
+        seen.add(item)
+        out.append(item)
+    return out
+
+
+def _materialize_row_evidence(table: str, row_id: int, row_data: dict) -> list[_EvidenceUnit]:
+    """Materialize deterministic, lossless row evidence units with fixed-size chunks."""
+    units: list[_EvidenceUnit] = []
+    for field in sorted(row_data.keys()):
+        value = row_data[field]
+        if isinstance(value, str):
+            text = value
+        elif isinstance(value, (bytes, bytearray, memoryview)):
+            text = bytes(value).decode("utf-8", errors="strict")
+        else:
+            text = json.dumps(value, sort_keys=True)
+        if len(text) == 0:
+            unit_id = f"{table}:{row_id}:{field}:0"
+            units.append(_EvidenceUnit(unit_id, field, 0, 0, 0, text))
+            continue
+        chunk_index = 0
+        start = 0
+        while start < len(text):
+            end = min(start + _EVIDENCE_CHUNK_CHARS, len(text))
+            unit_id = f"{table}:{row_id}:{field}:{chunk_index}"
+            units.append(_EvidenceUnit(unit_id, field, chunk_index, start, end, text[start:end]))
+            chunk_index += 1
+            start = end
+    return units
+
+
+def _build_evidence_manifest(row_data: dict, units: list[_EvidenceUnit]) -> list[dict]:
+    counts: dict[str, int] = {}
+    for unit in units:
+        counts[unit.field] = counts.get(unit.field, 0) + 1
+    manifest: list[dict] = []
+    for field in sorted(row_data.keys()):
+        value = row_data[field]
+        if isinstance(value, str):
+            value_type = "str"
+            total_chars = len(value)
+        elif isinstance(value, (bytes, bytearray, memoryview)):
+            value_type = "bytes"
+            total_chars = len(value)
+        else:
+            value_type = type(value).__name__
+            total_chars = len(json.dumps(value, sort_keys=True))
+        manifest.append(
+            {
+                "field": field,
+                "value_type": value_type,
+                "total_chars": total_chars,
+                "chunk_count": counts.get(field, 0),
+            }
+        )
+    return manifest
+
+
+def _parse_selected_fields(response_text: str, manifest: list[dict]) -> list[str]:
+    data = _extract_json_object(response_text)
+    selected = data.get("selected_fields")
+    if not isinstance(selected, list):
+        raise RuntimeError("citation_evidence_plan.selected_fields must be a list")
+    known = {item["field"] for item in manifest}
+    out: list[str] = []
+    for item in selected:
+        if not isinstance(item, str):
+            raise RuntimeError("citation_evidence_plan.selected_fields entries must be strings")
+        if item not in known:
+            raise RuntimeError(f"citation_evidence_plan selected unknown field {item!r}")
+        if item not in out:
+            out.append(item)
+    return out
+
+
+def _evidence_unit_to_dict(unit: _EvidenceUnit) -> dict:
+    return {
+        "unit_id": unit.unit_id,
+        "field": unit.field,
+        "chunk_index": unit.chunk_index,
+        "char_start": unit.char_start,
+        "char_end": unit.char_end,
+        "content": unit.content,
+    }
+
+
+def _batch_evidence_units(
+    units: list[_EvidenceUnit],
+    table: str,
+    row_id: int,
+    claim_context: str,
+    context_window: int,
+    max_tokens: int,
+    system_prompt: str,
+    stage_name: str,
+) -> list[list[_EvidenceUnit]]:
+    """Split evidence units into budget-valid batches without dropping units."""
+    batches: list[list[_EvidenceUnit]] = []
+    current: list[_EvidenceUnit] = []
+    for unit in units:
+        proposal = current + [unit]
+        proposal_prompt = (
+            f"Citation: [@raw:{table}:{row_id}]\n"
+            f"Claim context:\n{claim_context}\n"
+            f"Evidence units:\n{json.dumps([_evidence_unit_to_dict(item) for item in proposal], sort_keys=True)}\n"
+        )
+        try:
+            validate_prompt_budget(
+                proposal_prompt,
+                system_prompt,
+                context_window,
+                max_tokens,
+                stage_name,
+            )
+            current = proposal
+        except ValueError:
+            if not current:
+                raise RuntimeError(
+                    "Single evidence unit exceeds prompt budget; reduce _EVIDENCE_CHUNK_CHARS"
+                )
+            batches.append(current)
+            current = [unit]
+    if current:
+        batches.append(current)
+    return batches
+
+
+def _parse_supported_json(response_text: str, stage_name: str) -> dict:
+    data = _extract_json_object(response_text)
+    if "supported" not in data:
+        raise RuntimeError(f"{stage_name} response missing 'supported'")
+    if "notes" not in data:
+        raise RuntimeError(f"{stage_name} response missing 'notes'")
+    supported = data["supported"]
+    notes = data["notes"]
+    if not isinstance(supported, bool):
+        raise RuntimeError(f"{stage_name}.supported must be bool")
+    if not isinstance(notes, str):
+        raise RuntimeError(f"{stage_name}.notes must be string")
+    return {"supported": supported, "notes": notes}
+
+
+def _prompt_fits(
+    prompt: str,
+    system_prompt: str,
+    context_window: int,
+    max_tokens: int,
+    stage_name: str,
+) -> bool:
+    try:
+        validate_prompt_budget(prompt, system_prompt, context_window, max_tokens, stage_name)
+    except ValueError:
+        return False
+    return True
+
+
+def _run_synthesis_with_filter(
+    llm: LoggedLLMClient,
+    raw_conn,
+    review_task_id: str,
+    model_name: str,
+    citation_details: list[dict],
+    omissions: list[str],
+    replication: dict,
+    methodology: str,
+    trace_logger,
+) -> str:
+    manifest = [
+        {
+            "ref": item["ref"],
+            "verified": item["verified"],
+            "selected_field_count": len(item.get("selected_fields", [])),
+            "check_count": len(item.get("checks", [])),
+        }
+        for item in citation_details
+    ]
+    filter_prompt = (
+        f"Citation manifest:\n{json.dumps(manifest, sort_keys=True)}\n"
+        f"Omissions count: {len(omissions)}\n"
+        f"Replication summary:\n{json.dumps(replication, sort_keys=True)}\n"
+    )
+    filter_response = _complete_stage(
         llm,
         raw_conn,
         review_task_id,
-        llm.config.model,
-        "omission_scan",
-        SYSTEM_PROMPTS["omission_scan"],
-        "Candidates:\n" + "\n".join(candidates),
+        model_name,
+        "review_synthesis_filter",
+        SYSTEM_PROMPTS["review_synthesis_filter"],
+        filter_prompt,
         trace_logger,
     )
-    data = _extract_json_object(response)
-    significant = data.get("significant", [])
-    if not isinstance(significant, list):
-        raise RuntimeError("omission_scan.significant must be a list")
-    out: list[str] = []
-    for item in significant:
+    data = _extract_json_object(filter_response)
+    selected_refs = data.get("selected_refs")
+    include_omissions = data.get("include_omissions")
+    if not isinstance(selected_refs, list):
+        raise RuntimeError("review_synthesis_filter.selected_refs must be a list")
+    if not isinstance(include_omissions, bool):
+        raise RuntimeError("review_synthesis_filter.include_omissions must be bool")
+    selected_set: set[str] = set()
+    for item in selected_refs:
         if not isinstance(item, str):
-            raise RuntimeError("omission_scan significant items must be strings")
-        out.append(item)
-    return out
+            raise RuntimeError("review_synthesis_filter.selected_refs entries must be strings")
+        selected_set.add(item)
+    filtered_citations = [item for item in citation_details if item["ref"] in selected_set]
+    if not filtered_citations:
+        raise RuntimeError("review_synthesis_filter selected zero citation refs")
+    synthesis_prompt = (
+        f"citation_details={json.dumps(filtered_citations, sort_keys=True)}\n"
+        f"omissions={json.dumps(omissions if include_omissions else [], sort_keys=True)}\n"
+        f"replication={json.dumps(replication, sort_keys=True)}\n"
+        f"methodology={methodology}\n"
+    )
+    if not _prompt_fits(
+        synthesis_prompt,
+        SYSTEM_PROMPTS["review_synthesis"],
+        llm.config.context_window,
+        llm.config.max_tokens,
+        "review_synthesis",
+    ):
+        raise RuntimeError(
+            "review_synthesis prompt still exceeds budget after review_synthesis_filter selection"
+        )
+    return _complete_stage(
+        llm,
+        raw_conn,
+        review_task_id,
+        model_name,
+        "review_synthesis",
+        SYSTEM_PROMPTS["review_synthesis"],
+        synthesis_prompt,
+        trace_logger,
+    )
 
 
 def _run_replication(
@@ -478,20 +865,61 @@ def _compare_replication(author: dict, reviewer_output: str) -> _Divergence:
 def _normalize_ops(edits) -> list[tuple[str, int, int, str]]:
     ops: list[tuple[str, int, int, str]] = []
     for edit in edits:
-        digest = hashlib.sha256(edit.replacement.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(
+            (edit.search + "\n<SEP>\n" + edit.replacement).encode("utf-8")
+        ).hexdigest()
         # Line numbers are not present in XML edit format; use deterministic sentinel.
         ops.append((edit.file_path, -1, -1, digest))
     ops.sort()
     return ops
 
 
+def _batch_omission_candidates(
+    candidates: list[str],
+    context_window: int,
+    max_tokens: int,
+    system_prompt: str,
+    stage_name: str,
+) -> list[list[str]]:
+    """Split omission candidates into budget-valid batches without dropping rows."""
+    batches: list[list[str]] = []
+    current: list[str] = []
+    for candidate in candidates:
+        proposal = current + [candidate]
+        proposal_prompt = "Candidates:\n" + "\n".join(proposal)
+        try:
+            validate_prompt_budget(
+                proposal_prompt,
+                system_prompt,
+                context_window,
+                max_tokens,
+                stage_name,
+            )
+            current = proposal
+        except ValueError:
+            if not current:
+                raise RuntimeError(
+                    "Single omission candidate exceeds prompt budget; refine omission candidate rendering"
+                )
+            batches.append(current)
+            current = [candidate]
+    if current:
+        batches.append(current)
+    return batches
+
+
 def _citation_context(text: str, raw_citation: str) -> str:
-    idx = text.find(raw_citation)
-    if idx == -1:
-        return ""
-    start = max(0, idx - 160)
-    end = min(len(text), idx + len(raw_citation) + 160)
-    return text[start:end]
+    return _citation_claim_contexts(text, raw_citation)
+
+
+def _citation_claim_contexts(text: str, raw_citation: str) -> str:
+    """Collect all paragraph-level occurrences for a citation token, preserving full local context."""
+    parts = text.split("\n\n")
+    matches: list[str] = []
+    for idx, part in enumerate(parts):
+        if raw_citation in part:
+            matches.append(f"[occurrence {idx + 1}]\n{part.strip()}")
+    return "\n\n".join(matches)
 
 
 def _divergence_to_dict(d: _Divergence) -> dict:
