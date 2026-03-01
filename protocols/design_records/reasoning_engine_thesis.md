@@ -15,6 +15,50 @@ The clean room agent architecture already separates knowledge from reasoning —
 
 Jane is a **reasoning engine**, not a knowledge store. The model's weights contain reasoning procedures — how to analyze, how to debug, how to plan, how to verify. All domain knowledge arrives through the retrieval pipeline into the context window. This separation is not incidental; it is the load-bearing architectural decision that everything else depends on.
 
+## Open question: why does pooling knowledge and reasoning in one model degrade both?
+
+**Status:** Hypothesis — not proven, but worth stating and testing.
+
+The architecture separates knowledge from reasoning. The evidence supports this (RETRO, Phi-1, the research literature). But the deeper question is: why should this separation help at all? The following is a hunch about the mechanism.
+
+**Knowledge is deterministic.** A paper about quantum mechanics says what it says. The definition of `malloc` doesn't change between readings. The syntax of C is fixed. When you retrieve a knowledge item, the correct behavior is to return the same answer every time. The operation is a lookup, and a lookup has one correct output.
+
+**Reasoning is fundamentally stochastic.** Given a set of facts (priors), your conclusions are probability distributions over possible answers. Some reasoning tasks have near-deterministic distributions — "if A implies B, and A is true, does B follow?" is 99.9% one answer. But as tasks grow more complex, the distribution widens. You might be 70% confident in one approach, 25% in another, 5% in a third. The more complex the reasoning, the wider the distribution. At its core, reasoning is a stochastic process — and this is a feature. Exploring multiple paths, considering alternatives, weighing tradeoffs — these require genuine uncertainty in the inference process.
+
+**Knowledge shapes priors; reasoning operates over them.** Deterministic knowledge shifts the probability distribution that reasoning operates on. If you know (from the KB) that `malloc` returns `NULL` on failure, your reasoning about error handling starts from a different distribution than if you had to guess what `malloc` does. The knowledge is the prior. The reasoning is the update. They are different operations with different mathematical character.
+
+**The tension in pooled models.** Current LLMs apply a single stochastic process (next-token sampling) to both operations. When the model is asked a factual question, it *generates* the answer probabilistically — rolling dice on a question that has exactly one answer. This is where hallucination comes from: not a reasoning failure, but applying a non-deterministic process to a deterministic task. Conversely, when the model needs to reason creatively, memorized patterns from training anchor it to familiar solutions — the deterministic knowledge in the weights constrains the stochastic process that should be exploring.
+
+The hypothesis: separating knowledge (deterministic lookup from the KB) from reasoning (stochastic inference by the model) works because it lets each operation use the process appropriate to its nature. The KB doesn't hallucinate because it's a database query, not a generation. The model reasons more freely because it isn't also trying to be an encyclopedia.
+
+**What would confirm or refute this:**
+
+- If a retrieval-augmented model hallucinates facts that ARE in the retrieved context at similar rates to facts from its weights, the separation doesn't help — the problem is in the reasoning process itself, not the knowledge source.
+- If a model with zero factual knowledge in weights (trained only on procedural data) reasons *better* than the same architecture trained on mixed procedural + factual data, the interference hypothesis is supported.
+- If temperature has no effect on factual recall but significant effect on reasoning quality, the two operations genuinely have different optimal inference parameters, supporting the claim that they should be separated.
+
+**Corollary: why RAG and semantic search are the wrong tool.** Embedding-based retrieval applies a stochastic process (approximate nearest-neighbor in a learned vector space) to a deterministic task (knowledge lookup). This is the same category error as generating facts via next-token sampling. An embedding similarity score of 0.83 is an unexplainable float — why 0.83? What does it mean? When it's wrong, the wrong content enters the context window, and the model reasons over it with full confidence.
+
+Semantic search works for humans because humans are the final curation layer. You scan 10 Google results, ignore 7, click 2, and apply your own relevance judgment. The embedding only needs to be approximately right — the human finishes the job. LLMs cannot do this. Attention operates over the entire context window. There is no "scan and ignore." Irrelevant retrieved content doesn't just waste tokens — it actively interferes with reasoning. The model trusts the room.
+
+The clean room architecture replaces the fuzzy step entirely: deterministic pre-filtering (AST, dependency graphs, git co-change, metadata queries) produces exact, auditable candidates, then an LLM judgment call evaluates each candidate with a logged yes/no decision and rationale. No unexplainable floats. No approximate similarity. Default-deny if the signal isn't positive. Knowledge retrieval is deterministic, so use a deterministic process.
+
+**Corollary: expertise as defense against noise.** A fully-fledged Jane with a comprehensive KB handles noisy input (e.g., raw web search results) the way a human expert handles pop-science articles — not as a student consuming new information, but as an authority evaluating claims. The curated KB provides deterministic ground truth. Noisy input enters the context alongside that ground truth and is judged against it. Contradictions are detectable and resolvable — the verified KB wins. Genuinely new information can be evaluated for plausibility against existing knowledge.
+
+A pure LLM cannot do this. Its knowledge is probabilistic, in weights, unverifiable at inference time. It cannot confidently compare external claims against what it "knows" because what it knows is a probability distribution, not ground truth. The clean room architecture is not fragile to noisy input — it is more robust, because the KB is an anchor that noisy content is evaluated against, not mixed into. The expertise is the defense.
+
+This also reframes the KB's role. It is not just "what the model reads from." It is what the model *judges against*. Context curation serves retrieval (delivering the right knowledge) and verification (grounding the model's evaluation of new or uncertain input) simultaneously.
+
+**Analogy: the invention of writing.** Current LLMs are pre-literate. All knowledge lives in the head (weights). Each conversation starts fresh — no persistent external memory. Knowledge transmission between model generations is lossy — fine-tuning is oral tradition, subject to drift and degradation. Capacity is bounded by brain size (parameter count). The model cannot verify its own memories against an external record because no such record exists. This is why models hallucinate: they are "remembering" from an unreliable, unverifiable internal store.
+
+Writing changed everything for humans not by making individuals smarter, but by externalizing the storage bottleneck. Knowledge persisted outside heads. Each generation built on the last without re-learning everything. Claims could be checked against written records. Specialization became possible because not everyone needed to memorize everything.
+
+The three-database architecture is writing for LLMs. The curated DB is the library — organized, indexed, searchable, deterministic. The raw DB is the historical record. The session DB is the working notebook. The model is freed from memorization and can specialize in reasoning, just as literate humans could specialize in thinking because they no longer needed to memorize everything.
+
+The architecture recapitulates the full stack of human knowledge infrastructure: writing (externalized memory) → libraries (organized knowledge) → peer review (quality control via the report/review cycle) → the scientific method (hypothesis, test, publish, replicate) → institutions for knowledge creation (the population of Janes). Humans took five thousand years to build that stack. Jane gets it on day one.
+
+This remains a hunch. But if correct, it means the clean room architecture isn't just a practical optimization — it's aligned with a fundamental distinction in the nature of the operations.
+
 ## Procedural Data by Design
 
 The transparency principle — "every decision must be explicit, logged, and traceable" — was designed for auditability. It also produces exactly the data format that research identifies as optimal for training reasoning.

@@ -11,3 +11,4 @@ __pycache__/
 .clean_room/
 .ck/
 knowledge_base/
+.pytest_temp*/
