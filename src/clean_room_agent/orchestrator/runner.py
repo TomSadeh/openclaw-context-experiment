@@ -66,6 +66,15 @@ from clean_room_agent.execute.scaffold import (
 )
 from clean_room_agent.llm.client import LoggedLLMClient
 from clean_room_agent.llm.router import ModelRouter
+from clean_room_agent.orchestrator.settings import (
+    resolve_budget as _resolve_budget,
+    resolve_stages as _resolve_stages,
+    use_decomposed_adjustment as _use_decomposed_adjustment,
+    use_decomposed_error_classification as _use_decomposed_error_classification,
+    use_decomposed_part_grouping as _use_decomposed_part_grouping,
+    use_decomposed_planning as _use_decomposed_planning,
+    use_decomposed_scaffold as _use_decomposed_scaffold,
+)
 from clean_room_agent.orchestrator.validator import require_testing_config, run_validation
 from clean_room_agent.retrieval.dataclasses import BudgetConfig
 from clean_room_agent.retrieval.pipeline import run_pipeline
@@ -77,75 +86,10 @@ logger = logging.getLogger(__name__)
 _MAX_CUMULATIVE_DIFF_CHARS = 50_000
 
 
-def _use_decomposed_planning(config: dict) -> bool:
-    """Check if decomposed planning is enabled. Supplementary, default False."""
-    orch = config.get("orchestrator", {})
-    if "decomposed_planning" not in orch:
-        logger.debug("decomposed_planning not in config, defaulting to False")
-    return bool(orch.get("decomposed_planning", False))
-
-
-def _use_decomposed_part_grouping(config: dict) -> bool:
-    """Check if decomposed part grouping is enabled. Supplementary, default False."""
-    orch = config.get("orchestrator", {})
-    if "decomposed_part_grouping" not in orch:
-        logger.debug("decomposed_part_grouping not in config, defaulting to False")
-    return bool(orch.get("decomposed_part_grouping", False))
-
-
-def _use_decomposed_scaffold(config: dict) -> bool:
-    """Check if decomposed scaffold is enabled. Supplementary, default False."""
-    orch = config.get("orchestrator", {})
-    if "decomposed_scaffold" not in orch:
-        logger.debug("decomposed_scaffold not in config, defaulting to False")
-    return bool(orch.get("decomposed_scaffold", False))
-
-
-def _use_decomposed_adjustment(config: dict) -> bool:
-    """Check if decomposed adjustment is enabled. Supplementary, default False."""
-    orch = config.get("orchestrator", {})
-    if "decomposed_adjustment" not in orch:
-        logger.debug("decomposed_adjustment not in config, defaulting to False")
-    return bool(orch.get("decomposed_adjustment", False))
-
-
-def _use_decomposed_error_classification(config: dict) -> bool:
-    """Check if decomposed error classification is enabled. Supplementary, default False."""
-    orch = config.get("orchestrator", {})
-    if "decomposed_error_classification" not in orch:
-        logger.debug("decomposed_error_classification not in config, defaulting to False")
-    return bool(orch.get("decomposed_error_classification", False))
-
-
 def _cap_cumulative_diff(diff: str, *, max_chars: int = _MAX_CUMULATIVE_DIFF_CHARS) -> str:
     """Validate cumulative diff size (fail-fast, no truncation)."""
     from clean_room_agent.orchestrator.git_ops import truncate_diff
     return truncate_diff(diff, max_chars)
-
-
-def _resolve_budget(config: dict, role: str) -> BudgetConfig:
-    """Resolve budget for a given model role. Hard error if missing."""
-    models_config = require_models_config(config)
-    router = ModelRouter(models_config)
-    model_config = router.resolve(role)
-    budget_config = require_config_section(config, "budget")
-    rt = budget_config.get("reserved_tokens")
-    if rt is None:
-        raise RuntimeError(
-            "Missing reserved_tokens in [budget] section of config.toml."
-        )
-    return BudgetConfig(context_window=model_config.context_window, reserved_tokens=rt)
-
-
-def _resolve_stages(config: dict) -> list[str]:
-    """Resolve stage names from config. Hard error if missing."""
-    stages_config = require_config_section(config, "stages")
-    default_stages = stages_config.get("default")
-    if not default_stages:
-        raise RuntimeError(
-            "Missing default in [stages] section of config.toml."
-        )
-    return [s.strip() for s in default_stages.split(",")]
 
 
 def _flush_llm_calls(

@@ -9,6 +9,10 @@ import click
 
 from clean_room_agent.commands import make_trace_logger, resolve_budget, resolve_stages
 from clean_room_agent.config import load_config, require_models_config
+from clean_room_agent.orchestrator.settings import (
+    use_decomposed_part_grouping,
+    use_decomposed_planning,
+)
 
 
 def run_plan(
@@ -69,15 +73,13 @@ def run_plan(
 
         # Phase 3: execute plan
         # Flush LLM records even if execute_plan raises (T28 traceability)
-        from clean_room_agent.orchestrator.runner import _use_decomposed_planning
-        decomposed = _use_decomposed_planning(config)
+        decomposed = use_decomposed_planning(config)
         with LoggedLLMClient(reasoning_config) as llm:
             try:
                 if decomposed:
-                    from clean_room_agent.orchestrator.runner import _use_decomposed_part_grouping
                     meta_plan = decomposed_meta_plan(
                         package, task, llm,
-                        use_binary_grouping=_use_decomposed_part_grouping(config),
+                        use_binary_grouping=use_decomposed_part_grouping(config),
                     )
                 else:
                     meta_plan = execute_plan(
