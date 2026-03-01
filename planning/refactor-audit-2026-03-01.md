@@ -32,7 +32,7 @@ Simplify the codebase by reducing module size, removing duplication, and improvi
 
 - [ ] Split `orchestrator/runner.py` by lifecycle:
   - [x] init/context
-  - [ ] execution loop
+  - [~] execution loop (helper extraction in progress)
   - [x] rollback/recovery
   - [x] cleanup/finalization
   - [ ] single-pass path
@@ -53,4 +53,7 @@ Phase 3, item 1:
 - Rollback/recovery extraction completed:
   - Added `orchestrator/recovery.py` for cumulative diff + rollback helpers.
   - Kept `runner.py` compatibility wrappers for existing tests and patch points.
-- Next slice: extract execution-loop orchestration into dedicated module.
+- Execution helper extraction started:
+  - Added `orchestrator/common.py` for topological sort, task-run lookup, temp-plan writing, and LLM flush/token helpers.
+  - Kept `runner.py` compatibility wrappers for existing tests and patch points.
+- Next slice: extract the run-loop body (`run_orchestrator` / `run_single_pass`) into dedicated module(s).
