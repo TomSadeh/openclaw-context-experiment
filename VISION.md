@@ -263,6 +263,7 @@ The technical architecture is described in detail across the planning documents.
 | `scaffold_then_implement.md` | Two-phase code generation pattern |
 | `paper_writing_pipeline.md` | Report, review, and replication pipeline modes |
 | `pretraining_data_strategy.md` | Pre-training corpus: seed data, Jane's output as dominant source, three-mechanism separation |
+| `seed_model_finetuning.md` | Seed model fine-tuning on cloud compute before air-gap (pending Qwen 3.5 small dense) |
 
 ### Governance and audits (`protocols/`)
 
