@@ -82,6 +82,8 @@ CATCH_CONTINUE_ALLOWLIST: list[tuple[str, int, str]] = [
     # failure, continue to the next step, and produce a complete OrchestratorResult.
     # Also includes cleanup handlers (branch delete, temp file removal).
     ("orchestrator/runner.py", -1, "Orchestrator step boundary: per-step error capture with state recording"),
+    # -- orchestrator/lifecycle.py: extracted orchestrator init/cleanup boundaries --
+    ("orchestrator/lifecycle.py", -1, "Orchestrator lifecycle boundary: cleanup/session archival best-effort handlers"),
     # -- orchestrator/git_ops.py: per-branch cleanup during bulk deletion --
     ("orchestrator/git_ops.py", -1, "Cleanup: per-branch delete failure during bulk cleanup"),
     # -- orchestrator/validator.py: command timeout translation --
