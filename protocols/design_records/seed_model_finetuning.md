@@ -118,10 +118,12 @@ Reject examples where the teacher hallucinated code, cited non-existent lines, o
 
 ### Training Configuration
 
-- **Method:** Full fine-tune (not LoRA) — the model is small enough, and we want the reasoning form deeply embedded in the weights, not in an adapter overlay. LoRA would work but full fine-tune is better for this purpose.
-- **Learning rate:** Standard for small model fine-tuning (~2e-5, with warmup)
+- **Method:** Start with LoRA. Cheaper, faster to iterate, and may be sufficient — the base model already has language competence and general reasoning; we're only teaching a specific output pattern. If LoRA doesn't produce strong enough structure compliance and citation quality, escalate to full fine-tune.
+- **LoRA config:** Rank 16-64, alpha = 2x rank, target all attention + MLP layers. Standard for pattern-teaching fine-tunes on small models.
+- **Learning rate:** ~2e-4 for LoRA (higher than full fine-tune), with warmup.
 - **Epochs:** 2-3 over the dataset. Watch for overfitting on the specific examples vs. learning the general pattern.
 - **Evaluation:** Hold out 10% of examples. Evaluate on: does the model produce the correct report structure on unseen code? Are citations present? Are limitations sections non-empty?
+- **Escalation to full fine-tune:** Only if LoRA evaluation shows the reasoning form isn't sticking — the model reverts to base behavior on unseen code, or citations are absent/hallucinated despite training examples. Full fine-tune is the fallback, not the default.
 
 ### Evaluation Before Deployment
 
@@ -157,7 +159,8 @@ This design record and `pretraining_data_strategy.md` address different time hor
 | **Base** | Existing Qwen 3.5 base model | From initial weights |
 | **Data** | 20-50K curated examples (~50M tokens) | Seed corpus + Jane's output (~10B+ tokens) |
 | **Goal** | Teach reasoning form to existing model | Build a purpose-trained reasoning engine |
-| **Cost** | $20-50 cloud GPU | Days of local GPU time |
+| **Method** | LoRA first, full fine-tune only if needed | Full pre-training from initial weights |
+| **Cost** | $10-50 cloud GPU (LoRA is cheaper) | Days of local GPU time |
 | **Result** | Seed model for air-gapped machine | Next-generation model, potentially smaller |
 
 The seed fine-tune is a bridge — gets Jane started producing useful work (and training data) immediately. The from-scratch pre-training is the destination — a purpose-built reasoning engine trained on Jane's own structured output.
@@ -166,6 +169,6 @@ The seed fine-tune is a bridge — gets Jane started producing useful work (and 
 
 - **Qwen 3.5 small dense model sizes and capabilities.** Update this document when released.
 - **Optimal teacher model for synthetic data generation.** Claude produces high-quality structured text but is expensive at scale. Qwen 3.5 large (if available) may be more cost-effective for generating 50K examples. A mix may work — Claude for the highest-quality seed examples, Qwen for volume.
-- **Full fine-tune vs. LoRA for the seed.** Full fine-tune is recommended for deeply embedding the reasoning form, but LoRA is faster and cheaper to iterate on. Consider LoRA for experimentation, full fine-tune for the final seed.
+- **LoRA sufficiency.** LoRA is the default. Full fine-tune is the escalation path if LoRA doesn't embed the reasoning form deeply enough. Empirical — evaluate on structure compliance and citation quality.
 - **Classifier fine-tuning data.** The classifier's binary judgment examples can likely be generated synthetically from the pipeline's existing prompt templates. Lower effort than the reasoning model fine-tune.
 - **How much iteration is needed.** The first fine-tune may work well or may need significant data/hyperparameter iteration. Budget for 3-5 iterations before settling on the final seed model.
