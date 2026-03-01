@@ -56,18 +56,21 @@ class TraceLogger:
     ) -> None:
         """Record a batch of flushed call dicts from LoggedLLMClient.flush()."""
         for call in calls:
+            response = _require_call_field(call, "response")
+            thinking = _require_call_field(call, "thinking")
+            error = _require_call_field(call, "error")
             record = {
                 "stage_name": stage_name,
                 "call_type": call_type,
                 "model": model,
                 "system": call.get("system"),
                 "prompt": call.get("prompt"),
-                "response": call.get("response", ""),
-                "thinking": call.get("thinking", ""),
+                "response": response,
+                "thinking": thinking,
                 "prompt_tokens": call.get("prompt_tokens"),
                 "completion_tokens": call.get("completion_tokens"),
                 "elapsed_ms": call.get("elapsed_ms"),
-                "error": call.get("error", ""),
+                "error": error,
             }
             self._accumulate_stats(record)
             self._sections_file.write(self._format_call(self._next_call_number, record))
@@ -203,3 +206,15 @@ class TraceLogger:
             parts.append(f"### Error\n{fence}\n{error}\n{fence}\n")
 
         return "\n".join(parts)
+
+
+def _require_call_field(call: dict, field: str) -> str:
+    """Require a string field in flushed call records."""
+    if field not in call:
+        raise RuntimeError(f"TraceLogger.log_calls missing required call field: {field}")
+    value = call[field]
+    if not isinstance(value, str):
+        raise RuntimeError(
+            f"TraceLogger.log_calls field {field!r} must be str, got {type(value).__name__}"
+        )
+    return value

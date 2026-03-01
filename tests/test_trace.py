@@ -299,3 +299,12 @@ class TestTraceLogger:
 
         logger.finalize()
         assert not logger._sections_path.exists()
+
+    def test_missing_required_call_field_raises(self, tmp_path):
+        """Trace logger fails fast if required flush schema fields are missing."""
+        out = tmp_path / "trace.md"
+        logger = TraceLogger(out, task_id="task-missing", task_description="missing field test")
+        bad_call = _make_call()
+        del bad_call["response"]
+        with pytest.raises(RuntimeError, match="missing required call field: response"):
+            logger.log_calls("scope", "retrieval", [bad_call], model="test-model")

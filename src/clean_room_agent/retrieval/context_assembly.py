@@ -421,11 +421,11 @@ def _refilter_files(
         prompt, REFILTER_SYSTEM, llm.config.context_window, llm.config.max_tokens,
     )
     if not fits:
-        logger.warning(
-            "R3: refilter prompt too large (%d tokens, available %d) — falling back to priority drop",
-            estimated, available,
+        raise RuntimeError(
+            "R3/R1: refilter prompt exceeds model budget "
+            f"({estimated} tokens, available {available}). "
+            "Upstream curation must reduce candidate set before refilter."
         )
-        return {rf["path"] for rf in _drop_by_priority(rendered_files, budget_limit)}
 
     response = llm.complete(prompt, system=REFILTER_SYSTEM)
     keep_list = parse_json_response(response.text, "refilter")
@@ -604,3 +604,4 @@ def _extract_supporting(
         prev_end = cs.end_line
 
     return "\n".join(parts) if parts else _extract_signatures(lines, file_id, context)
+

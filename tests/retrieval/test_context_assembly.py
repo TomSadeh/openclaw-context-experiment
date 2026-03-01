@@ -814,6 +814,38 @@ class TestRefilterFailFast:
         with pytest.raises(ValueError, match="R18.*none valid"):
             assemble_context(ctx, budget, source_files, llm=mock_llm)
 
+    def test_refilter_prompt_overflow_raises(self, task, source_files):
+        """R3/R1: oversized refilter prompt fails fast instead of priority fallback."""
+        (source_files / "src" / "auth.py").write_text("x = 1\n" * 500)
+        (source_files / "src" / "models.py").write_text("y = 2\n" * 500)
+
+        budget = BudgetConfig(context_window=400, reserved_tokens=10)
+        ctx = StageContext(task=task, repo_id=1, repo_path=str(source_files))
+        ctx.scoped_files = [
+            ScopedFile(file_id=1, path="src/auth.py", language="python",
+                       tier=1, relevance="relevant"),
+            ScopedFile(file_id=2, path="src/models.py", language="python",
+                       tier=2, relevance="relevant"),
+        ]
+        ctx.included_file_ids = {1, 2}
+        ctx.classified_symbols = [
+            ClassifiedSymbol(symbol_id=1, file_id=1, name="AuthManager",
+                             kind="class", start_line=1, end_line=500,
+                             detail_level="primary"),
+            ClassifiedSymbol(symbol_id=2, file_id=2, name="User",
+                             kind="class", start_line=1, end_line=500,
+                             detail_level="primary"),
+        ]
+
+        mock_llm = MagicMock()
+        mock_llm.flush = MagicMock()
+        # Deliberately tiny model budget so refilter prompt cannot fit.
+        mock_llm.config.context_window = 64
+        mock_llm.config.max_tokens = 32
+
+        with pytest.raises(RuntimeError, match="R3/R1: refilter prompt exceeds model budget"):
+            assemble_context(ctx, budget, source_files, llm=mock_llm)
+
 
 class TestFramingOverhead:
     """R5: Framing overhead is part of the budget."""
