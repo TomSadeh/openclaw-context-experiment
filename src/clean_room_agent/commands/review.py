@@ -1,12 +1,17 @@
 """Business logic for `cra review`."""
 
-import logging
 from pathlib import Path
 
 import click
 
-from clean_room_agent.commands import make_trace_logger
-from clean_room_agent.config import load_config, require_models_config
+from clean_room_agent.commands import (
+    configure_logging,
+    finalize_trace,
+    load_required_config,
+    make_trace_logger,
+    resolve_repo,
+)
+from clean_room_agent.config import require_models_config
 from clean_room_agent.report.review_orchestrator import generate_review
 
 
@@ -19,17 +24,10 @@ def run_review(
     verbose: bool,
 ) -> None:
     """Generate a review for an existing report id."""
-    if verbose:
-        logging.basicConfig(level=logging.DEBUG)
-    else:
-        logging.basicConfig(level=logging.INFO)
+    configure_logging(verbose)
 
-    repo = Path(repo_path).resolve()
-    config = load_config(repo)
-    if config is None:
-        raise click.UsageError(
-            "No config file found. Run 'cra init' to create .clean_room/config.toml"
-        )
+    repo = resolve_repo(repo_path)
+    config = load_required_config(repo)
 
     require_models_config(config)
     if "review" not in config:
@@ -47,9 +45,7 @@ def run_review(
             trace_logger=trace_logger,
         )
     finally:
-        if trace_logger is not None:
-            trace_path = trace_logger.finalize()
-            click.echo(f"Trace written to {trace_path}")
+        finalize_trace(trace_logger)
 
     lines = [
         f"Review ID: {result.review_id}",
@@ -68,4 +64,3 @@ def run_review(
         click.echo(f"Review written to {out_path}")
     else:
         click.echo(content)
-

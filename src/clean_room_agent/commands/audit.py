@@ -1,12 +1,13 @@
 """Business logic for `cra audit`."""
 
-import logging
-from pathlib import Path
-
-import click
-
-from clean_room_agent.commands import resolve_budget, resolve_stages
-from clean_room_agent.config import load_config, require_models_config
+from clean_room_agent.commands import (
+    configure_logging,
+    load_required_config,
+    resolve_budget,
+    resolve_repo,
+    resolve_stages,
+)
+from clean_room_agent.config import require_models_config
 
 
 def run_audit(
@@ -18,22 +19,15 @@ def run_audit(
     save_findings: bool,
 ) -> None:
     """Run the retrieval audit suite."""
-    if verbose:
-        logging.basicConfig(level=logging.DEBUG)
-    else:
-        logging.basicConfig(level=logging.INFO)
+    configure_logging(verbose)
 
     from clean_room_agent.audit.runner import run_audit_suite
     from clean_room_agent.audit.serializer import format_suite_summary
     from clean_room_agent.llm.router import ModelRouter
     from clean_room_agent.retrieval.dataclasses import BudgetConfig
 
-    repo = Path(repo_path).resolve()
-    config = load_config(repo)
-    if config is None:
-        raise click.UsageError(
-            "No config file found. Run 'cra init' to create .clean_room/config.toml"
-        )
+    repo = resolve_repo(repo_path)
+    config = load_required_config(repo)
 
     cw, rt = resolve_budget(config)
     budget = BudgetConfig(context_window=cw, reserved_tokens=rt)

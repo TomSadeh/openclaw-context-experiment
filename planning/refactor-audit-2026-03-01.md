@@ -26,7 +26,7 @@ Simplify the codebase by reducing module size, removing duplication, and improvi
 ### Phase 2 - Dedup shared helpers
 
 - [x] Extract shared report/review stage helpers into `report/common_*`.
-- [ ] Extract command runtime bootstrap (`load config`, `logging`, `trace`) into shared helper(s).
+- [x] Extract command runtime bootstrap (`load config`, `logging`, `trace`) into shared helper(s).
 
 ### Phase 3 - Structural splits
 
@@ -46,5 +46,5 @@ Simplify the codebase by reducing module size, removing duplication, and improvi
 
 ## Current Work Item
 
-Phase 1, item 3:
-- Keep compatibility aliases in `runner.py` for existing imports while migration proceeds.
+Phase 3, item 1:
+- Start splitting `orchestrator/runner.py` by lifecycle (init, loop, rollback, cleanup, single-pass).

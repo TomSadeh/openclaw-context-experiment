@@ -1,13 +1,18 @@
 """Business logic for `cra retrieve`."""
 
-import logging
 import uuid
 from pathlib import Path
 
 import click
 
-from clean_room_agent.commands import _require_cli_section, make_trace_logger
-from clean_room_agent.config import load_config
+from clean_room_agent.commands import (
+    _require_cli_section,
+    configure_logging,
+    finalize_trace,
+    load_required_config,
+    make_trace_logger,
+    resolve_repo,
+)
 from clean_room_agent.retrieval.dataclasses import BudgetConfig
 
 
@@ -23,20 +28,12 @@ def run_retrieve(
     verbose: bool,
 ) -> None:
     """Run the retrieval pipeline and print results."""
-    if verbose:
-        logging.basicConfig(level=logging.DEBUG)
-    else:
-        logging.basicConfig(level=logging.INFO)
+    configure_logging(verbose)
 
     from clean_room_agent.retrieval.pipeline import run_pipeline
 
-    repo = Path(repo_path).resolve()
-    config = load_config(repo)
-
-    if config is None:
-        raise click.UsageError(
-            "No config file found. Run 'cra init' to create .clean_room/config.toml"
-        )
+    repo = resolve_repo(repo_path)
+    config = load_required_config(repo)
 
     # Resolve budget: CLI flag -> [budget] config -> hard error
     cw = context_window
@@ -84,9 +81,7 @@ def run_retrieve(
             trace_logger=trace_logger,
         )
     finally:
-        if trace_logger is not None:
-            trace_path = trace_logger.finalize()
-            click.echo(f"Trace written to {trace_path}")
+        finalize_trace(trace_logger)
 
     click.echo(f"Retrieval complete (task_id={task_id})")
     click.echo(f"  Files:       {len(package.files)}")

@@ -1,5 +1,8 @@
 """Shared helpers for CLI commands."""
 
+import logging
+from pathlib import Path
+
 import click
 
 
@@ -79,3 +82,35 @@ def make_trace_logger(repo_path, task_id, task, trace_flag, trace_output):
     else:
         output_path = repo_path / ".clean_room" / "traces" / f"trace_{task_id}.md"
     return TraceLogger(output_path, task_id, task)
+
+
+def configure_logging(verbose: bool) -> None:
+    """Configure command logging level."""
+    if verbose:
+        logging.basicConfig(level=logging.DEBUG)
+    else:
+        logging.basicConfig(level=logging.INFO)
+
+
+def resolve_repo(repo_path: str) -> Path:
+    """Resolve and normalize repository path."""
+    return Path(repo_path).resolve()
+
+
+def load_required_config(repo: Path) -> dict:
+    """Load config or raise click.UsageError with standard message."""
+    from clean_room_agent.config import load_config
+
+    config = load_config(repo)
+    if config is None:
+        raise click.UsageError(
+            "No config file found. Run 'cra init' to create .clean_room/config.toml"
+        )
+    return config
+
+
+def finalize_trace(trace_logger) -> None:
+    """Finalize and print trace location if tracing was enabled."""
+    if trace_logger is not None:
+        trace_path = trace_logger.finalize()
+        click.echo(f"Trace written to {trace_path}")
