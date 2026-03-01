@@ -833,6 +833,31 @@ class TestTaskTypeFastFail:
             )
         session_conn.close()
 
+    def test_unknown_task_type_raises(self, tmp_repo):
+        session_conn = get_connection("session", repo_path=tmp_repo, task_id="unknown-type-test")
+        set_state(session_conn, "task_query", {
+            "raw_task": "fix bug",
+            "intent_summary": "Fix the auth bug",
+            "task_type": "unknown",
+            "mentioned_files": ["auth.py"],
+            "mentioned_symbols": [],
+            "keywords": ["auth"],
+            "error_patterns": [],
+            "seed_file_ids": [],
+            "seed_symbol_ids": [],
+        })
+
+        refinement = RefinementRequest(
+            reason="more context",
+            source_task_id="unknown-type-test",
+        )
+
+        with pytest.raises(ValueError, match="unknown task_type"):
+            _resume_task_from_session(
+                session_conn, refinement, "fix bug", "unknown-type-test", "plan", 1,
+            )
+        session_conn.close()
+
 
 class TestPipelineRouting:
     """Tests for LLM-based stage routing in the pipeline."""
@@ -870,6 +895,43 @@ class TestPipelineRouting:
             assert len(calls) == 2
             for c in calls:
                 assert c["stage_name"] == "stage_routing"
+        finally:
+            raw_conn.close()
+
+    @patch("clean_room_agent.retrieval.pipeline.LoggedLLMClient")
+    def test_routing_decision_persisted_as_audit_event(self, mock_llm_class, pipeline_repo):
+        """Routing decision metadata is persisted to raw audit_events."""
+        tmp_path, repo_id, fid1, fid2 = pipeline_repo
+
+        mock_llm_class.return_value = _make_mock_llm_instance()
+
+        import clean_room_agent.retrieval.scope_stage  # noqa: F401
+        import clean_room_agent.retrieval.precision_stage  # noqa: F401
+
+        budget = BudgetConfig(context_window=32768, reserved_tokens=4096)
+        task_id = "test-routing-audit-event-001"
+
+        run_pipeline(
+            raw_task="Fix the main function in src/main.py",
+            repo_path=tmp_path,
+            stage_names=["scope", "precision"],
+            budget=budget,
+            mode="plan",
+            task_id=task_id,
+            config=_make_config(),
+        )
+
+        raw_conn = get_connection("raw", repo_path=tmp_path)
+        try:
+            event = raw_conn.execute(
+                "SELECT * FROM audit_events WHERE task_id = ? AND component = ? AND event_type = ? ORDER BY id DESC LIMIT 1",
+                (task_id, "retrieval_pipeline", "routing_decision"),
+            ).fetchone()
+            assert event is not None
+            detail = json.loads(event["detail"])
+            assert sorted(detail["selected_stages"]) == ["precision", "scope"]
+            assert sorted(detail["available_stages"]) == ["precision", "scope"]
+            assert "Selected:" in detail["reasoning"]
         finally:
             raw_conn.close()
 

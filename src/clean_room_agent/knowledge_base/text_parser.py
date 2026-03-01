@@ -131,20 +131,20 @@ def _find_headings(
                 title = m.group(2).strip()
                 num = _CHAPTER_NUMBER_FIXES.get(num_raw, num_raw)
                 if not num.isdigit():
-                    pass  # Skip
-                else:
-                    # Use known title if OCR garbled the title
-                    if not title or len(title) < 3 or not title[0].isupper():
-                        title = _CHAPTER_TITLES.get(num, title)
-                    if title and len(title) >= 3:
-                        headings.append({
-                            "type": "chapter",
-                            "number": num,
-                            "title": title,
-                            "line": i,
-                            "section_path": f"ch{num}",
-                        })
-                        continue
+                    continue
+
+                # Use known title if OCR garbled the title
+                if not title or len(title) < 3 or not title[0].isupper():
+                    title = _CHAPTER_TITLES.get(num, title)
+                if title and len(title) >= 3:
+                    headings.append({
+                        "type": "chapter",
+                        "number": num,
+                        "title": title,
+                        "line": i,
+                        "section_path": f"ch{num}",
+                    })
+                    continue
 
             # Check for appendix heading
             m = _APPENDIX_RE.match(stripped)

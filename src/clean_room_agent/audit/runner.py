@@ -49,7 +49,9 @@ def _get_parse_success_rate(raw_conn, task_id: str) -> float:
     ).fetchone()
     total = row["total"] if row else 0
     if total == 0:
-        return 1.0  # No calls = nothing to fail
+        raise ValueError(
+            f"parse_success_rate undefined for task {task_id}: zero retrieval_llm_calls rows"
+        )
 
     # Calls that produced parseable output: response is non-empty and non-null
     good_row = raw_conn.execute(
@@ -110,7 +112,7 @@ def run_single_audit(
             trace_logger=trace_logger,
         )
         stages_selected = list(package.metadata["stage_timings"].keys())
-    except Exception as e:
+    except (ValueError, RuntimeError, OSError) as e:
         error = f"{type(e).__name__}: {e}"
         logger.error("Pipeline failed for %s: %s", ref_task.id, error)
     finally:

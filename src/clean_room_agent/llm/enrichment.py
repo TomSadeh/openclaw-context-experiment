@@ -6,6 +6,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
+
 from clean_room_agent.db.connection import get_connection
 from clean_room_agent.db.queries import upsert_file_metadata
 from clean_room_agent.db.raw_queries import insert_enrichment_output, insert_retrieval_llm_call
@@ -146,7 +148,7 @@ def enrich_repository(
                 response = client.complete(prompt, system=ENRICHMENT_SYSTEM)
                 elapsed_ms = int((time.monotonic() - t0) * 1000)
                 parsed = _parse_enrichment_response(response.text)
-            except Exception as e:
+            except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
                 logger.error("Enrichment failed for %s: %s", file_path, e)
                 # H1: record failure to raw DB for audit trail
                 # T2-5: also write to retrieval_llm_calls for unified audit trail
@@ -282,20 +284,16 @@ def _build_prompt(
 
 def _parse_enrichment_response(text: str) -> dict:
     """Parse JSON from the LLM response."""
+    raw_text = text
     text = text.strip()
-    # Strip markdown code fencing if present (only opening and closing fences)
     if text.startswith("```"):
-        lines = text.split("\n")
-        # Remove opening fence (first line)
-        lines = lines[1:]
-        # Remove closing fence (last non-empty line)
-        while lines and lines[-1].strip() in ("```", ""):
-            if lines[-1].strip() == "```":
-                lines.pop()
-                break
-            lines.pop()
-        text = "\n".join(lines)
+        raise ValueError(
+            "Enrichment response used markdown code fences. "
+            f"Expected raw JSON only. Raw response: {raw_text}"
+        )
     try:
         return json.loads(text)
     except json.JSONDecodeError as e:
-        raise ValueError(f"Failed to parse enrichment JSON: {e}\nRaw response: {text}") from e
+        raise ValueError(
+            f"Failed to parse enrichment JSON: {e}\nRaw response: {raw_text}"
+        ) from e

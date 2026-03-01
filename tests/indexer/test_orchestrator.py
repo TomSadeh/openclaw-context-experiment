@@ -139,6 +139,45 @@ class TestIndexRepository:
         # Other files should be unchanged
         assert r2.files_unchanged >= 3
 
+    def test_changed_file_audit_logs_full_hashes(self, sample_repo):
+        updated_content = (
+            '"""Updated utilities."""\n\n'
+            'MAX_VAL = 200\n\n'
+            'def helper(x: int) -> int:\n'
+            '    return x + MAX_VAL\n'
+        )
+
+        index_repository(sample_repo)
+        (sample_repo / "src" / "utils.py").write_text(updated_content)
+        _git_commit(sample_repo, "update utils")
+        index_repository(sample_repo)
+
+        conn = get_connection("raw", repo_path=sample_repo, read_only=True)
+        try:
+            row = conn.execute(
+                """
+                SELECT detail
+                FROM audit_events
+                WHERE component = 'upsert_overwrite'
+                  AND event_type = 'file_content_changed'
+                  AND item_path = 'src/utils.py'
+                ORDER BY id DESC
+                LIMIT 1
+                """
+            ).fetchone()
+            assert row is not None
+            detail = row["detail"]
+            parts = detail.split()
+            assert len(parts) == 2
+            assert parts[0].startswith("old_hash=")
+            assert parts[1].startswith("new_hash=")
+            old_hash = parts[0].split("=", 1)[1]
+            new_hash = parts[1].split("=", 1)[1]
+            assert len(old_hash) == 64
+            assert len(new_hash) == 64
+        finally:
+            conn.close()
+
     def test_file_deletion_detected(self, sample_repo):
         # First index
         index_repository(sample_repo)

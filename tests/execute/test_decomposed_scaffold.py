@@ -223,8 +223,8 @@ class TestHeaderGeneration:
         assert set(contents.keys()) == {"a.h", "b.h"}
         assert set(raw_responses.keys()) == {"a.h", "b.h"}
 
-    def test_strips_code_fences(self, context_package, model_config):
-        """LLM wraps output in markdown fences — we strip them."""
+    def test_fenced_output_raises(self, context_package, model_config):
+        """LLM wraps output in markdown fences — fail-fast instead of mutating."""
         enum_result = InterfaceEnumeration(
             types=[],
             functions=[InterfaceFunction(name="foo", return_type="int",
@@ -234,13 +234,10 @@ class TestHeaderGeneration:
         )
         fenced_response = '```c\n#ifndef FOO_H\nint foo(void);\n#endif\n```'
         llm = _make_mock_llm(model_config, [fenced_response])
-        contents, raw_responses = _run_header_generation(
-            enum_result, context_package, "test task", llm, None,
-        )
-        assert "#ifndef FOO_H" in contents["foo.h"]
-        assert "```" not in contents["foo.h"]
-        # Raw response preserves original fenced text
-        assert "```" in raw_responses["foo.h"]
+        with pytest.raises(ValueError, match="fenced markdown output"):
+            _run_header_generation(
+                enum_result, context_package, "test task", llm, None,
+            )
 
     def test_empty_response_raises(self, context_package, model_config):
         enum_result = InterfaceEnumeration(
@@ -489,6 +486,16 @@ class TestKBPatternSelection:
         result = select_kb_patterns_for_function(stub, context_with_kb, llm)
         assert len(result) == 1
         assert "Hash tables" in result[0]
+
+    def test_kb_prompt_uses_full_content_not_truncated(self, context_with_kb, stub, model_config):
+        long_tail = "TAIL_MARKER_FULL_CONTENT"
+        context_with_kb.files[1].content = ("x" * 700) + long_tail
+        llm = _make_mock_llm(model_config, ["yes", "no"])
+
+        select_kb_patterns_for_function(stub, context_with_kb, llm)
+
+        first_prompt = llm.complete.call_args_list[0].args[0]
+        assert long_tail in first_prompt
 
 
 # -- Enhanced function implement prompt tests --

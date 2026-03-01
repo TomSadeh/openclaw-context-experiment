@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 
 import re
+
+logger = logging.getLogger(__name__)
 
 
 def _safe_fence(content: str) -> str:
@@ -18,14 +22,30 @@ def _safe_fence(content: str) -> str:
 
 
 class TraceLogger:
-    """Accumulates LLM call records and writes a human-readable markdown file."""
+    """Streams LLM call records into a human-readable markdown trace."""
 
     def __init__(self, output_path: Path, task_id: str, task_description: str):
         self._output_path = output_path
         self._task_id = task_id
         self._task_description = task_description
-        self._calls: list[dict] = []
         self._finalized = False
+        self._next_call_number = 1
+
+        # Running aggregates for summary header (constant memory).
+        self._total_calls = 0
+        self._total_prompt = 0
+        self._total_completion = 0
+        self._total_latency = 0
+        self._has_none_prompt = False
+        self._has_none_completion = False
+        self._has_none_latency = False
+
+        # Stream rendered call sections to a temp file to avoid unbounded memory.
+        self._sections_file = NamedTemporaryFile(
+            mode="w+", encoding="utf-8", delete=False,
+            prefix="cra_trace_", suffix=".mdpart",
+        )
+        self._sections_path = Path(self._sections_file.name)
 
     def update_task_id(self, new_id: str) -> None:
         """Update the task_id (called by orchestrator after generating the real one)."""
@@ -36,19 +56,22 @@ class TraceLogger:
     ) -> None:
         """Record a batch of flushed call dicts from LoggedLLMClient.flush()."""
         for call in calls:
-            self._calls.append({
+            record = {
                 "stage_name": stage_name,
                 "call_type": call_type,
                 "model": model,
-                "system": call["system"],
-                "prompt": call["prompt"],
-                "response": call["response"],
-                "thinking": call["thinking"],
-                "prompt_tokens": call["prompt_tokens"],
-                "completion_tokens": call["completion_tokens"],
-                "elapsed_ms": call["elapsed_ms"],
-                "error": call["error"],
-            })
+                "system": call.get("system"),
+                "prompt": call.get("prompt"),
+                "response": call.get("response", ""),
+                "thinking": call.get("thinking", ""),
+                "prompt_tokens": call.get("prompt_tokens"),
+                "completion_tokens": call.get("completion_tokens"),
+                "elapsed_ms": call.get("elapsed_ms"),
+                "error": call.get("error", ""),
+            }
+            self._accumulate_stats(record)
+            self._sections_file.write(self._format_call(self._next_call_number, record))
+            self._next_call_number += 1
 
     def finalize(self) -> Path:
         """Write markdown trace to disk. Returns the output path.
@@ -61,42 +84,25 @@ class TraceLogger:
         self._output_path.parent.mkdir(parents=True, exist_ok=True)
 
         parts = [self._build_header()]
-        for i, call in enumerate(self._calls, 1):
-            parts.append(self._format_call(i, call))
+        self._sections_file.flush()
+        self._sections_file.seek(0)
+        sections = self._sections_file.read()
+        if sections:
+            parts.append(sections)
 
         self._output_path.write_text("\n".join(parts), encoding="utf-8")
+        self._sections_file.close()
+        try:
+            self._sections_path.unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning("Trace temp section cleanup failed for %s: %s", self._sections_path, e)
         return self._output_path
 
     def _build_header(self) -> str:
         """Render summary header with aggregate stats."""
-        total_calls = len(self._calls)
-        total_prompt = 0
-        total_completion = 0
-        total_latency = 0
-        has_none_prompt = False
-        has_none_completion = False
-        has_none_latency = False
-
-        for call in self._calls:
-            pt = call.get("prompt_tokens")
-            ct = call.get("completion_tokens")
-            ms = call.get("elapsed_ms")
-            if pt is None:
-                has_none_prompt = True
-            else:
-                total_prompt += pt
-            if ct is None:
-                has_none_completion = True
-            else:
-                total_completion += ct
-            if ms is None:
-                has_none_latency = True
-            else:
-                total_latency += ms
-
-        prompt_str = "N/A" if has_none_prompt else str(total_prompt)
-        completion_str = "N/A" if has_none_completion else str(total_completion)
-        latency_str = "N/A" if has_none_latency else f"{total_latency}ms"
+        prompt_str = "N/A" if self._has_none_prompt else str(self._total_prompt)
+        completion_str = "N/A" if self._has_none_completion else str(self._total_completion)
+        latency_str = "N/A" if self._has_none_latency else f"{self._total_latency}ms"
 
         timestamp = datetime.now(timezone.utc).isoformat()
 
@@ -104,12 +110,31 @@ class TraceLogger:
             f"# Pipeline Trace: {self._task_id}\n\n"
             f"**Generated:** {timestamp}\n\n"
             f"**Task:** {self._task_description}\n\n"
-            f"**Summary:** {total_calls} calls | "
+            f"**Summary:** {self._total_calls} calls | "
             f"Prompt tokens: {prompt_str} | "
             f"Completion tokens: {completion_str} | "
             f"Total latency: {latency_str}\n\n"
             f"---\n"
         )
+
+    def _accumulate_stats(self, call: dict) -> None:
+        """Update summary aggregates for one call record."""
+        self._total_calls += 1
+        pt = call.get("prompt_tokens")
+        ct = call.get("completion_tokens")
+        ms = call.get("elapsed_ms")
+        if pt is None:
+            self._has_none_prompt = True
+        else:
+            self._total_prompt += pt
+        if ct is None:
+            self._has_none_completion = True
+        else:
+            self._total_completion += ct
+        if ms is None:
+            self._has_none_latency = True
+        else:
+            self._total_latency += ms
 
     def _format_call(self, call_number: int, call: dict) -> str:
         """Render one call as a markdown section."""

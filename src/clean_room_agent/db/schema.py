@@ -280,7 +280,8 @@ def create_raw_schema(conn: sqlite3.Connection) -> None:
             test_output TEXT,
             lint_output TEXT,
             type_check_output TEXT,
-            failing_tests TEXT
+            failing_tests TEXT,
+            tests_executed INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS session_archives (
@@ -377,6 +378,7 @@ def create_raw_schema(conn: sqlite3.Connection) -> None:
     _migrate_add_column(conn, "retrieval_llm_calls", "sub_stage TEXT")
     _migrate_add_column(conn, "orchestrator_runs", "error_message TEXT")
     _migrate_add_column(conn, "orchestrator_passes", "commit_sha TEXT")
+    _migrate_add_column(conn, "validation_results", "tests_executed INTEGER NOT NULL DEFAULT 0")
 
     # Migration (A14): add thinking, prompt_tokens, completion_tokens, latency_ms
     # to enrichment_outputs for full LLM call traceability

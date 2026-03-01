@@ -111,7 +111,7 @@ def apply_edits(edits: list[PatchEdit], repo_path: Path) -> PatchResult:
         for rel_path, content in simulated.items():
             file_path = repo_path / rel_path
             _atomic_write(file_path, content)
-    except Exception as e:
+    except (OSError, RuntimeError) as e:
         rollback_edits(result, repo_path)
         raise RuntimeError(
             f"Failed to apply edits (rolled back): {e}"
@@ -131,7 +131,7 @@ def rollback_edits(patch_result: PatchResult, repo_path: Path) -> None:
         file_path = repo_path / rel_path
         try:
             file_path.write_text(content, encoding="utf-8")
-        except Exception as e:
+        except OSError as e:
             logger.error("Failed to rollback %s: %s", rel_path, e)
             rollback_errors.append(f"{rel_path}: {e}")
     if rollback_errors:

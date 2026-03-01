@@ -7,6 +7,7 @@ import pytest
 from clean_room_agent.db.raw_queries import insert_run_attempt, insert_task_run
 from clean_room_agent.execute.dataclasses import ValidationResult
 from clean_room_agent.orchestrator.validator import (
+    _MAX_VALIDATION_OUTPUT_CHARS,
     _extract_failing_tests,
     require_testing_config,
     run_validation,
@@ -96,6 +97,7 @@ class TestRunValidation:
             "SELECT * FROM validation_results WHERE attempt_id = ?", (attempt_id,)
         ).fetchone()
         assert row["success"] == 1
+        assert row["tests_executed"] == 1
 
     @patch("clean_room_agent.orchestrator.validator.subprocess")
     def test_test_fails(self, mock_subprocess, raw_conn, tmp_repo):
@@ -187,3 +189,29 @@ class TestRunValidation:
         # Verify timeout was passed to subprocess
         call_kwargs = mock_subprocess.run.call_args[1]
         assert call_kwargs["timeout"] == 300
+
+    @patch("clean_room_agent.orchestrator.validator.subprocess")
+    def test_output_not_truncated_when_within_limit(self, mock_subprocess, raw_conn, tmp_repo):
+        attempt_id = self._make_attempt(raw_conn)
+        mock_result = MagicMock()
+        mock_result.returncode = 0
+        mock_result.stdout = "x" * _MAX_VALIDATION_OUTPUT_CHARS
+        mock_result.stderr = ""
+        mock_subprocess.run.return_value = mock_result
+
+        config = {"testing": {"test_command": "pytest tests/", "timeout": 120}}
+        result = run_validation(tmp_repo, config, raw_conn, attempt_id)
+        assert result.test_output == "x" * _MAX_VALIDATION_OUTPUT_CHARS
+
+    @patch("clean_room_agent.orchestrator.validator.subprocess")
+    def test_oversized_output_raises(self, mock_subprocess, raw_conn, tmp_repo):
+        attempt_id = self._make_attempt(raw_conn)
+        mock_result = MagicMock()
+        mock_result.returncode = 1
+        mock_result.stdout = "x" * (_MAX_VALIDATION_OUTPUT_CHARS + 1)
+        mock_result.stderr = ""
+        mock_subprocess.run.return_value = mock_result
+
+        config = {"testing": {"test_command": "pytest tests/", "timeout": 120}}
+        with pytest.raises(RuntimeError, match="exceeds max size for validation context"):
+            run_validation(tmp_repo, config, raw_conn, attempt_id)

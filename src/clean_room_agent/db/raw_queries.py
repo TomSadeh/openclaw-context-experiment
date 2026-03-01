@@ -169,6 +169,7 @@ def insert_validation_result(
     conn: sqlite3.Connection,
     attempt_id: int,
     success: bool,
+    tests_executed: bool,
     test_output: str | None = None,
     lint_output: str | None = None,
     type_check_output: str | None = None,
@@ -177,9 +178,9 @@ def insert_validation_result(
     """Log a validation result to the raw DB. Returns the result id."""
     return _insert_row(conn, "validation_results",
         ["attempt_id", "success", "test_output", "lint_output",
-         "type_check_output", "failing_tests"],
+         "type_check_output", "failing_tests", "tests_executed"],
         [attempt_id, int(success), test_output, lint_output,
-         type_check_output, failing_tests],
+         type_check_output, failing_tests, int(tests_executed)],
     )
 
 

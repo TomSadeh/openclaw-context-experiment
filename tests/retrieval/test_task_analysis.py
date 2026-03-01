@@ -19,7 +19,7 @@ class TestExtractTaskSignals:
         assert "src/config.ts" in signals["files"]
 
     def test_no_files(self):
-        signals = extract_task_signals("Improve performance")
+        signals = extract_task_signals("Refactor performance")
         assert signals["files"] == []
 
     def test_camel_case_symbols(self):
@@ -36,7 +36,7 @@ class TestExtractTaskSignals:
 
     def test_error_patterns(self):
         signals = extract_task_signals(
-            "Getting: TypeError: cannot read property\n"
+            "Fix Getting: TypeError: cannot read property\n"
             "Traceback at line 42"
         )
         assert len(signals["error_patterns"]) >= 1
@@ -65,21 +65,21 @@ class TestExtractTaskSignals:
         signals = extract_task_signals("Update the README documentation")
         assert signals["task_type"] == "docs"
 
-    def test_task_type_unknown(self):
-        signals = extract_task_signals("Investigate the performance characteristics")
-        assert signals["task_type"] == "unknown"
+    def test_unmatched_task_type_raises(self):
+        with pytest.raises(ValueError, match="Cannot determine task type"):
+            extract_task_signals("Investigate the performance characteristics")
 
     def test_jsx_extension(self):
         signals = extract_task_signals("Fix src/components/App.jsx rendering")
         assert "src/components/App.jsx" in signals["files"]
 
     def test_tsx_extension(self):
-        signals = extract_task_signals("Update components/Button.tsx styles")
+        signals = extract_task_signals("Add styles to components/Button.tsx")
         assert "components/Button.tsx" in signals["files"]
 
     def test_multiple_symbols(self):
         signals = extract_task_signals(
-            "UserManager.get_user calls DatabaseClient.fetch_data"
+            "Refactor UserManager.get_user calls DatabaseClient.fetch_data"
         )
         symbol_names = signals["symbols"]
         assert "UserManager" in symbol_names

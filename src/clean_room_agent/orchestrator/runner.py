@@ -72,7 +72,7 @@ from clean_room_agent.retrieval.pipeline import run_pipeline
 logger = logging.getLogger(__name__)
 
 # Cap cumulative diff at ~12,500 tokens (4 chars/token).  Oldest entries are
-# truncated first so the most recent changes remain visible to the model.
+# no longer truncated; overflow is a hard error so upstream scope must be fixed.
 _MAX_CUMULATIVE_DIFF_CHARS = 50_000
 
 
@@ -117,7 +117,7 @@ def _use_decomposed_error_classification(config: dict) -> bool:
 
 
 def _cap_cumulative_diff(diff: str, *, max_chars: int = _MAX_CUMULATIVE_DIFF_CHARS) -> str:
-    """Truncate cumulative diff to prevent unbounded context growth."""
+    """Validate cumulative diff size (fail-fast, no truncation)."""
     from clean_room_agent.orchestrator.git_ops import truncate_diff
     return truncate_diff(diff, max_chars)
 
@@ -293,7 +293,7 @@ def _finalize_orchestrator_run(
             **kwargs,
         )
         raw_conn.commit()
-    except Exception as e:
+    except sqlite3.Error as e:
         raise RuntimeError(
             f"Failed to update orchestrator run {orch_run_id} to status={status!r}"
         ) from e
@@ -637,7 +637,7 @@ def _cleanup_orchestrator(
     try:
         for f in ctx.tmp_dir.glob("plan_*.json"):
             f.unlink()
-    except Exception as cleanup_err:
+    except OSError as cleanup_err:
         logger.warning(
             "Failed to clean up temp files in %s: %s", ctx.tmp_dir, cleanup_err
         )
@@ -1207,7 +1207,7 @@ def run_orchestrator(
                     if step_success and step_result:
                         cumulative_diff, commit_sha = _update_cumulative_diff(
                             git, cumulative_diff, step_result.edits,
-                            f"cra: {part.id}:{step.id} — {step.description[:60].rsplit(' ', 1)[0]}",
+                            f"cra: {part.id}:{step.id} — {step.description}",
                             max_diff_chars,
                         )
                         if commit_sha is not None:
@@ -1512,7 +1512,7 @@ def run_orchestrator(
                     if test_step_success and test_step_result:
                         cumulative_diff, commit_sha = _update_cumulative_diff(
                             git, cumulative_diff, test_step_result.edits,
-                            f"cra: {part.id}:test:{test_step.id} — {test_step.description[:60].rsplit(' ', 1)[0]}",
+                            f"cra: {part.id}:test:{test_step.id} — {test_step.description}",
                             max_diff_chars,
                         )
                         if commit_sha is not None:

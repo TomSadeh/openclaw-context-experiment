@@ -82,7 +82,7 @@ def _run_change_point_enum(
     if not isinstance(result, ChangePointEnumeration):
         raise ValueError(
             f"Expected ChangePointEnumeration from change_point_enum parse, "
-            f"got {type(result).__name__}. Response: {response.text[:200]}"
+            f"got {type(result).__name__}. Response: {response.text}"
         )
     return result
 
@@ -117,7 +117,7 @@ def _run_part_grouping(
     if not isinstance(result, PartGrouping):
         raise ValueError(
             f"Expected PartGrouping from part_grouping parse, "
-            f"got {type(result).__name__}. Response: {response.text[:200]}"
+            f"got {type(result).__name__}. Response: {response.text}"
         )
 
     # Validate grouping covers all change points
@@ -328,7 +328,7 @@ def _run_part_grouping_binary(
     yes_pairs = []
     for pair in pairs:
         key = pair_key(pair)
-        if verdict_map.get(key, False):
+        if verdict_map[key]:
             (idx_a, _), (idx_b, _) = pair
             yes_pairs.append((idx_a, idx_b))
 
@@ -493,7 +493,7 @@ def _run_symbol_targeting(
     if not isinstance(result, SymbolTargetEnumeration):
         raise ValueError(
             f"Expected SymbolTargetEnumeration from symbol_targeting parse, "
-            f"got {type(result).__name__}. Response: {response.text[:200]}"
+            f"got {type(result).__name__}. Response: {response.text}"
         )
     return result
 
@@ -529,7 +529,7 @@ def _run_step_design(
     if not isinstance(result, PartPlan):
         raise ValueError(
             f"Expected PartPlan from step_design parse, "
-            f"got {type(result).__name__}. Response: {response.text[:200]}"
+            f"got {type(result).__name__}. Response: {response.text}"
         )
     return result
 

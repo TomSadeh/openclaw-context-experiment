@@ -6,6 +6,7 @@ code so that LLM I/O logging cannot be forgotten.
 """
 
 import re
+import sys
 import time
 from dataclasses import dataclass
 
@@ -101,11 +102,12 @@ class LLMClient:
     def __del__(self):
         # Best-effort cleanup for non-context-manager usage.  The primary
         # cleanup path is __exit__.  In __del__, the interpreter may be
-        # shutting down (modules set to None), so we cannot log or re-raise.
+        # shutting down (modules set to None), so we avoid raising here.
         try:
             self._http.close()
-        except (OSError, AttributeError, TypeError):
-            pass
+        except (OSError, AttributeError, TypeError) as e:
+            if getattr(sys, "stderr", None) is not None:
+                sys.stderr.write(f"LLMClient.__del__ cleanup failed: {e}\n")
 
     def complete(self, prompt: str, system: str | None = None) -> LLMResponse:
         """Send a completion request to Ollama. Fail-fast, no retry."""
@@ -152,12 +154,26 @@ class LLMClient:
 
         raw_text = data["response"]
         clean_text, thinking = strip_thinking(raw_text)
+        prompt_tokens = data.get("prompt_eval_count")
+        completion_tokens = data.get("eval_count")
+        if prompt_tokens is None or completion_tokens is None:
+            raise RuntimeError(
+                "Ollama response missing token counts "
+                "('prompt_eval_count' and/or 'eval_count'). "
+                f"Keys: {list(data.keys())}"
+            )
+        if not isinstance(prompt_tokens, int) or not isinstance(completion_tokens, int):
+            raise RuntimeError(
+                "Ollama token counts must be integers. "
+                f"Got prompt_eval_count={type(prompt_tokens).__name__}, "
+                f"eval_count={type(completion_tokens).__name__}."
+            )
 
         return LLMResponse(
             text=clean_text,
             thinking=thinking,
-            prompt_tokens=data.get("prompt_eval_count"),
-            completion_tokens=data.get("eval_count"),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
             latency_ms=elapsed_ms,
         )
 
@@ -190,7 +206,7 @@ class LoggedLLMClient:
         start = time.monotonic()
         try:
             response = self._client.complete(prompt, system=system)
-        except Exception as e:
+        except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
             elapsed = int((time.monotonic() - start) * 1000)
             self.calls.append({
                 "prompt": prompt,

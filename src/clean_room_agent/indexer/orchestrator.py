@@ -328,7 +328,7 @@ def _do_index(
             insert_audit_event(
                 raw_conn, "upsert_overwrite", "file_content_changed",
                 item_path=p,
-                detail=f"old_hash={existing_map[p][1][:16]} new_hash={scanned_map[p].content_hash[:16]}",
+                detail=f"old_hash={existing_map[p][1]} new_hash={scanned_map[p].content_hash}",
             )
     if changed_paths:
         raw_conn.commit()
@@ -375,12 +375,12 @@ def _do_index(
             if actual_hash != fi.content_hash:
                 raise RuntimeError(
                     f"File {fi.path} changed between scan and parse "
-                    f"(hash {fi.content_hash[:12]}→{actual_hash[:12]}). "
+                    f"(hash {fi.content_hash}→{actual_hash}). "
                     f"Re-run indexing."
                 )
             result = parser.parse(source, fi.path)
             all_parse_results[p] = result
-        except Exception as e:
+        except (ValueError, RuntimeError, SyntaxError, TypeError, OSError) as e:
             raise RuntimeError(f"Failed to parse {p}: {e}") from e
 
         file_id = file_id_map[p]
@@ -477,6 +477,15 @@ def index_libraries(
         # Resolve library sources
         sources = resolve_library_sources(repo_path, ic)
         max_file_size = ic.get("library_max_file_size", _DEFAULT_LIBRARY_MAX_FILE_SIZE)
+        raw_skip_dirs = ic.get("library_skip_dirs")
+        if raw_skip_dirs is not None:
+            if not isinstance(raw_skip_dirs, list) or not all(isinstance(x, str) and x for x in raw_skip_dirs):
+                raise RuntimeError(
+                    "indexer.library_skip_dirs must be a non-empty string list when provided."
+                )
+            skip_dirs = set(raw_skip_dirs)
+        else:
+            skip_dirs = None
 
         total_scanned = 0
         total_new = 0
@@ -494,7 +503,9 @@ def index_libraries(
         existing_map = {r["path"]: (r["id"], r["content_hash"]) for r in existing}
 
         for lib in sources:
-            lib_files, lib_skipped = scan_library(lib, max_file_size=max_file_size)
+            lib_files, lib_skipped = scan_library(
+                lib, max_file_size=max_file_size, skip_dirs=skip_dirs,
+            )
             total_scanned += len(lib_files)
 
             # T2-6: log skip decisions to raw DB audit trail
@@ -545,7 +556,7 @@ def index_libraries(
                 try:
                     parser = get_parser(language)
                     parsed = parser.parse(content, lf.relative_path)
-                except Exception as e:
+                except (ValueError, RuntimeError, SyntaxError, TypeError, OSError) as e:
                     raise RuntimeError(
                         f"Parse error for library file {lf.relative_path}: {e}. "
                         f"File was read successfully but parser failed."

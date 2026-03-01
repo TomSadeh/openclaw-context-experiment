@@ -1,9 +1,12 @@
 """Model routing: resolve (role, stage_name) -> ModelConfig."""
 
+import logging
+
 from clean_room_agent.llm.client import ModelConfig
 
 # Supplementary: deterministic by default when temperature section absent
 _DEFAULT_TEMPERATURE = 0.0
+logger = logging.getLogger(__name__)
 
 
 class ModelRouter:
@@ -65,7 +68,23 @@ class ModelRouter:
         self._provider = models_config["provider"]
 
         # Temperature per role: Supplementary, defaults to _DEFAULT_TEMPERATURE
-        temps = models_config.get("temperature", {})
+        temps = models_config.get("temperature")
+        if temps is None:
+            logger.info(
+                "ModelRouter: [models.temperature] missing; defaulting active roles to %.1f",
+                _DEFAULT_TEMPERATURE,
+            )
+            temps = {}
+        elif not isinstance(temps, dict):
+            raise RuntimeError(
+                f"'temperature' must be a dict when provided, got {type(temps).__name__}"
+            )
+        temp_default_roles = [r for r in self._active_roles if r not in temps]
+        if temp_default_roles:
+            logger.info(
+                "ModelRouter: temperature default applied to roles: %s",
+                ", ".join(temp_default_roles),
+            )
         self._temperature = {
             "coding": temps.get("coding", _DEFAULT_TEMPERATURE),
             "reasoning": temps.get("reasoning", _DEFAULT_TEMPERATURE),
@@ -76,6 +95,10 @@ class ModelRouter:
         mt = models_config.get("max_tokens")
         if mt is None:
             self._max_tokens = {r: self._context_window[r] // 8 for r in self._active_roles}
+            logger.info(
+                "ModelRouter: max_tokens omitted; derived per role as context_window // 8: %s",
+                {r: self._max_tokens[r] for r in self._active_roles},
+            )
         elif isinstance(mt, int):
             self._max_tokens = {r: mt for r in self._active_roles}
         elif isinstance(mt, dict):

@@ -1,4 +1,4 @@
-"""Tests for stage routing — per-stage binary LLM selection."""
+"""Tests for stage routing - per-stage binary LLM selection."""
 
 from unittest.mock import MagicMock
 
@@ -51,7 +51,7 @@ def _binary_routing_llm(stage_verdicts):
             if f"Stage: {name}" in prompt:
                 resp.text = answer
                 return resp
-        resp.text = "no"  # default
+        resp.text = "no"
         return resp
 
     llm.complete.side_effect = _complete
@@ -63,10 +63,8 @@ class TestRouteStages:
         llm = _binary_routing_llm({"scope": "yes", "precision": "yes"})
         selected, reasoning = route_stages(sample_task, available_stages, llm)
         assert selected == ["scope", "precision"]
-        assert reasoning == ""  # reasoning dropped in binary decomposition
-        # One call per stage
+        assert reasoning == "Selected: scope, precision"
         assert llm.complete.call_count == 2
-        # Verify system prompt is ROUTING_BINARY_SYSTEM
         for c in llm.complete.call_args_list:
             assert c.kwargs["system"] == ROUTING_BINARY_SYSTEM
 
@@ -74,36 +72,39 @@ class TestRouteStages:
         llm = _binary_routing_llm({"scope": "no", "precision": "no"})
         selected, reasoning = route_stages(sample_task, available_stages, llm)
         assert selected == []
+        assert reasoning == "Rejected: scope, precision"
 
     def test_selects_subset(self, sample_task, available_stages):
         llm = _binary_routing_llm({"scope": "yes", "precision": "no"})
         selected, reasoning = route_stages(sample_task, available_stages, llm)
         assert selected == ["scope"]
+        assert reasoning == "Selected: scope; Rejected: precision"
 
     def test_empty_available_stages(self, sample_task):
         llm = MagicMock()
         llm.flush = MagicMock()
         selected, reasoning = route_stages(sample_task, {}, llm)
         assert selected == []
+        assert reasoning == ""
         llm.complete.assert_not_called()
 
     def test_r2_default_deny_unparseable(self, sample_task, available_stages):
-        """R2: unparseable response → stage not selected (default-deny)."""
+        """R2: unparseable response means stage not selected."""
         llm = MagicMock()
         llm.flush = MagicMock()
         llm.config.context_window = 32768
         llm.config.max_tokens = 4096
         resp = MagicMock()
-        resp.text = "maybe"  # not yes/no
+        resp.text = "maybe"
         llm.complete.return_value = resp
 
         selected, reasoning = route_stages(sample_task, available_stages, llm)
-        # Unparseable defaults to False → neither stage selected
         assert selected == []
+        assert "Omitted (parse failure, defaulted to skip): precision, scope" in reasoning
 
     def test_requires_logged_client(self, sample_task, available_stages):
         """Routing requires a LoggedLLMClient (flush capability)."""
-        llm = MagicMock(spec=[])  # no flush attribute
+        llm = MagicMock(spec=[])
         with pytest.raises(TypeError, match="logging-capable"):
             route_stages(sample_task, available_stages, llm)
 
@@ -111,7 +112,6 @@ class TestRouteStages:
         """Each binary call includes task intent summary."""
         llm = _binary_routing_llm({"scope": "yes", "precision": "no"})
         route_stages(sample_task, available_stages, llm)
-        # Check first call's prompt contains task info
         first_prompt = llm.complete.call_args_list[0].args[0]
         assert "Fix authentication bypass" in first_prompt
         assert "bug_fix" in first_prompt

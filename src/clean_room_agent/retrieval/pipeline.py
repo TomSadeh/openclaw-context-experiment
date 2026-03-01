@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
 from clean_room_agent.environment import build_environment_brief, build_repo_file_tree
 from clean_room_agent.db.connection import _db_path, get_connection
 from clean_room_agent.db.raw_queries import (
+    insert_audit_event,
     insert_retrieval_decision,
     insert_retrieval_llm_call,
     insert_session_archive,
@@ -238,6 +240,17 @@ def run_pipeline(
                     thinking=call.get("thinking"),
                     sub_stage=call.get("sub_stage"),
                 )
+            insert_audit_event(
+                raw_conn,
+                component="retrieval_pipeline",
+                event_type="routing_decision",
+                task_id=task_id,
+                detail=json.dumps({
+                    "selected_stages": selected,
+                    "available_stages": list(available_for_routing.keys()),
+                    "reasoning": reasoning,
+                }),
+            )
             raw_conn.commit()
 
         set_state(session_conn, "routing_decision", {
@@ -391,11 +404,21 @@ def run_pipeline(
         # Expected failures: bad LLM response, validation, config error
         _mark_task_failed(raw_conn, task_run_id, total_start)
         raise
-    except Exception:
-        # Broad catch is intentional: any unexpected error (DB, OS, internal bug)
-        # must be recorded in raw DB before propagation. Always re-raised.
+    except (
+        OSError,
+        sqlite3.Error,
+        TypeError,
+        KeyError,
+        AttributeError,
+        json.JSONDecodeError,
+    ):
+        # Unexpected operational/internal errors: mark failed in raw DB,
+        # log with traceback, then re-raise.
         _mark_task_failed(raw_conn, task_run_id, total_start)
         logger.error("Unexpected error in retrieval pipeline", exc_info=True)
+        raise
+    except BaseException:
+        # Never swallow interrupts or system-exit paths.
         raise
     finally:
         curated_conn.close()
@@ -408,36 +431,35 @@ def run_pipeline(
 
 
 def _mark_task_failed(raw_conn, task_run_id: int | None, total_start: float) -> None:
-    """Log task failure to raw DB. Best-effort — warns on DB errors."""
+    """Log task failure to raw DB."""
     if task_run_id is not None:
-        try:
-            total_elapsed = int((time.monotonic() - total_start) * 1000)
-            update_task_run(raw_conn, task_run_id, success=False, total_latency_ms=total_elapsed)
-            raw_conn.commit()
-        except Exception as db_err:
-            logger.warning("Failed to log error to raw DB: %s", db_err)
+        total_elapsed = int((time.monotonic() - total_start) * 1000)
+        update_task_run(raw_conn, task_run_id, success=False, total_latency_ms=total_elapsed)
+        raw_conn.commit()
 
 
 def _archive_session_finally(raw_conn, repo_path: Path, task_id: str) -> None:
-    """Archive session DB to raw DB and delete the file. Separated error handling."""
+    """Archive session DB to raw DB and delete the file."""
     session_file = _db_path(repo_path, "session", task_id)
     if not session_file.exists():
         return
 
-    # Step 1: Read file — OSError means we can't archive at all
+    # Step 1: Read file
     try:
         session_blob = session_file.read_bytes()
     except OSError as e:
-        logger.warning("Failed to read session DB for archival: %s", e)
-        return
+        raise RuntimeError(
+            f"Failed to read session DB for archival: {session_file}"
+        ) from e
 
-    # Step 2: Insert into raw DB — sqlite3 error means preserve the file
+    # Step 2: Insert into raw DB
     try:
         insert_session_archive(raw_conn, task_id, session_blob)
         raw_conn.commit()
-    except Exception as e:
-        logger.warning("Failed to insert session archive into raw DB: %s (preserving file)", e)
-        return
+    except sqlite3.Error as e:
+        raise RuntimeError(
+            f"Failed to insert session archive into raw DB for task {task_id}"
+        ) from e
 
     # Step 3: Delete file — best-effort, archive already succeeded
     try:
@@ -506,6 +528,8 @@ def _resume_task_from_session(
     task_type = data.get("task_type")
     if not task_type:
         raise ValueError("Task analysis failed to classify task_type")
+    if task_type == "unknown":
+        raise ValueError("Task analysis produced unknown task_type")
 
     return TaskQuery(
         raw_task=raw_task,

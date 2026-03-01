@@ -1,9 +1,4 @@
-"""Stage routing: per-stage binary LLM selection of which retrieval stages to run.
-
-Binary decomposition: with N registered stages, the decision space is 2^N
-possibilities. Each stage gets an independent binary call: "Should this stage
-run?" The reasoning field (logged but never consumed downstream) is dropped.
-"""
+"""Stage routing: per-stage binary LLM selection of which retrieval stages to run."""
 
 from clean_room_agent.llm.client import LLMClient
 from clean_room_agent.retrieval.batch_judgment import run_binary_judgment
@@ -30,8 +25,7 @@ def route_stages(
         llm: Must be a LoggedLLMClient (or wrapper around one) so that each
              routing decision is recorded in the raw DB audit trail.
 
-    Returns (selected_stage_names, reasoning). reasoning is always "" (dropped).
-    Empty list is valid (0 stages).
+    Returns (selected_stage_names, reasoning). Empty list is valid (0 stages).
     """
     if not available_stages:
         return [], ""
@@ -46,7 +40,7 @@ def route_stages(
 
     stage_items = list(available_stages.items())  # [(name, description), ...]
 
-    verdict_map, _omitted = run_binary_judgment(
+    verdict_map, omitted = run_binary_judgment(
         stage_items,
         system_prompt=ROUTING_BINARY_SYSTEM,
         task_context=task_context,
@@ -57,5 +51,18 @@ def route_stages(
         default_action="skipped",
     )
 
-    selected = [name for name, _ in stage_items if verdict_map.get(name, False)]
-    return selected, ""
+    selected = [name for name, _ in stage_items if verdict_map[name]]
+    rejected = [name for name, _ in stage_items if not verdict_map[name] and name not in omitted]
+
+    reasoning_parts: list[str] = []
+    if selected:
+        reasoning_parts.append(f"Selected: {', '.join(selected)}")
+    if rejected:
+        reasoning_parts.append(f"Rejected: {', '.join(rejected)}")
+    if omitted:
+        reasoning_parts.append(
+            "Omitted (parse failure, defaulted to skip): "
+            + ", ".join(sorted(str(name) for name in omitted))
+        )
+
+    return selected, "; ".join(reasoning_parts)

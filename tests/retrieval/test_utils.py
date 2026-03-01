@@ -16,13 +16,13 @@ class TestParseJsonResponse:
         result = parse_json_response('{"key": "value"}')
         assert result == {"key": "value"}
 
-    def test_fenced_json(self):
-        result = parse_json_response('```json\n[{"path": "a.py"}]\n```')
-        assert result == [{"path": "a.py"}]
+    def test_fenced_json_rejected(self):
+        with pytest.raises(ValueError, match="code fences are not allowed"):
+            parse_json_response('```json\n[{"path": "a.py"}]\n```')
 
-    def test_fenced_no_language_tag(self):
-        result = parse_json_response('```\n[1, 2, 3]\n```')
-        assert result == [1, 2, 3]
+    def test_fenced_no_language_tag_rejected(self):
+        with pytest.raises(ValueError, match="code fences are not allowed"):
+            parse_json_response('```\n[1, 2, 3]\n```')
 
     def test_invalid_json_raises(self):
         with pytest.raises(ValueError, match="Failed to parse"):
@@ -38,20 +38,17 @@ class TestParseJsonResponse:
         result = parse_json_response("  \n  [1, 2]  \n  ")
         assert result == [1, 2]
 
-    def test_fenced_with_trailing_whitespace(self):
-        result = parse_json_response('```json\n{"a": 1}\n```\n\n')
-        assert result == {"a": 1}
+    def test_fenced_with_trailing_whitespace_rejected(self):
+        with pytest.raises(ValueError, match="code fences are not allowed"):
+            parse_json_response('```json\n{"a": 1}\n```\n\n')
 
-    def test_fenced_with_empty_trailing_lines(self):
-        """Trailing empty lines after closing fence are stripped."""
-        result = parse_json_response('```json\n[1]\n```\n\n\n')
-        assert result == [1]
+    def test_fenced_with_empty_trailing_lines_rejected(self):
+        with pytest.raises(ValueError, match="code fences are not allowed"):
+            parse_json_response('```json\n[1]\n```\n\n\n')
 
-    def test_no_closing_fence(self):
-        """Incomplete fencing: opening ``` but no closing ```.
-        Should still attempt to parse the content after stripping the opening line."""
-        result = parse_json_response('```json\n[1, 2, 3]')
-        assert result == [1, 2, 3]
+    def test_no_closing_fence_rejected(self):
+        with pytest.raises(ValueError, match="code fences are not allowed"):
+            parse_json_response('```json\n[1, 2, 3]')
 
     def test_context_in_error_message(self):
         """Custom context label appears in error message."""
@@ -68,3 +65,7 @@ class TestParseJsonResponse:
         """Error message includes the raw text for debugging."""
         with pytest.raises(ValueError, match="Raw: broken json"):
             parse_json_response("broken json")
+
+    def test_fence_error_includes_original_text(self):
+        with pytest.raises(ValueError, match="Raw: ```json"):
+            parse_json_response("```json\n[]\n```")

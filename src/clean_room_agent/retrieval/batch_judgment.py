@@ -77,11 +77,12 @@ def run_binary_judgment(
         )
 
         response = llm.complete(prompt, system=system_prompt, sub_stage=sub_stage or stage_name)
-        answer = response.text.strip().lower()
+        answer = response.text.strip()
+        answer_lower = answer.lower()
 
         # Parse binary response: accept "yes"/"no" or minimal JSON
-        if answer in ("yes", "no"):
-            verdict_map[key] = answer == "yes"
+        if answer_lower in ("yes", "no"):
+            verdict_map[key] = answer_lower == "yes"
         else:
             # Try JSON: {"verdict": "relevant"/"irrelevant"} or {"keep": true/false}
             try:
@@ -91,8 +92,8 @@ def run_binary_judgment(
                 # This is expected with small classifiers — default to exclude.
                 # Intentional: individual item parse failures are not fatal.
                 logger.warning(
-                    "R2: %s binary judgment unparseable for %s — defaulting to %s. Response: %.200s",
-                    stage_name, str(key)[:100], default_action, answer,
+                    "R2: %s binary judgment unparseable for %s — defaulting to %s. Response: %s",
+                    stage_name, key, default_action, answer,
                 )
                 verdict_map[key] = False
                 omitted_keys.add(key)
@@ -101,22 +102,25 @@ def run_binary_judgment(
             if not isinstance(parsed, dict):
                 # R2 default-deny: non-dict response (e.g. list or string).
                 logger.warning(
-                    "R2: %s binary judgment returned %s for %s — defaulting to %s. Response: %.200s",
-                    stage_name, type(parsed).__name__, str(key)[:100], default_action, answer,
+                    "R2: %s binary judgment returned %s for %s — defaulting to %s. Response: %s",
+                    stage_name, type(parsed).__name__, key, default_action, answer,
                 )
                 verdict_map[key] = False
                 omitted_keys.add(key)
                 continue
 
             if "verdict" in parsed:
-                verdict_map[key] = parsed["verdict"] in ("relevant", "yes", True)
+                verdict = parsed["verdict"]
+                if isinstance(verdict, str):
+                    verdict = verdict.lower()
+                verdict_map[key] = verdict in ("relevant", "yes", True)
             elif "keep" in parsed:
                 verdict_map[key] = bool(parsed["keep"])
             else:
                 # R2 default-deny: parsed JSON but missing expected keys.
                 logger.warning(
-                    "R2: %s binary judgment missing verdict/keep for %s — defaulting to %s. Response: %.200s",
-                    stage_name, str(key)[:100], default_action, answer,
+                    "R2: %s binary judgment missing verdict/keep for %s — defaulting to %s. Response: %s",
+                    stage_name, key, default_action, answer,
                 )
                 verdict_map[key] = False
                 omitted_keys.add(key)
@@ -125,7 +129,7 @@ def run_binary_judgment(
         logger.warning(
             "R2: %s binary judgment omitted %d/%d items (parse failures, defaulted to %s): %s",
             stage_name, len(omitted_keys), len(items), default_action,
-            sorted(str(k)[:80] for k in omitted_keys),
+            sorted(str(k) for k in omitted_keys),
         )
 
     return verdict_map, omitted_keys

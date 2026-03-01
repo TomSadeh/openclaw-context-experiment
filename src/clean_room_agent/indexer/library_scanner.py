@@ -46,6 +46,14 @@ def resolve_library_sources(
     config = config or {}
     sources = config.get("library_sources", [])
     explicit_paths = config.get("library_paths", [])
+    if not isinstance(sources, list):
+        raise ValueError(
+            f"library_sources must be a list, got {type(sources).__name__}"
+        )
+    if not isinstance(explicit_paths, list):
+        raise ValueError(
+            f"library_paths must be a list, got {type(explicit_paths).__name__}"
+        )
     if not sources and not explicit_paths:
         return []
 
@@ -76,7 +84,10 @@ def resolve_library_sources(
     if sources == ["auto"]:
         return _auto_resolve(repo_path)
 
-    return []
+    raise ValueError(
+        "Invalid library_sources config. Expected [] or ['auto'], "
+        f"got {sources!r}"
+    )
 
 
 def _auto_resolve(repo_path: Path) -> list[LibrarySource]:
@@ -150,16 +161,19 @@ def _auto_resolve(repo_path: Path) -> list[LibrarySource]:
 def scan_library(
     library: LibrarySource,
     max_file_size: int = _DEFAULT_LIBRARY_MAX_FILE_SIZE,
+    *,
+    skip_dirs: set[str] | None = None,
 ) -> tuple[list[LibraryFileInfo], list[tuple[str, str]]]:
     """Walk a library directory, collecting .py files for indexing.
 
-    Skips tests/, _vendor/, examples/, docs/, __pycache__/.
+    Skips directories in skip_dirs (or default internal skip list).
 
     Returns (files, skipped) where skipped is a list of (path, reason) tuples
     for files that were excluded (T2-6: audit trail for skip decisions).
     """
     result = []
     root = library.package_path
+    effective_skip_dirs = _SKIP_DIRS if skip_dirs is None else skip_dirs
 
     # Handle single-file modules (e.g. six.py)
     if root.is_file():
@@ -189,7 +203,7 @@ def scan_library(
         rel = py_file.relative_to(root)
 
         # Skip excluded directories
-        if any(part in _SKIP_DIRS for part in rel.parts):
+        if any(part in effective_skip_dirs for part in rel.parts):
             prefixed = f"{library.package_name}/{rel.as_posix()}"
             skipped.append((prefixed, "excluded_directory"))
             continue

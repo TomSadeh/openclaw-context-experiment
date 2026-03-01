@@ -206,9 +206,9 @@ def classify_symbols(
         default_action="excluded",
     )
 
-    relevant = [c for c in project_candidates if pass1_map.get(_symbol_key(c), False)]
+    relevant = [c for c in project_candidates if pass1_map[_symbol_key(c)]]
     for c in project_candidates:
-        if not pass1_map.get(_symbol_key(c), False):
+        if not pass1_map[_symbol_key(c)]:
             results.append(_make_classified(c, "excluded", "pass1: not relevant"))
 
     if not relevant:
@@ -230,8 +230,8 @@ def classify_symbols(
         default_action="non-primary",
     )
 
-    primary = [c for c in relevant if pass2_map.get(_symbol_key(c), False)]
-    non_primary = [c for c in relevant if not pass2_map.get(_symbol_key(c), False)]
+    primary = [c for c in relevant if pass2_map[_symbol_key(c)]]
+    non_primary = [c for c in relevant if not pass2_map[_symbol_key(c)]]
 
     for c in primary:
         results.append(_make_classified(c, "primary", "pass2: directly involved"))
@@ -256,7 +256,7 @@ def classify_symbols(
     )
 
     for c in non_primary:
-        if pass3_map.get(_symbol_key(c), False):
+        if pass3_map[_symbol_key(c)]:
             results.append(_make_classified(c, "supporting", "pass3: full source needed"))
         else:
             results.append(_make_classified(c, "type_context", "pass3: signature sufficient"))

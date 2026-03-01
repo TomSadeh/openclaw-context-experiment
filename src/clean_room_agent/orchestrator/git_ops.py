@@ -10,18 +10,13 @@ logger = logging.getLogger(__name__)
 
 
 def truncate_diff(diff: str, max_chars: int) -> str:
-    """Truncate a diff to max_chars, aligning to a diff block boundary.
-
-    Preserves the most recent changes (tail of the diff).
-    """
-    if len(diff) <= max_chars:
-        return diff
-    truncated = diff[-max_chars:]
-    # Align to the next complete diff block boundary
-    first_block = truncated.find("\ndiff --git ")
-    if first_block >= 0:
-        truncated = truncated[first_block + 1:]
-    return f"[earlier changes truncated]\n{truncated}"
+    """Validate diff size; fail-fast rather than truncating content."""
+    if len(diff) > max_chars:
+        raise RuntimeError(
+            f"Cumulative diff exceeds configured max ({len(diff)} > {max_chars}). "
+            "Do not truncate content; reduce scope upstream."
+        )
+    return diff
 
 
 class GitWorkflow:
@@ -75,7 +70,7 @@ class GitWorkflow:
 
         # Create and checkout task branch
         self._run_git("checkout", "-b", self._branch_name)
-        logger.info("Created task branch %s from %s", self._branch_name, self._base_ref[:12])
+        logger.info("Created task branch %s from %s", self._branch_name, self._base_ref)
 
         return self._branch_name
 
@@ -103,15 +98,14 @@ class GitWorkflow:
 
         result = self._run_git("rev-parse", "HEAD")
         sha = result.stdout.strip()
-        logger.debug("Committed checkpoint %s: %s", sha[:12], message)
+        logger.debug("Committed checkpoint %s: %s", sha, message)
         return sha
 
     def get_cumulative_diff(self, max_chars: int | None = None) -> str:
         """Get unified diff from base ref to HEAD.
 
         Args:
-            max_chars: Maximum characters. Truncates oldest hunks first to preserve
-                recent changes.
+            max_chars: Maximum characters. Raises on overflow (fail-fast).
         """
         if self._base_ref is None:
             raise RuntimeError("get_cumulative_diff called before create_task_branch")
@@ -137,7 +131,7 @@ class GitWorkflow:
         if target is None:
             raise RuntimeError("No base_ref or commit_sha to rollback to")
         self._run_git("reset", "--hard", target)
-        logger.info("Rolled back to %s", target[:12])
+        logger.info("Rolled back to %s", target)
 
     def clean_untracked(self) -> None:
         """Remove untracked files and directories, preserving .clean_room/."""

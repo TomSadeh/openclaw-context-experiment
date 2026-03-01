@@ -123,7 +123,7 @@ class TestCumulativeDiff:
         assert "+x = 42" in diff
 
     def test_diff_capping(self, tmp_path):
-        """get_cumulative_diff with max_chars truncates oldest content."""
+        """get_cumulative_diff with max_chars fails fast on overflow."""
         _init_git_repo(tmp_path)
         gw = GitWorkflow(tmp_path, task_id="task-cap")
         gw.create_task_branch()
@@ -136,15 +136,9 @@ class TestCumulativeDiff:
         gw.commit_checkpoint("add many files")
 
         full_diff = gw.get_cumulative_diff()
-        capped_diff = gw.get_cumulative_diff(max_chars=500)
-
-        # Full diff should be larger
         assert len(full_diff) > 500
-        # Capped diff should include the truncation notice
-        assert "[earlier changes truncated]" in capped_diff
-        # Capped diff should be smaller than or close to the limit
-        # (it may go slightly over due to the header and block alignment)
-        assert len(capped_diff) <= 600
+        with pytest.raises(RuntimeError, match="Cumulative diff exceeds configured max"):
+            gw.get_cumulative_diff(max_chars=500)
 
 
 class TestRollbackPart:

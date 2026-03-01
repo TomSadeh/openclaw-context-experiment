@@ -85,6 +85,21 @@ class TestScanLibrary:
         for r in result:
             assert r.relative_path.startswith("numpy/")
 
+    def test_scan_library_custom_skip_dirs(self, tmp_path):
+        """Custom skip_dirs overrides default skip behavior."""
+        lib_dir = tmp_path / "mylib"
+        _write(lib_dir / "tests" / "test_core.py", "def test(): pass")
+        _write(lib_dir / "docs" / "conf.py", "x = 1")
+
+        lib = LibrarySource(package_name="mylib", package_path=lib_dir)
+        result, skipped = scan_library(lib, skip_dirs={"tests"})
+
+        # tests/ is skipped by custom list, docs/ is indexed because it is not listed.
+        paths = {r.relative_path for r in result}
+        assert "mylib/docs/conf.py" in paths
+        assert all("tests/test_core.py" not in p for p in paths)
+        assert any(path.endswith("tests/test_core.py") for path, _ in skipped)
+
 
 class TestResolveLibrarySources:
     def test_resolve_explicit_paths(self, tmp_path):
@@ -171,4 +186,19 @@ class TestLibraryConfigValidation:
     def test_empty_path_raises(self, tmp_path):
         config = {"library_sources": [], "library_paths": [{"name": "mylib", "path": ""}]}
         with pytest.raises(ValueError, match="missing or empty 'path'"):
+            resolve_library_sources(tmp_path, config)
+
+    def test_invalid_library_sources_value_raises(self, tmp_path):
+        config = {"library_sources": ["manual"], "library_paths": []}
+        with pytest.raises(ValueError, match="Invalid library_sources config"):
+            resolve_library_sources(tmp_path, config)
+
+    def test_library_sources_must_be_list(self, tmp_path):
+        config = {"library_sources": "auto", "library_paths": []}
+        with pytest.raises(ValueError, match="library_sources must be a list"):
+            resolve_library_sources(tmp_path, config)
+
+    def test_library_paths_must_be_list(self, tmp_path):
+        config = {"library_sources": [], "library_paths": "x"}
+        with pytest.raises(ValueError, match="library_paths must be a list"):
             resolve_library_sources(tmp_path, config)

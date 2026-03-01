@@ -220,6 +220,31 @@ class TestScopeCandidateLinesWithMetadata:
         assert len(result) == 1
         assert result[0].relevance == "relevant"
 
+    def test_scope_prompt_tokens_increase_with_metadata(self, scope_kb):
+        """Metadata surfacing increases per-candidate scope prompt token count."""
+        kb, repo_id, fids = scope_kb
+        task = TaskQuery(raw_task="fix auth", task_id="t1", mode="plan", repo_id=repo_id)
+
+        with_meta_llm = _mock_llm_with_response("yes")
+        judge_scope(
+            [ScopedFile(file_id=fids["auth"], path="src/auth.py", language="python", tier=2, reason="dep")],
+            task,
+            with_meta_llm,
+            kb=kb,
+        )
+        with_meta_prompt = with_meta_llm.complete.call_args[0][0]
+
+        no_meta_llm = _mock_llm_with_response("yes")
+        judge_scope(
+            [ScopedFile(file_id=fids["auth"], path="src/auth.py", language="python", tier=2, reason="dep")],
+            task,
+            no_meta_llm,
+            kb=None,
+        )
+        no_meta_prompt = no_meta_llm.complete.call_args[0][0]
+
+        assert estimate_tokens(with_meta_prompt) > estimate_tokens(no_meta_prompt)
+
 
 # ---------------------------------------------------------------------------
 # Precision stage: docstrings in symbol lines

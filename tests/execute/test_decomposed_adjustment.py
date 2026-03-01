@@ -189,16 +189,12 @@ class TestExtractFailureSignals:
         assert signals[0].category == FAILURE_CATEGORY_COMPILE
         assert signals[1].category == FAILURE_CATEGORY_TEST
 
-    def test_extract_truncates_long_messages(self):
-        """Budget-aware truncation: fraction=0.2, context=1000, max_tokens=100.
-        Budget = (1000 - 100) * 3 * 0.2 = 540 chars. 1000-char msg gets truncated.
-        """
+    def test_extract_raises_when_message_exceeds_budget(self):
+        """Fail-fast budget enforcement: oversized failure text raises ValueError."""
         long_msg = "x" * 1000
         results = [StepResult(success=False, error_info=long_msg)]
-        signals = extract_failure_signals(results, 1000, 100)
-        expected_len = int((1000 - 100) * 3 * 0.2)
-        assert len(signals[0].message) == expected_len
-        assert expected_len < 1000
+        with pytest.raises(ValueError, match="content exceeds budget"):
+            extract_failure_signals(results, 1000, 100)
 
     def test_extract_no_truncation_when_budget_sufficient(self):
         """With large context window, messages pass through untouched."""
@@ -277,8 +273,16 @@ class TestRootCauseAttribution:
         viability = {"s1": True, "s2": True}
         # 4 pairs: (f0,s1)=yes, (f0,s2)=no, (f1,s1)=no, (f1,s2)=yes
         llm = _make_mock_llm(model_config, ["yes", "no", "no", "yes"])
+        diff = (
+            "diff --git a/hash_table.c b/hash_table.c\n"
+            "--- a/hash_table.c\n"
+            "+++ b/hash_table.c\n"
+            "@@ -1,1 +1,2 @@\n"
+            "-old\n"
+            "+new\n"
+        )
         result = _run_root_cause_attribution(
-            failures, steps, viability, "diff content", "fix", llm,
+            failures, steps, viability, diff, "fix", llm,
         )
         assert result == {"s1": [0], "s2": [1]}
 

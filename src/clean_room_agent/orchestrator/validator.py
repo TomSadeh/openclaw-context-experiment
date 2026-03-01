@@ -14,17 +14,19 @@ from clean_room_agent.execute.dataclasses import ValidationResult
 
 logger = logging.getLogger(__name__)
 
-# Cap validation output to prevent unbounded context growth in LLM prompts.
-# ~1000 tokens conservative (3 chars/token). Full output preserved in raw DB.
+# Validation output size bound for prompt safety.
+# Fail-fast when exceeded; do not truncate content silently.
 _MAX_VALIDATION_OUTPUT_CHARS = 4000
 
 
-def _cap_output(output: str, label: str) -> str:
-    """Truncate output keeping the tail (error summaries are at the bottom)."""
-    if len(output) <= _MAX_VALIDATION_OUTPUT_CHARS:
-        return output
-    truncated = output[-_MAX_VALIDATION_OUTPUT_CHARS:]
-    return f"[{label} truncated — showing last {_MAX_VALIDATION_OUTPUT_CHARS} chars]\n{truncated}"
+def _validate_output_size(output: str, label: str) -> None:
+    """Fail-fast when validation output exceeds configured bound."""
+    if len(output) > _MAX_VALIDATION_OUTPUT_CHARS:
+        raise RuntimeError(
+            f"{label} exceeds max size for validation context "
+            f"({len(output)} > {_MAX_VALIDATION_OUTPUT_CHARS}). "
+            "Do not truncate content; reduce output scope upstream."
+        )
 
 
 # Patterns for extracting failing test names from common frameworks
@@ -107,6 +109,7 @@ def run_validation(
         raw_conn,
         attempt_id,
         test_success,
+        tests_executed=True,
         test_output=raw_test_output,
         lint_output=lint_output,
         type_check_output=type_check_output,
@@ -114,12 +117,19 @@ def run_validation(
     )
     raw_conn.commit()
 
-    # Cap outputs for ValidationResult (flows into LLM prompts)
+    # Fail-fast instead of truncating prompt inputs.
+    _validate_output_size(raw_test_output, "test output")
+    if lint_output is not None:
+        _validate_output_size(lint_output, "lint output")
+    if type_check_output is not None:
+        _validate_output_size(type_check_output, "type check output")
+
+    # Preserve full output in ValidationResult (and downstream prompts).
     result = ValidationResult(
         success=test_success,
-        test_output=_cap_output(raw_test_output, "test output"),
-        lint_output=_cap_output(lint_output, "lint output") if lint_output else None,
-        type_check_output=_cap_output(type_check_output, "type check output") if type_check_output else None,
+        test_output=raw_test_output,
+        lint_output=lint_output,
+        type_check_output=type_check_output,
         failing_tests=failing_tests,
     )
 

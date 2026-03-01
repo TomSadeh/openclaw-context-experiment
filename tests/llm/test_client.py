@@ -34,6 +34,7 @@ class TestLLMResponse:
         assert resp.prompt_tokens == 10
 
     def test_tokens_can_be_none(self):
+        # Dataclass still allows None for error-path logging records.
         resp = LLMResponse(text="hello", thinking=None, prompt_tokens=None, completion_tokens=None, latency_ms=50)
         assert resp.prompt_tokens is None
         assert resp.completion_tokens is None
@@ -144,7 +145,11 @@ class TestLLMClient:
         client = LLMClient(config)
 
         mock_response = MagicMock()
-        mock_response.json.return_value = {"response": "ok"}
+        mock_response.json.return_value = {
+            "response": "ok",
+            "prompt_eval_count": 3,
+            "eval_count": 2,
+        }
         mock_response.raise_for_status = MagicMock()
 
         with patch.object(client._http, "post", return_value=mock_response) as mock_post:
@@ -167,7 +172,7 @@ class TestLLMClient:
                 client.complete("test")
         client.close()
 
-    def test_complete_tokens_none_when_missing(self):
+    def test_complete_missing_token_counts_raises(self):
         config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
         client = LLMClient(config)
 
@@ -176,10 +181,25 @@ class TestLLMClient:
         mock_response.raise_for_status = MagicMock()
 
         with patch.object(client._http, "post", return_value=mock_response):
-            result = client.complete("test")
+            with pytest.raises(RuntimeError, match="missing token counts"):
+                client.complete("test")
+        client.close()
 
-        assert result.prompt_tokens is None
-        assert result.completion_tokens is None
+    def test_complete_non_integer_token_counts_raises(self):
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        client = LLMClient(config)
+
+        mock_response = MagicMock()
+        mock_response.json.return_value = {
+            "response": "ok",
+            "prompt_eval_count": "10",
+            "eval_count": 5,
+        }
+        mock_response.raise_for_status = MagicMock()
+
+        with patch.object(client._http, "post", return_value=mock_response):
+            with pytest.raises(RuntimeError, match="must be integers"):
+                client.complete("test")
         client.close()
 
     def test_context_manager(self):
@@ -216,7 +236,11 @@ class TestLLMClient:
         )
         client = LLMClient(config)
         mock_response = MagicMock()
-        mock_response.json.return_value = {"response": "ok"}
+        mock_response.json.return_value = {
+            "response": "ok",
+            "prompt_eval_count": 4,
+            "eval_count": 2,
+        }
         mock_response.raise_for_status = MagicMock()
 
         with patch.object(client._http, "post", return_value=mock_response):

@@ -381,7 +381,8 @@ class TestParseJsonResponse:
         assert parse_json_response('[{"a": 1}]') == [{"a": 1}]
 
     def test_fenced_json(self):
-        assert parse_json_response('```json\n[]\n```') == []
+        with pytest.raises(ValueError, match="code fences are not allowed"):
+            parse_json_response('```json\n[]\n```')
 
     def test_invalid_json_raises(self):
         with pytest.raises(ValueError, match="Failed to parse"):

@@ -286,3 +286,16 @@ class TestTraceLogger:
 
         content = path.read_text(encoding="utf-8")
         assert "**Generated:**" in content
+
+    def test_calls_streamed_to_temp_file(self, tmp_path):
+        """Trace logger should stream call sections instead of keeping an in-memory list."""
+        out = tmp_path / "trace.md"
+        logger = TraceLogger(out, task_id="task-stream", task_description="streaming test")
+        logger.log_calls("scope", "retrieval", [_make_call(response="streamed")], model="test-model")
+
+        # Implementation detail for 4-P2-3: no unbounded _calls list retained.
+        assert not hasattr(logger, "_calls")
+        assert logger._sections_path.exists()
+
+        logger.finalize()
+        assert not logger._sections_path.exists()

@@ -140,6 +140,18 @@ class TestFindSimilarPairs:
         pairs = find_similar_pairs(symbols, kb, max_pairs=1, min_score=0.0)
         assert len(pairs) <= 1
 
+    def test_max_pairs_cap_logs_dropped_pairs(self, sim_kb, caplog):
+        kb, repo_id, fid, sids = sim_kb
+        symbols = [
+            _make_symbol(sids["users"], fid, "process_users", start=1, end=20),
+            _make_symbol(sids["items"], fid, "process_items", start=25, end=44),
+            _make_symbol(sids["validate"], fid, "validate", start=50, end=55),
+        ]
+        with caplog.at_level("INFO"):
+            pairs = find_similar_pairs(symbols, kb, max_pairs=1, min_score=0.0)
+        assert len(pairs) == 1
+        assert "Similarity pre-filter dropped candidate pairs beyond cap" in caplog.text
+
     def test_scoring_includes_signals(self, sim_kb):
         kb, repo_id, fid, sids = sim_kb
         symbols = [
@@ -295,6 +307,17 @@ class TestAssignGroups:
         # Only 3 symbols should be in the group
         assigned = [sid for sid in range(6) if sid in groups]
         assert len(assigned) == 3
+
+    def test_max_group_size_cap_logs_dropped_members(self, caplog):
+        syms = [_make_symbol(i, 10, f"s{i}") for i in range(6)]
+        confirmed = [
+            {"pair_id": i, "sym_a": syms[i], "sym_b": syms[i + 1], "group_label": "", "reason": "r"}
+            for i in range(5)
+        ]
+        with caplog.at_level("INFO"):
+            groups = assign_groups(confirmed, max_group_size=3)
+        assert len(groups) == 3
+        assert "Similarity group capped at 3 members" in caplog.text
 
 
 # ---------- Stage integration ----------

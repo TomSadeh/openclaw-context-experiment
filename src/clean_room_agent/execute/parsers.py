@@ -24,7 +24,7 @@ def parse_plan_response(text: str, pass_type: str) -> MetaPlan | PartPlan | Plan
     """Parse an LLM plan response into a typed dataclass.
 
     Args:
-        text: Raw LLM response text (may include markdown fencing).
+        text: Raw LLM response text (must be plain JSON, no markdown fencing).
         pass_type: One of "meta_plan", "part_plan", "adjustment".
 
     Raises:
@@ -58,7 +58,7 @@ def parse_scaffold_response(text: str, pass_type: str) -> InterfaceEnumeration:
     """Parse a decomposed scaffold LLM response into a typed dataclass.
 
     Args:
-        text: Raw LLM response text (may include markdown fencing).
+        text: Raw LLM response text (must be plain JSON, no markdown fencing).
         pass_type: Must be "interface_enum".
 
     Raises:

@@ -87,11 +87,17 @@ def extract_task_signals(raw_task: str) -> dict:
 
     # Task type heuristic
     task_words = set(re.findall(r'\b[a-zA-Z_]\w*\b', raw_task.lower()))
-    task_type = "unknown"
+    task_type: str | None = None
     for keyword_set, ttype in _TASK_TYPE_RULES:
         if task_words & keyword_set:
             task_type = ttype
             break
+    if task_type is None:
+        raise ValueError(
+            "Cannot determine task type from description. "
+            f"No keyword rule matched. Words: {sorted(task_words)}. "
+            f"Available rules: {[ttype for _, ttype in _TASK_TYPE_RULES]}"
+        )
 
     return {
         "files": files,

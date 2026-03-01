@@ -5,10 +5,6 @@ retrieval batch sizing always agree.  Zero internal imports — safe to import
 from any layer without circular dependencies.
 """
 
-import logging
-
-logger = logging.getLogger(__name__)
-
 # Planning estimate: ~4 chars per token.  Used for budget tracking in context
 # assembly.  The 0.9 safety margin in BudgetTracker provides additional buffer.
 CHARS_PER_TOKEN = 4
@@ -39,53 +35,32 @@ def validate_prompt_budget(
         )
 
 
-def budget_truncate(
+def budget_assert(
     content: str,
     context_window: int,
     max_tokens: int,
     *,
     max_content_fraction: float,
     stage_name: str,
-    keep: str = "head",
 ) -> str:
-    """Truncate content to fit within a fraction of the available context budget.
+    """Assert that content fits within a fraction of available context budget.
 
-    Computes max_chars from (context_window - max_tokens) * CHARS_PER_TOKEN_CONSERVATIVE
-    * max_content_fraction. Logs a warning when truncation occurs.
-
-    Args:
-        content: The text to potentially truncate.
-        context_window: Model context window in tokens.
-        max_tokens: Reserved output tokens.
-        max_content_fraction: Fraction of available input budget for this content.
-        stage_name: For logging which stage triggered truncation.
-        keep: "head" keeps the beginning, "tail" keeps the end.
-
-    Returns:
-        The (possibly truncated) content string.
-
-    Raises:
-        ValueError: If the computed budget is non-positive.
+    Returns content unchanged when it fits. Raises when it does not fit.
     """
     available_tokens = context_window - max_tokens
     max_chars = int(available_tokens * CHARS_PER_TOKEN_CONSERVATIVE * max_content_fraction)
 
     if max_chars <= 0:
         raise ValueError(
-            f"budget_truncate: non-positive budget for {stage_name} "
+            f"budget_assert: non-positive budget for {stage_name} "
             f"(context_window={context_window}, max_tokens={max_tokens}, "
             f"fraction={max_content_fraction})"
         )
 
-    if len(content) <= max_chars:
-        return content
+    if len(content) > max_chars:
+        raise ValueError(
+            f"budget_assert: {stage_name} content exceeds budget "
+            f"({len(content)} chars > {max_chars} max). Pre-filter content before assembly."
+        )
 
-    logger.warning(
-        "budget_truncate: %s content truncated from %d to %d chars "
-        "(keep=%s, fraction=%.2f, available_tokens=%d)",
-        stage_name, len(content), max_chars, keep, max_content_fraction, available_tokens,
-    )
-
-    if keep == "tail":
-        return content[-max_chars:]
-    return content[:max_chars]
+    return content

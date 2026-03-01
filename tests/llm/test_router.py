@@ -1,5 +1,7 @@
 """Tests for llm/router.py."""
 
+import logging
+
 import pytest
 
 from clean_room_agent.llm.router import ModelRouter
@@ -71,6 +73,16 @@ class TestModelRouter:
         assert router.resolve("coding").max_tokens == 4096
         assert router.resolve("reasoning").max_tokens == 4096
 
+    def test_max_tokens_derivation_logs(self, caplog):
+        config = {
+            "coding": "x", "reasoning": "y", "provider": "ollama",
+            "base_url": "http://localhost:11434", "context_window": 32768,
+            "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
+        }
+        with caplog.at_level(logging.INFO, logger="clean_room_agent.llm.router"):
+            ModelRouter(config)
+        assert any("max_tokens omitted; derived per role" in r.message for r in caplog.records)
+
     def test_max_tokens_derived_per_role(self):
         """H3: derivation respects per-role context_window."""
         router = ModelRouter({
@@ -127,6 +139,13 @@ class TestModelRouter:
         router = ModelRouter(config)
         assert router.resolve("coding").temperature == 0.0
         assert router.resolve("reasoning").temperature == 0.0
+
+    def test_missing_temperature_logs_default_application(self, caplog):
+        config = {k: v for k, v in self.config.items() if k != "temperature"}
+        with caplog.at_level(logging.INFO, logger="clean_room_agent.llm.router"):
+            ModelRouter(config)
+        assert any("[models.temperature] missing" in r.message for r in caplog.records)
+        assert any("temperature default applied to roles" in r.message for r in caplog.records)
 
     def test_temperature_missing_subkey_defaults(self):
         """C2: temperature dict missing 'coding' key defaults to 0.0."""

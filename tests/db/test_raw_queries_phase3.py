@@ -103,9 +103,7 @@ class TestInsertValidationResult:
 
     def test_insert_success(self, raw_conn):
         attempt_id = self._make_attempt(raw_conn)
-        vr_id = insert_validation_result(
-            raw_conn, attempt_id, True,
-            test_output="3 passed",
+        vr_id = insert_validation_result(raw_conn, attempt_id, True, tests_executed=True, test_output="3 passed",
         )
         raw_conn.commit()
         assert vr_id > 0
@@ -119,11 +117,11 @@ class TestInsertValidationResult:
         assert row["lint_output"] is None
         assert row["type_check_output"] is None
         assert row["failing_tests"] is None
+        assert row["tests_executed"] == 1
 
     def test_insert_failure_with_details(self, raw_conn):
         attempt_id = self._make_attempt(raw_conn)
-        vr_id = insert_validation_result(
-            raw_conn, attempt_id, False,
+        vr_id = insert_validation_result(raw_conn, attempt_id, False, tests_executed=True,
             test_output="1 failed, 2 passed",
             lint_output="E501 line too long",
             type_check_output="error: incompatible type",
@@ -138,15 +136,17 @@ class TestInsertValidationResult:
         assert row["lint_output"] == "E501 line too long"
         assert row["type_check_output"] == "error: incompatible type"
         assert row["failing_tests"] == "test_foo::test_bar"
+        assert row["tests_executed"] == 1
 
     def test_insert_all_null_outputs(self, raw_conn):
         attempt_id = self._make_attempt(raw_conn)
-        vr_id = insert_validation_result(raw_conn, attempt_id, True)
+        vr_id = insert_validation_result(raw_conn, attempt_id, True, tests_executed=False)
         raw_conn.commit()
         row = raw_conn.execute(
             "SELECT * FROM validation_results WHERE id = ?", (vr_id,)
         ).fetchone()
         assert row["test_output"] is None
+        assert row["tests_executed"] == 0
 
     def test_fk_chain(self, raw_conn):
         """Full FK chain: task_run -> run_attempt -> validation_result."""
@@ -157,7 +157,7 @@ class TestInsertValidationResult:
         attempt_id = insert_run_attempt(
             raw_conn, run_id, 1, 100, 50, 500, "response", True,
         )
-        vr_id = insert_validation_result(raw_conn, attempt_id, True, test_output="ok")
+        vr_id = insert_validation_result(raw_conn, attempt_id, True, tests_executed=True, test_output="ok")
         raw_conn.commit()
 
         # Verify chain
@@ -326,7 +326,7 @@ class TestInsertOrchestratorPass:
         attempt_id = insert_run_attempt(
             raw_conn, tr_id, 1, 500, 200, 3000, "<edit>...</edit>", True,
         )
-        vr_id = insert_validation_result(raw_conn, attempt_id, True, test_output="ok")
+        vr_id = insert_validation_result(raw_conn, attempt_id, True, tests_executed=True, test_output="ok")
         raw_conn.commit()
 
         # Walk the chain
@@ -340,3 +340,4 @@ class TestInsertOrchestratorPass:
             "SELECT * FROM orchestrator_runs WHERE id = ?", (op["orchestrator_run_id"],)
         ).fetchone()
         assert orch["task_id"] == "trace-001"
+

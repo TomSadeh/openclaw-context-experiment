@@ -28,7 +28,7 @@ from clean_room_agent.execute.prompts import SYSTEM_PROMPTS
 from clean_room_agent.llm.client import LoggedLLMClient
 from clean_room_agent.retrieval.batch_judgment import run_binary_judgment
 from clean_room_agent.retrieval.dataclasses import ContextPackage
-from clean_room_agent.token_estimation import budget_truncate, validate_prompt_budget
+from clean_room_agent.token_estimation import budget_assert, validate_prompt_budget
 
 logger = logging.getLogger(__name__)
 
@@ -71,10 +71,62 @@ def _classify_failure(text: str) -> str:
             return FAILURE_CATEGORY_PATCH
     # R2: log when default fires — no pattern matched
     logger.warning(
-        "Failure text classified as unknown (no regex matched): %.200s",
+        "Failure text classified as unknown (no regex matched): %s",
         text,
     )
     return FAILURE_CATEGORY_UNKNOWN
+
+
+def _extract_primary_failure_excerpt(text: str) -> str:
+    """Extract the first non-empty paragraph from failure text."""
+    paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
+    if paragraphs:
+        return paragraphs[0]
+    return text
+
+
+def _extract_diff_for_target_files(cumulative_diff: str, target_files: set[str]) -> str:
+    """Extract unified-diff blocks for target files.
+
+    If no target files are provided, returns the full diff.
+    Raises when target files are provided but no matching diff blocks are found.
+    """
+    if not target_files:
+        return cumulative_diff
+
+    lines = cumulative_diff.splitlines()
+    if not lines:
+        return cumulative_diff
+
+    blocks: list[list[str]] = []
+    current_block: list[str] = []
+    current_path: str | None = None
+
+    def _finalize_block() -> None:
+        if current_block and current_path in target_files:
+            blocks.append(list(current_block))
+
+    for line in lines:
+        if line.startswith("diff --git "):
+            _finalize_block()
+            current_block = [line]
+            current_path = None
+            continue
+
+        if current_block:
+            current_block.append(line)
+            if line.startswith("+++ b/"):
+                current_path = line[6:]
+
+    _finalize_block()
+
+    if not blocks:
+        raise ValueError(
+            "No diff blocks matched target files for adjustment_root_cause_diff. "
+            f"Target files: {sorted(target_files)}"
+        )
+
+    return "\n".join("\n".join(block) for block in blocks)
 
 
 def extract_failure_signals(
@@ -85,8 +137,7 @@ def extract_failure_signals(
     """Deterministically extract and categorize failure messages from step results.
 
     No LLM calls. Uses regex patterns against error_info and raw_response
-    to classify failures into categories. Truncates messages via budget_truncate
-    so downstream prompts stay within budget.
+    to classify failures into categories.
 
     Returns empty list if prior_results is None or all steps succeeded.
     """
@@ -99,8 +150,9 @@ def extract_failure_signals(
             continue
 
         if not sr.success and sr.error_info:
-            msg = budget_truncate(
-                sr.error_info, context_window, max_tokens,
+            msg = _extract_primary_failure_excerpt(sr.error_info)
+            budget_assert(
+                msg, context_window, max_tokens,
                 max_content_fraction=0.2, stage_name="failure_signal_extraction",
             )
             category = _classify_failure(sr.error_info)
@@ -226,7 +278,7 @@ def _run_root_cause_attribution(
         return {}
 
     # Only viable steps
-    viable_remaining = [s for s in remaining_steps if viable_steps.get(s.id, False)]
+    viable_remaining = [s for s in remaining_steps if viable_steps[s.id]]
     if not viable_remaining:
         return {}
 
@@ -244,12 +296,17 @@ def _run_root_cause_attribution(
     # Budget-aware diff truncation for 0.6B binary prompts
     diff_context = ""
     if cumulative_diff:
-        capped_diff = budget_truncate(
-            cumulative_diff, llm.config.context_window, llm.config.max_tokens,
+        target_files = {
+            file_path
+            for step in viable_remaining
+            for file_path in step.target_files
+        }
+        filtered_diff = _extract_diff_for_target_files(cumulative_diff, target_files)
+        budget_assert(
+            filtered_diff, llm.config.context_window, llm.config.max_tokens,
             max_content_fraction=0.3, stage_name="adjustment_root_cause_diff",
-            keep="tail",
         )
-        diff_context = f"Prior changes (most recent):\n<prior_changes>{capped_diff}</prior_changes>\n"
+        diff_context = f"Prior changes:\n<prior_changes>{filtered_diff}</prior_changes>\n"
 
     verdict_map, omitted = run_binary_judgment(
         pairs,
@@ -274,7 +331,7 @@ def _run_root_cause_attribution(
     for pair in pairs:
         (fail_idx, _fs), step = pair
         key = f"{fail_idx}:{step.id}"
-        if verdict_map.get(key, False):
+        if verdict_map[key]:
             result.setdefault(step.id, []).append(fail_idx)
 
     return result
@@ -338,7 +395,7 @@ def _run_new_step_detection(
             f"Omitted keys: {sorted(omitted)}. Cannot proceed with adjustment."
         )
 
-    return [fail_idx for fail_idx, _fs in unattributed_failures if verdict_map.get(fail_idx, False)]
+    return [fail_idx for fail_idx, _fs in unattributed_failures if verdict_map[fail_idx]]
 
 
 # ---------------------------------------------------------------------------
@@ -360,8 +417,14 @@ def _build_finalize_prompt(
 
     # Format verdicts
     verdict_lines = ["<adjustment_verdicts>", "Step viability:"]
+    missing_step_viability = [step.id for step in remaining_steps if step.id not in verdicts.step_viability]
+    if missing_step_viability:
+        raise ValueError(
+            "Adjustment finalize missing step viability verdicts for steps: "
+            f"{sorted(missing_step_viability)}"
+        )
     for step in remaining_steps:
-        viable = verdicts.step_viability.get(step.id, False)
+        viable = verdicts.step_viability[step.id]
         status = "VALID" if viable else "INVALID -- will be dropped"
         verdict_lines.append(f"- {step.id} ({step.description}): {status}")
 
@@ -436,7 +499,7 @@ def _finalize_adjustment(
     if not isinstance(adjustment, PlanAdjustment):
         raise ValueError(
             f"Expected PlanAdjustment from adjustment_finalize parse, "
-            f"got {type(adjustment).__name__}. Response: {response.text[:200]}"
+            f"got {type(adjustment).__name__}. Response: {response.text}"
         )
 
     # Validate revised steps (same as monolithic path)

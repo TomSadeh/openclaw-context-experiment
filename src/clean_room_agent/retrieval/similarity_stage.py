@@ -132,7 +132,22 @@ def find_similar_pairs(
 
     # R6: sort by score descending, then cap
     pairs.sort(key=lambda p: p["score"], reverse=True)
-    return pairs[:max_pairs]
+    kept = pairs[:max_pairs]
+    dropped = pairs[max_pairs:]
+    if dropped:
+        logger.info(
+            "Similarity pre-filter dropped candidate pairs beyond cap: %s",
+            [
+                (
+                    p["pair_id"],
+                    p["sym_a"].name,
+                    p["sym_b"].name,
+                    round(p["score"], 3),
+                )
+                for p in dropped
+            ],
+        )
+    return kept
 
 
 def judge_similarity(
@@ -176,7 +191,7 @@ def judge_similarity(
     confirmed: list[dict] = []
     for p in pairs:
         pid = p["pair_id"]
-        if verdict_map.get(pid, False):
+        if verdict_map[pid]:
             confirmed.append({
                 "pair_id": pid,
                 "sym_a": p["sym_a"],
@@ -239,7 +254,15 @@ def assign_groups(
         group_id = f"sim_group_{min(members)}"
         # R6: all group members have equal relevance (confirmed similar by LLM);
         # sorting by symbol_id provides deterministic selection.
-        for sym_id in sorted(members)[:max_group_size]:
+        sorted_members = sorted(members)
+        kept_members = sorted_members[:max_group_size]
+        dropped_members = sorted_members[max_group_size:]
+        if dropped_members:
+            logger.info(
+                "Similarity group capped at %d members for %s: kept=%s dropped=%s",
+                max_group_size, group_id, kept_members, dropped_members,
+            )
+        for sym_id in kept_members:
             result[sym_id] = group_id
 
     return result

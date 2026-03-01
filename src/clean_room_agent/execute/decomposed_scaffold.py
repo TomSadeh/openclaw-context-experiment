@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from pathlib import Path
 
 from clean_room_agent.execute.dataclasses import (
@@ -39,26 +38,6 @@ from clean_room_agent.retrieval.batch_judgment import run_binary_judgment
 from clean_room_agent.retrieval.dataclasses import ContextPackage
 
 logger = logging.getLogger(__name__)
-
-# Matches ```c ... ``` or ``` ... ``` markdown code fences.
-_CODE_FENCE_PATTERN = re.compile(
-    r"^```[a-zA-Z]*\s*\n(.*?)\n```\s*$",
-    re.DOTALL,
-)
-
-
-def _strip_code_fences(text: str) -> str:
-    """Strip markdown code fences if the model wraps output in them.
-
-    Models sometimes emit ```c\\n...\\n``` despite "no markdown fencing"
-    instructions. This strips exactly one layer of fencing. If no fences
-    are present, returns the text unchanged.
-    """
-    stripped = text.strip()
-    m = _CODE_FENCE_PATTERN.match(stripped)
-    if m:
-        return m.group(1)
-    return stripped
 
 
 # ---------------------------------------------------------------------------
@@ -176,9 +155,13 @@ def _run_header_generation(
         )
         response = llm.complete(user, system=system, sub_stage="header_gen")
 
-        # Raw output — the LLM produces the header file content directly.
-        # Strip markdown code fences if the model wraps it despite instructions.
-        content = _strip_code_fences(response.text)
+        # Fail-fast: output must be raw header text, not fenced markdown.
+        content = response.text
+        if content.strip().startswith("```"):
+            raise ValueError(
+                f"Header generation for {header_path} returned fenced markdown output. "
+                "Expected raw header text with no code fences."
+            )
         if not content.strip():
             raise ValueError(
                 f"Header generation for {header_path} produced empty content"
@@ -414,7 +397,7 @@ def select_kb_patterns_for_function(
     def format_kb_file(kb_file):
         return (
             f"\nKB Section: {kb_file.path}\n"
-            f"Content (first 500 chars):\n{kb_file.content[:500]}\n"
+            f"Content:\n{kb_file.content}\n"
             f"Is this section relevant to implementing the function above?"
         )
 
@@ -435,7 +418,7 @@ def select_kb_patterns_for_function(
     # Return full content for sections judged relevant
     selected: list[str] = []
     for kb_file in kb_files:
-        if verdict_map.get(kb_file.path, False):
+        if verdict_map[kb_file.path]:
             selected.append(kb_file.content)
 
     return selected

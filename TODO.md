@@ -4,6 +4,228 @@ Remaining findings from code reviews and audits. Completed items removed — see
 
 ---
 
+## Transparency Principle Audit - 2026-02-28 (Pass 2)
+
+### High
+
+- [x] **N1: Shared JSON parser silently strips markdown fences before parsing**
+  - File: `src/clean_room_agent/retrieval/utils.py:13-24`
+  - Fixed: `parse_json_response()` now fail-fast rejects fenced responses (no silent transformation), and parse errors include the original unmodified raw response text.
+
+- [x] **N2: Parse-failure error messages truncate LLM output to 200 chars**
+  - Files:
+    - `src/clean_room_agent/execute/decomposed_plan.py:85,120,496,532`
+    - `src/clean_room_agent/execute/decomposed_adjustment.py:502`
+  - Fixed: removed `response.text[:200]` truncation; parse-type mismatch errors now include full response text.
+
+### Medium
+
+- [x] **N3: KB pattern selection truncates candidate content to first 500 chars**
+  - File: `src/clean_room_agent/execute/decomposed_scaffold.py:400`
+  - Fixed: removed `[:500]` slicing; KB relevance prompts now include full candidate content, with prompt-budget enforcement handled by existing R3 checks.
+
+- [x] **N4: Invalid `library_sources` config silently resolves to empty set**
+  - File: `src/clean_room_agent/indexer/library_scanner.py:76-79`
+  - Fixed: `resolve_library_sources()` now validates types and allowed values, raising `ValueError` for invalid `library_sources` instead of silently returning no sources.
+
+---
+
+## Transparency Principle Audit - 2026-02-28 (Pass 3)
+
+### High
+
+- [x] **N5: Cumulative diff is truncated before planning/implement prompts**
+  - Files:
+    - `src/clean_room_agent/orchestrator/git_ops.py:12-24,121-123`
+    - `src/clean_room_agent/orchestrator/runner.py:119-122,229-232`
+  - Fixed: truncation path replaced with fail-fast overflow checks. Diff content is no longer degraded; oversized cumulative diffs now raise explicit errors.
+
+- [x] **N6: Validation output capped to 4000 chars before entering prompts**
+  - File: `src/clean_room_agent/orchestrator/validator.py:22-27,121-123`
+  - Fixed: removed tail truncation from `ValidationResult`; full outputs now flow through unchanged. Oversized outputs fail fast with explicit size errors.
+
+### Medium
+
+- [x] **N7: Binary judgment lowercases full response text before JSON parse fallback**
+  - File: `src/clean_room_agent/retrieval/batch_judgment.py:80,88`
+  - Fixed: yes/no detection now uses a lowered copy, while JSON fallback parsing receives the original response text unchanged.
+
+---
+
+## Transparency Principle Audit - 2026-03-01 (Pass 4)
+
+### High
+
+- [x] **N8: Similarity candidate-pair cap drops pairs with no audit record**
+  - File: `src/clean_room_agent/retrieval/similarity_stage.py:133-135`
+  - `find_similar_pairs()` sorts then slices `pairs[:max_pairs]`, but dropped pairs are neither logged nor persisted as an explicit decision.
+  - This mirrors earlier scope-cap audit gaps: curation decisions happen, but the dropped set is invisible in the trail.
+
+- [x] **N9: Similarity group-size cap drops confirmed members silently**
+  - File: `src/clean_room_agent/retrieval/similarity_stage.py:239-243`
+  - `assign_groups()` caps `sorted(members)[:max_group_size]` after LLM-confirmed grouping, with no log/audit of excluded members.
+  - Confirmed-similar symbols can disappear from final group mappings without traceable rationale.
+
+### Medium
+
+- [x] **N10: File-hash change audit logs only hash prefixes, not full hashes**
+  - File: `src/clean_room_agent/indexer/orchestrator.py:331,378`
+  - Change events record `old_hash[:16]/new_hash[:16]` (and `[:12]` in TOCTOU error), which weakens exact traceability for content identity.
+  - For deterministic reproducibility, hash transitions should be logged/stored with full digest values.
+
+---
+
+
+Revalidated against current code on 2026-02-28. Items A1 through C6 are now fixed.
+
+
+### Root Cause Analysis: Why P0/P1 findings persist across passes
+
+Three systemic failure modes in the audit-fix cycle:
+
+1. **Fix-introduces-violation.** The fix pass replaces one form of a violation with a
+   slightly less obvious form of the same violation and marks it "fixed."
+   - H1-H3 replaced `[:800]`/`[:500]`/`[:2000]` with `budget_truncate()` — still
+     silent truncation, still violates Rule 1 ("fix decisions, not content"). (→ A2)
+   - T2-12 added `%.200s` to log unparseable responses — literally introduced a new
+     truncation pattern in the same pass where M10 removed `[:200]` from a different
+     file. (→ B3)
+   - New feature code (decomposed scaffold, `bec696c`) introduced `_strip_code_fences()`
+     with no audit logging, during a session surrounded by audit passes. (→ B1)
+
+2. **Incomplete scope.** Fix claims to cover a pattern but only fixes some instances.
+   - M2 says ".get(key, False) → direct key lookup in dependency stages" but only
+     touched `decomposed_plan.py`. Left identical `.get(key, False)` patterns in
+     `decomposed_adjustment.py` (lines 229, 341, 364) and `precision_stage.py`
+     (lines 209, 211, 233-234) untouched. (→ C1, C2)
+   - T2-2 renamed `_` to `_omitted` at routing caller and called it "fixed." The
+     caller still discards the set and returns `""` as reasoning. (→ A3)
+   - T2-10 verified ordering was correct but marked the whole finding as "fixed"
+     without addressing dropped-candidate audit logging. (→ B4)
+
+3. **Never audited.** Original code or new modules that slipped through every pass.
+   - `task_analysis.py` produces `task_type = "unknown"` — original Phase 2 code,
+     6 passes touched this file without catching it. (→ A1)
+   - `audit/runner.py` returns 1.0 for zero LLM calls — the auditor itself was
+     never audited. (→ A4)
+   - `raw_queries.py` `failing_tests=None` is ambiguous (pass vs never-ran). (→ B5)
+   - `enrichment.py` strips code fences before JSON parse but after logging — original
+     code, never caught. (→ B2)
+
+### P0 — Architectural Violations
+
+- [x] **A1: Silent "unknown" task type propagates through pipeline**
+  - File: `src/clean_room_agent/retrieval/task_analysis.py:~90`
+  - `task_type = "unknown"` assigned when no keyword rule matches, and "unknown"
+    is in `VALID_TASK_TYPES`, so it propagates silently through scope, precision,
+    and execute stages. Should raise — if task intent is unrecognizable, fail.
+  - Origin: original Phase 2 code (`e8aac54`). A previous pass (`1923e7b`) fixed the
+    *downstream* `.get('task_type', 'unknown')` consumers but never touched the
+    *upstream* producer.
+
+- [x] **A2: `budget_truncate()` violates Rule 1 — degrades content instead of fixing decisions**
+  - File: `src/clean_room_agent/token_estimation.py:42-91`
+  - Truncates content to fit budget. Rule 1: "If assembled content exceeds the budget,
+    the upstream stages made wrong decisions. The correct response is to re-filter."
+    `budget_truncate()` is the centralized form of the exact violation it was built to fix.
+  - Origin: INTRODUCED by commit `41428bc` (H1-H4 fix). Replaced magic-number truncation
+    with centralized truncation. Same violation, better logging.
+
+- [x] **A3: Routing stage discards omitted-stage information and returns empty reasoning**
+  - File: `src/clean_room_agent/retrieval/routing.py:49-61`
+  - `_omitted` set (stages that failed to parse) is computed but discarded. `return
+    selected, ""` loses the distinction between "stage explicitly rejected" vs "stage
+    parse-failed and defaulted to exclude."
+  - Origin: T2-2 added logging inside `run_binary_judgment()` but the routing CALLER
+    was only renamed (`_` → `_omitted`) and called "fixed." Logging at the shared
+    function level doesn't fix the caller's loss of information.
+
+- [x] **A4: Audit runner returns 1.0 (perfect score) when zero LLM calls exist**
+  - File: `src/clean_room_agent/audit/runner.py:~52`
+  - A task with no retrieval calls should fail the audit, not pass it. Returning 1.0
+    masks the reality that retrieval never ran.
+  - Origin: original audit module code (`2026-02-27`). The auditor was never audited.
+
+### P1 — Silent Data Transformations (Audit Trail Gaps)
+
+- [x] **B1: `_strip_code_fences()` silently modifies LLM output before writing to disk**
+  - File: `src/clean_room_agent/execute/decomposed_scaffold.py:50-61,181`
+  - Header generation output has code fences stripped with no audit record. The raw
+    response logged to DB differs from what's written to disk.
+  - Origin: INTRODUCED by commit `bec696c` (decomposed scaffold feature). Then
+    `ddfc171` (T2-1 through T2-15) added sub_stage labels and raw_response tracing
+    to the same file but didn't catch the fence stripping.
+
+- [x] **B2: Enrichment JSON parsing strips fences between logging and parsing**
+  - File: `src/clean_room_agent/llm/enrichment.py:283-301`
+  - `_parse_enrichment_response()` strips markdown fences, then parses JSON. The
+    `insert_enrichment_output()` call logs `response.text` (original), but the
+    actual parsed data came from the modified text. Gap between log and reality.
+  - Origin: original enrichment code. Never caught in 6 audit passes.
+
+- [x] **B3: Binary judgment parse failures truncated to 200 chars in log**
+  - File: `src/clean_room_agent/retrieval/batch_judgment.py:~93`
+  - `%.200s` format truncates unparseable LLM responses in warning logs. A 500-char
+    error response loses context needed to diagnose systematic parse patterns.
+  - Origin: INTRODUCED by commit `ddfc171` (T2-12 fix). T2-12 added the response
+    to the log — but truncated to 200 chars. Meanwhile, M10 in the SAME audit pass
+    removed `[:200]` truncation from `runner.py`. Self-contradictory.
+
+- [x] **B4: Scope stage caps drop candidates with no audit record**
+  - File: `src/clean_room_agent/retrieval/scope_stage.py:130,147,167`
+  - After `_dedup_by_score()` + cap, dropped candidates (beyond `max_deps`,
+    `max_co_changes`, `max_metadata`) are never logged. The ordering is correct
+    (R6 compliant) but drop decisions are invisible.
+  - Origin: T2-10 verified ordering was correct and marked the finding as
+    "Already fixed" without addressing the audit trail for drops.
+
+- [x] **B5: Validation result `failing_tests=None` is ambiguous**
+  - File: `src/clean_room_agent/db/raw_queries.py:168-183`
+  - `failing_tests=None` when tests passed vs when tests never ran — indistinguishable
+    in the audit trail.
+  - Origin: original Phase 3 code. Never caught.
+
+### P2 — Silent Defaults (Missing Log or Missing Crash)
+
+- [x] **C1: `.get(key, False)` on viability/verdict maps in decomposed_adjustment.py**
+  - File: `src/clean_room_agent/execute/decomposed_adjustment.py:229,341,364`
+  - Missing verdict silently becomes `False`. The omitted-check guarantees keys for
+    the all-omitted case but not for individual missing keys (partial parse failure).
+  - Origin: M2 fixed this pattern in `decomposed_plan.py` but missed
+    `decomposed_adjustment.py`. Incomplete scope.
+
+- [x] **C2: `.get(key, False)` on classification verdicts in precision_stage.py**
+  - File: `src/clean_room_agent/retrieval/precision_stage.py:209,211,233-234`
+  - Unclassified symbols silently excluded. Architecturally R2-correct (default-deny)
+    but the default firing isn't logged as R2 requires.
+  - Origin: M2 scope was "dependency stages" only. These are classification stages.
+
+- [x] **C3: `max_tokens` silently derived as `context_window // 8` without logging**
+  - File: `src/clean_room_agent/llm/router.py:76-78`
+  - When config omits `max_tokens`, derivation fires with no log. Classified Optional
+    in cli-and-config.md but derivation should be visible.
+  - Origin: original router code. Never caught.
+
+- [x] **C4: Temperature per-role falls back to `_DEFAULT_TEMPERATURE = 0.0` silently**
+  - File: `src/clean_room_agent/llm/router.py:68-72`
+  - Classified Supplementary. Fallback fires with no log.
+  - Origin: original router code. Never caught.
+
+- [x] **C5: `require_environment_config` returns silent default when section missing**
+  - File: `src/clean_room_agent/config.py:164-168`
+  - Returns `{"coding_style": _DEFAULT_CODING_STYLE}` with no log.
+  - Origin: M9 fix added a KeyError catch for missing `coding_style` within the
+    section, but didn't add logging for the "section missing entirely" path.
+
+- [x] **C6: Ollama token fields silently None when response omits them**
+  - File: `src/clean_room_agent/llm/client.py:159-160`
+  - `prompt_tokens`/`completion_tokens` use `.get()` returning `None`. Incomplete
+    token accounting isn't flagged.
+  - Origin: original LLM client code. T6 (transparency review) added token capture
+    but didn't add validation that the fields exist.
+
+---
+
 ## Transparency Principle Audit — 2026-02-28
 
 Core test: "a human must be able to trace any output back through every decision that produced it using only the logs." Findings organized by the specific transparency sub-principle violated.
@@ -38,7 +260,7 @@ Core test: "a human must be able to trace any output back through every decision
 
 ### Low — FIXED
 
-- [x] **T2-12: Binary judgment parse failures log key but not the unparseable response** — Appended `answer[:200]` (via `%.200s` format) to all three warning messages in `run_binary_judgment()`.
+- [x] **T2-12: Binary judgment parse failures log key but not the unparseable response** — Warning logs now include the full unparseable response text (no truncation).
 
 - [x] **T2-13: Similarity stage zero-group outcome silent** — Added `logger.info("assign_groups: no confirmed similar pairs — returning empty groups")` on empty result.
 
@@ -60,15 +282,15 @@ Fixed in commits 1691294, 41428bc, f2b77c6, de92e51.
 
 ### High — FIXED
 
-- **H1** magic-number truncation in compiler_error_classifier — replaced with `budget_truncate()`
-- **H2** `_FAILURE_MESSAGE_CAP` silent truncation — replaced with `budget_truncate()`
-- **H3** `_ROOT_CAUSE_DIFF_CAP_CHARS` silent truncation — replaced with `budget_truncate(keep="tail")`
+- **H1** magic-number truncation in compiler_error_classifier — resolved with fail-fast budget assertions (no content truncation).
+- **H2** `_FAILURE_MESSAGE_CAP` silent truncation — resolved with fail-fast budget assertions (no content truncation).
+- **H3** `_ROOT_CAUSE_DIFF_CAP_CHARS` silent truncation — resolved with fail-fast budget assertions (no content truncation).
 - **H4** defensive index guard hiding bad indices — removed, let IndexError propagate
 
 ### Medium — FIXED (except M5, M8)
 
 - **M1** `.get(pg.id, [])` → direct key lookup
-- **M2** `.get(key, False)` → direct key lookup in dependency stages
+- **M2** `.get(key, False)` — direct key lookup in dependency stages (and completed for remaining verdict-map call sites in execute/retrieval).
 - **M3** `.get(file_path, "")` → raises ValueError with available keys
 - **M4** default `logic_error` without warning → added R2 warning log
 - **M5** DEFERRED — cross-cutting `error_category` field on StepResult, high blast radius
@@ -200,37 +422,43 @@ This is a large item — blocked until the DB is actually populated on real repo
 
 ### Feature 1: Surface Enrichment Metadata — P2
 
-- [ ] **1-P2-1: Scope stage metadata only surfaced for non-seeds**
+- [x] **1-P2-1: Scope stage metadata only surfaced for non-seeds**
   - File: `src/clean_room_agent/retrieval/scope_stage.py:193-206`
-  - Seeds (tier 0/1) skip LLM judgment and never have metadata appended. Not a bug, just a note.
+  - Confirmed intentional: tier 0/1 seeds bypass scope LLM judgment by architecture, so metadata prompt surfacing applies only to judged (non-seed) candidates.
 
-- [ ] **1-P2-2: `get_file_metadata_batch` IN clause limited by SQLITE_MAX_VARIABLE_NUMBER**
+- [x] **1-P2-2: `get_file_metadata_batch` IN clause limited by SQLITE_MAX_VARIABLE_NUMBER**
   - File: `src/clean_room_agent/query/api.py:108-128`
-  - SQLite default limit is 999 placeholders. Pipeline caps make this unlikely (~100 files max).
+  - Fixed by chunking batched `IN` queries (`_IN_CHUNK_SIZE = 900`) and merging results.
 
-- [ ] **1-P2-6: No test for token-per-candidate accuracy after metadata additions**
+- [x] **1-P2-6: No test for token-per-candidate accuracy after metadata additions**
+  - Added scope prompt token test: metadata-enabled candidate prompts now verified to estimate higher than the same candidate without metadata.
 
 ### Feature 2: Library/Dependency Indexing — P2
 
-- [ ] **2-P2-3: `_SKIP_DIRS` not configurable**
+- [x] **2-P2-3: `_SKIP_DIRS` not configurable**
   - File: `src/clean_room_agent/indexer/library_scanner.py:13`
+  - Fixed: `scan_library(..., skip_dirs=...)` added, wired through `indexer.library_skip_dirs` config with validation and tests.
 
-- [ ] **2-P2-6: No CLI test for `cra index-libraries` command**
+- [x] **2-P2-6: No CLI test for `cra index-libraries` command**
+  - Added CLI coverage for help output and orchestrator invocation path.
 
 ### Feature 3: Git Workflow Integration
 
-- [ ] **3-P2-8: No integration test for orchestrator git/LIFO fallback path**
+- [x] **3-P2-8: No integration test for orchestrator git/LIFO fallback path**
+  - Added test for git-enabled config falling back to LIFO when `.git` is absent.
 
 ### Feature 4: Pipeline Trace Log — P2
 
-- [ ] **4-P2-3: Large traces could consume significant memory**
+- [x] **4-P2-3: Large traces could consume significant memory**
   - File: `src/clean_room_agent/trace.py:15,22-34`
+  - Refactored trace logging to stream call sections to a temp file instead of retaining an unbounded in-memory list.
 
 ---
 
 ## Commit 46b2b5f Code Review (Remaining)
 
-- [ ] **5-P2-6: No integration test for `run_single_pass` git lifecycle**
+- [x] **5-P2-6: No integration test for `run_single_pass` git lifecycle**
+  - Added success/failure lifecycle tests covering branch create/commit/merge/delete and cleanup paths.
 
 ---
 
@@ -241,3 +469,6 @@ This is a large item — blocked until the DB is actually populated on real repo
 - S6: No minimum threshold for domain assignment
 - S8: Section heading regex may miss OCR-garbled case
 - S9: PDF timeout is a magic number
+
+
+

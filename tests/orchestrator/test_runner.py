@@ -579,6 +579,123 @@ class TestRunSinglePass:
         assert result.status == "complete"
         assert mock_exec_impl.call_count == 2
 
+    @patch("clean_room_agent.orchestrator.runner.run_validation")
+    @patch("clean_room_agent.orchestrator.runner.apply_edits")
+    @patch("clean_room_agent.orchestrator.runner.execute_implement")
+    @patch("clean_room_agent.orchestrator.runner.run_pipeline")
+    @patch("clean_room_agent.orchestrator.runner.get_connection")
+    @patch("clean_room_agent.orchestrator.git_ops.GitWorkflow")
+    def test_single_pass_git_lifecycle_success(
+        self, mock_git_cls, mock_get_conn, mock_pipeline, mock_exec_impl,
+        mock_apply, mock_validate, tmp_path,
+    ):
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.execute.return_value.lastrowid = 1
+        mock_raw_conn.execute.return_value.fetchone.return_value = {"id": 1}
+        mock_get_conn.return_value = mock_raw_conn
+
+        mock_pipeline.return_value = _make_context()
+        mock_exec_impl.return_value = _make_step_result()
+        from clean_room_agent.execute.dataclasses import PatchResult
+        mock_apply.return_value = PatchResult(success=True, files_modified=["a.py"])
+        mock_validate.return_value = _make_validation(True)
+
+        mock_git = MagicMock()
+        mock_git.branch_name = "cra/task"
+        mock_git.base_ref = "main"
+        mock_git.get_cumulative_diff.return_value = "diff --git a.py b.py"
+        mock_git.commit_checkpoint.return_value = "abc123"
+        mock_git.merge_to_original.return_value = True
+        mock_git_cls.return_value = mock_git
+
+        # Enable git workflow and create a .git marker so _init_orchestrator uses GitWorkflow.
+        config = _make_config()
+        config["orchestrator"]["git_workflow"] = True
+        (tmp_path / ".git").mkdir(parents=True)
+
+        plan = PlanArtifact(
+            task_summary="Fix bug",
+            affected_files=[{"path": "a.py"}],
+            execution_order=["p1"],
+            rationale="test",
+        )
+        plan_file = tmp_path / "plan.json"
+        plan_file.write_text(json.dumps(plan.to_dict()))
+
+        from clean_room_agent.orchestrator.runner import run_single_pass
+        result = run_single_pass("Fix bug", tmp_path, config, plan_path=plan_file)
+
+        assert result.status == "complete"
+        mock_git.create_task_branch.assert_called_once()
+        mock_git.commit_checkpoint.assert_called_once()
+        mock_git.merge_to_original.assert_called_once()
+        mock_git.delete_task_branch.assert_called_once()
+
+    @patch("clean_room_agent.orchestrator.runner.execute_implement")
+    @patch("clean_room_agent.orchestrator.runner.run_pipeline")
+    @patch("clean_room_agent.orchestrator.runner.get_connection")
+    @patch("clean_room_agent.orchestrator.git_ops.GitWorkflow")
+    def test_single_pass_git_failure_runs_cleanup(
+        self, mock_git_cls, mock_get_conn, mock_pipeline, mock_exec_impl, tmp_path,
+    ):
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.execute.return_value.lastrowid = 1
+        mock_raw_conn.execute.return_value.fetchone.return_value = {"id": 1}
+        mock_get_conn.return_value = mock_raw_conn
+
+        mock_pipeline.return_value = _make_context()
+        mock_exec_impl.side_effect = ValueError("Parse failed")
+
+        mock_git = MagicMock()
+        mock_git.branch_name = "cra/task"
+        mock_git.base_ref = "main"
+        mock_git_cls.return_value = mock_git
+
+        config = _make_config()
+        config["orchestrator"]["git_workflow"] = True
+        (tmp_path / ".git").mkdir(parents=True)
+
+        plan = PlanArtifact(
+            task_summary="Fix bug",
+            affected_files=[{"path": "a.py"}],
+            execution_order=["p1"],
+            rationale="test",
+        )
+        plan_file = tmp_path / "plan.json"
+        plan_file.write_text(json.dumps(plan.to_dict()))
+
+        from clean_room_agent.orchestrator.runner import run_single_pass
+        result = run_single_pass("Fix bug", tmp_path, config, plan_path=plan_file)
+
+        assert result.status == "failed"
+        mock_git.rollback_to_checkpoint.assert_called_once()
+        mock_git.clean_untracked.assert_called_once()
+        mock_git.return_to_original_branch.assert_called_once()
+        mock_git.delete_task_branch.assert_called_once()
+
+
+class TestInitOrchestratorGitFallback:
+    @patch("clean_room_agent.orchestrator.runner.get_connection")
+    def test_git_enabled_without_git_dir_falls_back_to_lifo(
+        self, mock_get_conn, caplog, tmp_path,
+    ):
+        import logging
+        from clean_room_agent.orchestrator.runner import _init_orchestrator
+
+        mock_conn = MagicMock()
+        mock_conn.execute.return_value.lastrowid = 1
+        mock_get_conn.return_value = mock_conn
+        (tmp_path / ".clean_room" / "tmp").mkdir(parents=True)
+
+        config = _make_config()
+        config["orchestrator"]["git_workflow"] = True
+
+        with caplog.at_level(logging.INFO, logger="clean_room_agent.orchestrator.runner"):
+            ctx = _init_orchestrator("task", tmp_path, config, None, needs_reasoning=False)
+
+        assert ctx.git is None
+        assert any("falling back to LIFO" in r.message for r in caplog.records)
+
 
 class TestTopologicalSort:
     def test_simple_chain(self):
@@ -879,14 +996,14 @@ class TestFlushLLMCalls:
 
 
 class TestCapCumulativeDiff:
-    """T52: Cumulative diff is bounded to prevent unbounded context growth."""
+    """Cumulative diff overflow fails fast (no truncation)."""
 
     def test_short_diff_unchanged(self):
         from clean_room_agent.orchestrator.runner import _cap_cumulative_diff
         diff = "--- a.py\n-old\n+new\n"
         assert _cap_cumulative_diff(diff) == diff
 
-    def test_long_diff_truncated(self):
+    def test_long_diff_raises(self):
         from clean_room_agent.orchestrator.runner import (
             _MAX_CUMULATIVE_DIFF_CHARS,
             _cap_cumulative_diff,
@@ -897,12 +1014,10 @@ class TestCapCumulativeDiff:
         long_diff = block * repeats
         assert len(long_diff) > _MAX_CUMULATIVE_DIFF_CHARS
 
-        result = _cap_cumulative_diff(long_diff)
-        assert len(result) <= _MAX_CUMULATIVE_DIFF_CHARS + 100  # allow header
-        assert result.startswith("[earlier changes truncated]\n")
-        assert "--- file.py" in result
+        with pytest.raises(RuntimeError, match="Cumulative diff exceeds configured max"):
+            _cap_cumulative_diff(long_diff)
 
-    def test_truncation_aligns_to_block_boundary(self):
+    def test_block_boundary_case_raises(self):
         from clean_room_agent.orchestrator.runner import (
             _MAX_CUMULATIVE_DIFF_CHARS,
             _cap_cumulative_diff,
@@ -911,13 +1026,8 @@ class TestCapCumulativeDiff:
         repeats = (_MAX_CUMULATIVE_DIFF_CHARS // len(block)) + 10
         long_diff = block * repeats
 
-        result = _cap_cumulative_diff(long_diff)
-        # After the header, should start at a diff block boundary
-        lines = result.split("\n")
-        # First line is the truncation notice
-        assert lines[0] == "[earlier changes truncated]"
-        # Second line should be a diff block start
-        assert lines[1].startswith("diff --git ")
+        with pytest.raises(RuntimeError, match="Cumulative diff exceeds configured max"):
+            _cap_cumulative_diff(long_diff)
 
 
 class TestUpdateCumulativeDiff:
@@ -948,15 +1058,12 @@ class TestUpdateCumulativeDiff:
         assert sha is None
         assert "a.py" in new_diff
 
-    def test_caps_diff_without_git(self):
+    def test_without_git_overflow_raises(self):
         from clean_room_agent.orchestrator.runner import _update_cumulative_diff
 
         edits = [MagicMock(file_path="a.py", search="x" * 100, replacement="y" * 100)]
-        new_diff, sha = _update_cumulative_diff(
-            None, "", edits, "msg", 50,
-        )
-        assert sha is None
-        assert len(new_diff) <= 200  # capped
+        with pytest.raises(RuntimeError, match="Cumulative diff exceeds configured max"):
+            _update_cumulative_diff(None, "", edits, "msg", 50)
 
 
 class TestUpdateOrchestratorPassSha:

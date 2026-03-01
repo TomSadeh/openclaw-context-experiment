@@ -25,22 +25,15 @@ class TestParseEnrichmentResponse:
         result = _parse_enrichment_response(text)
         assert result["purpose"] == "utils"
 
-    def test_strips_markdown_fencing(self):
+    def test_fenced_markdown_response_raises(self):
         text = '```json\n{"purpose": "utils"}\n```'
-        result = _parse_enrichment_response(text)
-        assert result["purpose"] == "utils"
+        with pytest.raises(ValueError, match="markdown code fences"):
+            _parse_enrichment_response(text)
 
-    def test_strips_plain_markdown_fencing(self):
+    def test_fenced_plain_response_raises(self):
         text = '```\n{"purpose": "utils"}\n```'
-        result = _parse_enrichment_response(text)
-        assert result["purpose"] == "utils"
-
-    def test_preserves_inner_content_with_fencing(self):
-        """Fencing removal should only strip outer fences, not inner content."""
-        inner = '{"purpose": "handles ```code``` blocks"}'
-        text = f"```json\n{inner}\n```"
-        result = _parse_enrichment_response(text)
-        assert result["purpose"] == "handles ```code``` blocks"
+        with pytest.raises(ValueError, match="markdown code fences"):
+            _parse_enrichment_response(text)
 
     def test_whitespace_around_json(self):
         text = '  \n  {"purpose": "utils"}  \n  '

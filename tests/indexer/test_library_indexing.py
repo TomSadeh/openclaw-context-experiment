@@ -198,3 +198,39 @@ class TestLibraryIndexing:
         r2 = index_libraries(repo_path, indexer_config=config)
         assert r2.files_unchanged >= 2
         assert r2.files_new == 0
+
+    def test_library_skip_dirs_configurable(self, repo_with_library):
+        """library_skip_dirs config controls which directories are excluded."""
+        repo_path, lib_dir = repo_with_library
+        (lib_dir / "tests").mkdir(exist_ok=True)
+        (lib_dir / "tests" / "test_extra.py").write_text("def test_extra(): pass\n")
+
+        index_repository(repo_path)
+        config = {
+            "library_sources": [],
+            "library_paths": [{"name": "fake_lib", "path": str(lib_dir)}],
+            # Skip docs only; do not skip tests directory.
+            "library_skip_dirs": ["docs"],
+        }
+        result = index_libraries(repo_path, indexer_config=config)
+        assert result.files_scanned >= 3
+
+        conn = get_connection("curated", repo_path=repo_path, read_only=True)
+        try:
+            row = conn.execute(
+                "SELECT id FROM files WHERE path = 'fake_lib/tests/test_extra.py' AND file_source = 'library'",
+            ).fetchone()
+            assert row is not None
+        finally:
+            conn.close()
+
+    def test_invalid_library_skip_dirs_config_raises(self, repo_with_library):
+        repo_path, lib_dir = repo_with_library
+        index_repository(repo_path)
+        config = {
+            "library_sources": [],
+            "library_paths": [{"name": "fake_lib", "path": str(lib_dir)}],
+            "library_skip_dirs": "tests",
+        }
+        with pytest.raises(RuntimeError, match="library_skip_dirs"):
+            index_libraries(repo_path, indexer_config=config)

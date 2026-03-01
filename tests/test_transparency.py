@@ -10,6 +10,8 @@ Patterns detected:
     T-B. Post-judgment silent cascade drop (if not x: return without logging)
     T-C. LLM call records discarded without DB persistence (bare .flush())
     T-D. Curated DB UPDATE without audit trail (UPDATE in curated queries)
+    T-E. Verdict map .get(key, False) — silent default-deny without logging
+    T-F. Format string truncation (%.Ns) — silent data loss in log messages
 
 Each pattern has an allowlist for intentional exceptions.  Every allowlist
 entry requires a justification comment.
@@ -18,6 +20,7 @@ entry requires a justification comment.
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -63,7 +66,7 @@ DISCARDED_OMISSIONS_ALLOWLIST: list[tuple[str, int, str]] = [
     # -- routing.py: binary routing; omitted stages are simply not selected --
     ("retrieval/routing.py", 49, "Binary routing: omitted stages are simply not selected"),
     # -- decomposed_scaffold.py: KB pattern selection; omissions reduce pattern count --
-    ("execute/decomposed_scaffold.py", 424, "KB pattern selection: omissions reduce available patterns"),
+    ("execute/decomposed_scaffold.py", 407, "KB pattern selection: omissions reduce available patterns"),
 ]
 
 # T-B: if not <name>: return without logger call in functions using run_binary_judgment.
@@ -83,6 +86,27 @@ CURATED_UPDATE_ALLOWLIST: list[tuple[str, int, str]] = [
     ("db/queries.py", 39, "upsert_file: re-index overwrites; file identity preserved by path"),
     ("db/queries.py", 146, "upsert_commit: idempotent commit metadata; immutable by nature"),
     ("db/queries.py", 239, "upsert_ref_source: KB re-index overwrites; content is deterministic"),
+]
+
+# T-E: .get(key, False) on verdict/classification maps — silent default-deny.
+# After run_binary_judgment() returns, ALL input keys are present in verdict_map
+# (omitted items are set to False explicitly). So .get(key, False) is masking a
+# can't-happen case — use direct key access instead.  For non-verdict maps,
+# .get(key, False) silently hides missing data.
+VERDICT_GET_FALSE_ALLOWLIST: list[tuple[str, int, str]] = [
+    # -- orchestrator/runner.py: boolean config flags, not verdict maps --
+    ("orchestrator/runner.py", 84, "config flag: decomposed_planning is Supplementary, defaults to False"),
+    ("orchestrator/runner.py", 92, "config flag: decomposed_part_grouping is Supplementary, defaults to False"),
+    ("orchestrator/runner.py", 100, "config flag: decomposed_scaffold is Supplementary, defaults to False"),
+    ("orchestrator/runner.py", 108, "config flag: decomposed_adjustment is Supplementary, defaults to False"),
+    ("orchestrator/runner.py", 116, "config flag: decomposed_error_classification is Supplementary, defaults to False"),
+]
+
+# T-F: %.Ns format specifier in string constants — silent truncation of audit data.
+# Truncating logged data (especially LLM responses) hides information needed for
+# traceability. Log the full value.
+FORMAT_TRUNCATION_ALLOWLIST: list[tuple[str, int, str]] = [
+    # No exceptions yet — all current instances are violations.
 ]
 
 
@@ -358,4 +382,126 @@ def test_no_curated_update_without_audit():
         for path, line, detail in violations:
             msg += f"  {_rel(path)}:{line}: {detail}\n"
         msg += "\nAdd audit trail (log old values to raw DB), or add to CURATED_UPDATE_ALLOWLIST with justification."
+        pytest.fail(msg)
+
+
+# ---------------------------------------------------------------------------
+# T-E: Verdict map .get(key, False) — silent default-deny without logging
+# ---------------------------------------------------------------------------
+class _VerdictGetFalseVisitor(ast.NodeVisitor):
+    """Find .get(key, False) calls that silently default-deny verdict lookups."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.violations: list[tuple[Path, int, str]] = []
+
+    def visit_Call(self, node: ast.Call) -> None:
+        # Pattern: something.get(key, False)
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get"
+            and len(node.args) == 2
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value is False
+        ):
+            line = node.lineno
+            # Check allowlist
+            for suffix, allowed_line, _justification in VERDICT_GET_FALSE_ALLOWLIST:
+                if _rel(self.path).endswith(suffix) and allowed_line == line:
+                    break
+            else:
+                self.violations.append(
+                    (self.path, line, ".get(key, False) — silent default-deny without logging")
+                )
+        self.generic_visit(node)
+
+
+def test_no_verdict_get_false():
+    """T-E: Verdict/classification maps must use direct key access, not .get(key, False).
+
+    After run_binary_judgment() returns, all input keys are present in
+    verdict_map (omitted items are explicitly set to False and logged).
+    Using .get(key, False) masks a can't-happen case and silently hides
+    any future bug where keys go missing.
+
+    For non-verdict maps, .get(key, False) silently swallows missing data
+    instead of failing fast.  Use direct access or explicit None-check.
+    """
+    violations: list[tuple[Path, int, str]] = []
+    for path in _collect_py_files(*_CORE_DIRS):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        except SyntaxError:
+            continue
+        visitor = _VerdictGetFalseVisitor(path)
+        visitor.visit(tree)
+        violations.extend(visitor.violations)
+
+    if violations:
+        msg = ".get(key, False) — silent default-deny without logging:\n"
+        for path, line, detail in violations:
+            msg += f"  {_rel(path)}:{line}: {detail}\n"
+        msg += (
+            "\nUse direct key access (verdict_map[key]) if keys are guaranteed present, "
+            "or add explicit None-check with R2 warning log.\n"
+            "If intentional, add to VERDICT_GET_FALSE_ALLOWLIST with justification."
+        )
+        pytest.fail(msg)
+
+
+# ---------------------------------------------------------------------------
+# T-F: Format string truncation (%.Ns) — silent data loss
+# ---------------------------------------------------------------------------
+
+_TRUNCATION_RE = re.compile(r"%\.\d+s")
+
+
+class _FormatTruncationVisitor(ast.NodeVisitor):
+    """Find %.Ns format specifiers that silently truncate logged data."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.violations: list[tuple[Path, int, str]] = []
+
+    def visit_Constant(self, node: ast.Constant) -> None:
+        if isinstance(node.value, str) and _TRUNCATION_RE.search(node.value):
+            line = node.lineno
+            match = _TRUNCATION_RE.search(node.value)
+            specifier = match.group(0) if match else "%.Ns"
+            # Check allowlist
+            for suffix, allowed_line, _justification in FORMAT_TRUNCATION_ALLOWLIST:
+                if _rel(self.path).endswith(suffix) and allowed_line == line:
+                    break
+            else:
+                self.violations.append(
+                    (self.path, line, f"format string truncation '{specifier}' — silent data loss")
+                )
+        self.generic_visit(node)
+
+
+def test_no_format_string_truncation():
+    """T-F: Format strings must not silently truncate data with %.Ns specifiers.
+
+    Truncating LLM responses, error messages, or other audit-relevant data
+    in log messages creates blind spots in the traceability chain.  If the
+    data is too large, log it fully or use structured truncation with an
+    explicit record of what was removed.
+    """
+    violations: list[tuple[Path, int, str]] = []
+    for path in _collect_py_files(*_CORE_DIRS):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        except SyntaxError:
+            continue
+        visitor = _FormatTruncationVisitor(path)
+        visitor.visit(tree)
+        violations.extend(visitor.violations)
+
+    if violations:
+        msg = "Format string truncation (%.Ns) — silent data loss in log messages:\n"
+        for path, line, detail in violations:
+            msg += f"  {_rel(path)}:{line}: {detail}\n"
+        msg += (
+            "\nLog the full value instead, or add to FORMAT_TRUNCATION_ALLOWLIST with justification."
+        )
         pytest.fail(msg)
