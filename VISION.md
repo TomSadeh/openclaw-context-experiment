@@ -262,6 +262,7 @@ The technical architecture is described in detail across the planning documents.
 | `reasoning_engine_thesis.md` | Pure reasoning model: knowledge in DB, logic in model |
 | `scaffold_then_implement.md` | Two-phase code generation pattern |
 | `paper_writing_pipeline.md` | Report, review, and replication pipeline modes |
+| `pretraining_data_strategy.md` | Pre-training corpus: seed data, Jane's output as dominant source, three-mechanism separation |
 
 ### Governance and audits (`protocols/`)
 
