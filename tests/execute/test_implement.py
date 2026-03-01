@@ -266,3 +266,29 @@ class TestExecuteTestImplement:
         step = PlanStep(id="t1", description="d")
         result = execute_test_implement(context_package, step, llm)
         assert result.raw_response == raw
+
+    def test_execute_implement_rejects_non_logging_client(self, context_package):
+        """execute_implement requires a logging-capable LLM client at runtime."""
+        llm = MagicMock(spec=["complete", "config"])
+        llm.config = ModelConfig(
+            model="test-model",
+            base_url="http://localhost:11434",
+            context_window=32768,
+            max_tokens=4096,
+        )
+        step = PlanStep(id="s1", description="Fix bug")
+        with pytest.raises(TypeError, match="logging-capable"):
+            execute_implement(context_package, step, llm)
+
+    def test_execute_test_implement_rejects_non_logging_client(self, context_package):
+        """execute_test_implement requires a logging-capable LLM client at runtime."""
+        llm = MagicMock(spec=["complete", "config"])
+        llm.config = ModelConfig(
+            model="test-model",
+            base_url="http://localhost:11434",
+            context_window=32768,
+            max_tokens=4096,
+        )
+        step = PlanStep(id="t1", description="Add tests")
+        with pytest.raises(TypeError, match="logging-capable"):
+            execute_test_implement(context_package, step, llm)

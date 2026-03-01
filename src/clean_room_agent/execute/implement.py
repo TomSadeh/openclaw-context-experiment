@@ -18,6 +18,15 @@ from clean_room_agent.retrieval.dataclasses import ContextPackage
 logger = logging.getLogger(__name__)
 
 
+def _require_logged_client(llm, caller: str) -> None:
+    """Enforce LoggedLLMClient at runtime so LLM I/O logging cannot be forgotten."""
+    if not hasattr(llm, "flush"):
+        raise TypeError(
+            f"{caller} requires a logging-capable LLM client (with flush()), "
+            f"got {type(llm).__name__}"
+        )
+
+
 def execute_implement(
     context: ContextPackage,
     step: PlanStep,
@@ -32,6 +41,8 @@ def execute_implement(
     Raises ValueError on parse failure — caller handles logging to raw DB.
     model_config is derived from llm.config.
     """
+    _require_logged_client(llm, "execute_implement")
+
     system, user = build_implement_prompt(
         context, step,
         model_config=llm.config,
@@ -64,6 +75,8 @@ def execute_test_implement(
     Raises ValueError on parse failure — caller handles logging to raw DB.
     model_config is derived from llm.config.
     """
+    _require_logged_client(llm, "execute_test_implement")
+
     system, user = build_implement_prompt(
         context, step,
         pass_type="test_implement",

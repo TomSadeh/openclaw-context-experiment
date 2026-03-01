@@ -24,6 +24,15 @@ _EXTENSION_TO_LANGUAGE: dict[str, str] = {
 }
 
 
+def _require_logged_client(llm, caller: str) -> None:
+    """Enforce LoggedLLMClient at runtime so LLM I/O logging cannot be forgotten."""
+    if not hasattr(llm, "flush"):
+        raise TypeError(
+            f"{caller} requires a logging-capable LLM client (with flush()), "
+            f"got {type(llm).__name__}"
+        )
+
+
 def _get_doc_byte_ranges(
     tree, source_bytes: bytes, language: str,
 ) -> list[tuple[int, int]]:
@@ -186,6 +195,7 @@ def execute_documentation_file(
     improved, or success=True with empty edits for unsupported languages.
     Returns success=False if parsing or verification fails.
     """
+    _require_logged_client(llm, "execute_documentation_file")
     language = _language_from_extension(file_path)
     if language is None:
         logger.warning("Documentation pass: unsupported language for %s, skipping", file_path)

@@ -288,3 +288,22 @@ class TestExecutePlanBudgetOverflow:
                 context, "Add validation", llm,
                 pass_type="meta_plan",
             )
+
+    def test_rejects_non_logging_client(self):
+        """execute_plan requires a logging-capable LLM client at runtime."""
+        task = TaskQuery(raw_task="x", task_id="t", mode="plan", repo_id=1)
+        context = ContextPackage(
+            task=task,
+            files=[],
+            total_token_estimate=0,
+            budget=BudgetConfig(context_window=32768, reserved_tokens=4096),
+        )
+        llm = MagicMock(spec=["complete", "config"])
+        llm.config = ModelConfig(
+            model="test-model",
+            base_url="http://localhost:11434",
+            context_window=32768,
+            max_tokens=4096,
+        )
+        with pytest.raises(TypeError, match="logging-capable"):
+            execute_plan(context, "task", llm, pass_type="meta_plan")

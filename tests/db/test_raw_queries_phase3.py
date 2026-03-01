@@ -8,7 +8,9 @@ from clean_room_agent.db.raw_queries import (
     insert_run_attempt,
     insert_task_run,
     insert_validation_result,
+    update_orchestrator_pass_sha,
     update_orchestrator_run,
+    update_run_attempt_patch,
 )
 
 
@@ -340,4 +342,14 @@ class TestInsertOrchestratorPass:
             "SELECT * FROM orchestrator_runs WHERE id = ?", (op["orchestrator_run_id"],)
         ).fetchone()
         assert orch["task_id"] == "trace-001"
+
+
+class TestUpdateFailFast:
+    def test_update_run_attempt_patch_nonexistent_raises(self, raw_conn):
+        with pytest.raises(RuntimeError, match="No run_attempt"):
+            update_run_attempt_patch(raw_conn, 999_999, True)
+
+    def test_update_orchestrator_pass_sha_nonexistent_raises(self, raw_conn):
+        with pytest.raises(RuntimeError, match="No orchestrator_pass"):
+            update_orchestrator_pass_sha(raw_conn, 999_999, "abc123")
 

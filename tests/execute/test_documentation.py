@@ -265,6 +265,14 @@ class TestExecuteDocumentationFile:
         assert result.success is False
         assert "did not match" in result.error_info
 
+    def test_rejects_non_logging_client(self, tmp_path):
+        """execute_documentation_file requires a logging-capable client."""
+        (tmp_path / "a.py").write_text("def foo():\n    return 1\n", encoding="utf-8")
+        llm = MagicMock(spec=["complete", "config"])
+        llm.config = _make_model_config()
+        with pytest.raises(TypeError, match="logging-capable"):
+            execute_documentation_file("a.py", tmp_path, "task", "part", llm, _make_model_config())
+
 
 # -- run_documentation_pass tests --
 

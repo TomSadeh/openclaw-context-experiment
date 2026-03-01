@@ -138,10 +138,12 @@ def insert_run_attempt(
 
 def update_run_attempt_patch(conn: sqlite3.Connection, attempt_id: int, patch_applied: bool) -> None:
     """Update the patch_applied flag on a run_attempt after edits are applied."""
-    conn.execute(
+    cursor = conn.execute(
         "UPDATE run_attempts SET patch_applied = ? WHERE id = ?",
         (int(patch_applied), attempt_id),
     )
+    if cursor.rowcount == 0:
+        raise RuntimeError(f"No run_attempt with id={attempt_id} to update")
 
 
 def mark_part_attempts_rolled_back(
@@ -261,10 +263,12 @@ def update_orchestrator_pass_sha(
     commit_sha: str,
 ) -> None:
     """Set the commit_sha on an existing orchestrator_pass record."""
-    conn.execute(
+    cursor = conn.execute(
         "UPDATE orchestrator_passes SET commit_sha = ? WHERE id = ?",
         (commit_sha, pass_id),
     )
+    if cursor.rowcount == 0:
+        raise RuntimeError(f"No orchestrator_pass with id={pass_id} to update")
 
 
 def insert_audit_event(
@@ -358,8 +362,11 @@ def insert_report_review(
     *,
     citations_checked: int = 0,
     citations_verified: int = 0,
-    citation_details_json: str = "[]",
-    omissions: str = "[]",
+    citation_reviews_json: str,
+    omissions_json: str,
+    replication_json: str,
+    methodology_review: str,
+    synthesis_json: str,
     recommendation: str | None = None,
     score: float | None = None,
 ) -> int:
@@ -372,8 +379,11 @@ def insert_report_review(
             "task_id",
             "citations_checked",
             "citations_verified",
-            "citation_details_json",
-            "omissions",
+            "citation_reviews_json",
+            "omissions_json",
+            "replication_json",
+            "methodology_review",
+            "synthesis_json",
             "recommendation",
             "score",
             "raw_review",
@@ -384,8 +394,11 @@ def insert_report_review(
             task_id,
             citations_checked,
             citations_verified,
-            citation_details_json,
-            omissions,
+            citation_reviews_json,
+            omissions_json,
+            replication_json,
+            methodology_review,
+            synthesis_json,
             recommendation,
             score,
             raw_review,
