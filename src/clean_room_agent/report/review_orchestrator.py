@@ -11,14 +11,19 @@ from pathlib import Path
 from clean_room_agent.config import require_config_section, require_models_config
 from clean_room_agent.db.connection import get_connection
 from clean_room_agent.db.raw_queries import (
-    insert_audit_event,
     insert_report_review,
-    insert_retrieval_llm_call,
 )
 from clean_room_agent.db.raw_reads import get_context_package_by_id, get_report_by_id
 from clean_room_agent.execute.parsers import parse_implement_response
 from clean_room_agent.llm.client import LoggedLLMClient
 from clean_room_agent.llm.router import ModelRouter
+from clean_room_agent.report.common_stages import (
+    complete_stage as _complete_stage,
+    extract_json_object as _extract_json_object,
+    is_scoped_task_id as _is_scoped_task_id,
+    log_audit_event as _log_audit_event,
+    prompt_fits as _prompt_fits,
+)
 from clean_room_agent.report.citations import (
     CitationMaterializationMismatchError,
     CitationResolver,
@@ -660,20 +665,6 @@ def _parse_supported_json(response_text: str, stage_name: str) -> dict:
     return {"supported": supported, "notes": notes}
 
 
-def _prompt_fits(
-    prompt: str,
-    system_prompt: str,
-    context_window: int,
-    max_tokens: int,
-    stage_name: str,
-) -> bool:
-    try:
-        validate_prompt_budget(prompt, system_prompt, context_window, max_tokens, stage_name)
-    except ValueError:
-        return False
-    return True
-
-
 def _run_synthesis_with_filter(
     llm: LoggedLLMClient,
     raw_conn,
@@ -939,71 +930,11 @@ def _divergence_to_dict(d: _Divergence) -> dict:
     }
 
 
-def _complete_stage(
-    llm: LoggedLLMClient,
-    raw_conn,
-    review_task_id: str,
-    model_name: str,
-    stage_name: str,
-    system_prompt: str,
-    prompt: str,
-    trace_logger,
-    sub_stage: str | None = None,
-) -> str:
-    model_cfg = llm.config
-    validate_prompt_budget(prompt, system_prompt, model_cfg.context_window, model_cfg.max_tokens, stage_name)
-    llm.complete(prompt, system=system_prompt, sub_stage=sub_stage)
-    calls = llm.flush()
-    if trace_logger is not None:
-        trace_logger.log_calls(stage_name, stage_name, calls, model_name)
-    if len(calls) != 1:
-        raise RuntimeError(f"Expected one LLM call for stage {stage_name}, got {len(calls)}")
-    call = calls[0]
-    insert_retrieval_llm_call(
-        raw_conn,
-        review_task_id,
-        stage_name,
-        model_name,
-        call["prompt"],
-        call["response"],
-        call["prompt_tokens"],
-        call["completion_tokens"],
-        call["elapsed_ms"],
-        stage_name=stage_name,
-        system_prompt=call["system"],
-        thinking=call.get("thinking"),
-        sub_stage=call.get("sub_stage"),
-    )
-    raw_conn.commit()
-    return call["response"]
-
-
-def _extract_json_object(text: str) -> dict:
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end == -1 or end < start:
-        raise RuntimeError("Expected JSON object in LLM response")
-    raw = text[start:end + 1]
-    data = json.loads(raw)
-    if not isinstance(data, dict):
-        raise RuntimeError("Expected JSON object response")
-    return data
-
-
-def _is_scoped_task_id(target_task_id: str, row_task_id: str | None) -> bool:
-    if row_task_id is None:
-        return False
-    if row_task_id == target_task_id:
-        return True
-    return row_task_id.startswith(f"{target_task_id}:")
-
-
 def _log_review_audit(raw_conn, task_id: str | None, event_type: str, detail: str) -> None:
-    insert_audit_event(
+    _log_audit_event(
         raw_conn,
         component="review_orchestrator",
+        task_id=task_id,
         event_type=event_type,
         detail=detail,
-        task_id=task_id,
     )
-    raw_conn.commit()

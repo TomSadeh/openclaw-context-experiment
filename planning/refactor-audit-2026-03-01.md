@@ -25,7 +25,7 @@ Simplify the codebase by reducing module size, removing duplication, and improvi
 
 ### Phase 2 - Dedup shared helpers
 
-- [ ] Extract shared report/review stage helpers into `report/common_*`.
+- [x] Extract shared report/review stage helpers into `report/common_*`.
 - [ ] Extract command runtime bootstrap (`load config`, `logging`, `trace`) into shared helper(s).
 
 ### Phase 3 - Structural splits
