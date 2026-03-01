@@ -84,6 +84,8 @@ CATCH_CONTINUE_ALLOWLIST: list[tuple[str, int, str]] = [
     ("orchestrator/runner.py", -1, "Orchestrator step boundary: per-step error capture with state recording"),
     # -- orchestrator/lifecycle.py: extracted orchestrator init/cleanup boundaries --
     ("orchestrator/lifecycle.py", -1, "Orchestrator lifecycle boundary: cleanup/session archival best-effort handlers"),
+    # -- orchestrator/recovery.py: extracted rollback/recovery boundaries --
+    ("orchestrator/recovery.py", -1, "Orchestrator recovery boundary: rollback error collection and audit logging"),
     # -- orchestrator/git_ops.py: per-branch cleanup during bulk deletion --
     ("orchestrator/git_ops.py", -1, "Cleanup: per-branch delete failure during bulk cleanup"),
     # -- orchestrator/validator.py: command timeout translation --

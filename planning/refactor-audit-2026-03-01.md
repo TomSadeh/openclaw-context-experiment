@@ -33,7 +33,7 @@ Simplify the codebase by reducing module size, removing duplication, and improvi
 - [ ] Split `orchestrator/runner.py` by lifecycle:
   - [x] init/context
   - [ ] execution loop
-  - [ ] rollback/recovery
+  - [x] rollback/recovery
   - [x] cleanup/finalization
   - [ ] single-pass path
 - [ ] Split DB query modules by domain (`task_runs`, `orchestrator`, `reporting`, `enrichment`, `indexing`).
@@ -50,4 +50,7 @@ Phase 3, item 1:
 - Lifecycle extraction started:
   - Added `orchestrator/lifecycle.py` for init/context/session archive/finalize/cleanup.
   - Kept `runner.py` compatibility wrappers for existing tests and patch points.
-- Next slice: extract rollback/recovery helpers from `runner.py` into dedicated module.
+- Rollback/recovery extraction completed:
+  - Added `orchestrator/recovery.py` for cumulative diff + rollback helpers.
+  - Kept `runner.py` compatibility wrappers for existing tests and patch points.
+- Next slice: extract execution-loop orchestration into dedicated module.

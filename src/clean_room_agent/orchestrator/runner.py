@@ -62,6 +62,7 @@ from clean_room_agent.execute.scaffold import (
 from clean_room_agent.llm.client import LoggedLLMClient
 from clean_room_agent.llm.router import ModelRouter
 from clean_room_agent.orchestrator import lifecycle as _lifecycle
+from clean_room_agent.orchestrator import recovery as _recovery
 from clean_room_agent.orchestrator.settings import (
     resolve_budget,
     resolve_stages,
@@ -87,6 +88,11 @@ _LIFECYCLE_FINALIZE_ORCH_RUN = _lifecycle._finalize_orchestrator_run
 _LIFECYCLE_GIT_CLEANUP = _lifecycle._git_cleanup
 _LIFECYCLE_INIT_ORCHESTRATOR = _lifecycle._init_orchestrator
 _LIFECYCLE_CLEANUP_ORCHESTRATOR = _lifecycle._cleanup_orchestrator
+_RECOVERY_CAP_DIFF = _recovery.cap_cumulative_diff
+_RECOVERY_BUILD_DIFF_TEXT = _recovery.build_diff_text
+_RECOVERY_UPDATE_DIFF = _recovery.update_cumulative_diff
+_RECOVERY_ROLLBACK_PART = _recovery.rollback_part
+_MAX_CUMULATIVE_DIFF_CHARS = _recovery.MAX_CUMULATIVE_DIFF_CHARS
 
 
 def _archive_session(raw_conn, repo_path: Path, task_id: str) -> None:
@@ -162,15 +168,11 @@ def _cleanup_orchestrator(
         total_steps=total_steps,
     )
 
-# Cap cumulative diff at ~12,500 tokens (4 chars/token).  Oldest entries are
-# no longer truncated; overflow is a hard error so upstream scope must be fixed.
-_MAX_CUMULATIVE_DIFF_CHARS = 50_000
-
-
-def _cap_cumulative_diff(diff: str, *, max_chars: int = _MAX_CUMULATIVE_DIFF_CHARS) -> str:
-    """Validate cumulative diff size (fail-fast, no truncation)."""
-    from clean_room_agent.orchestrator.git_ops import truncate_diff
-    return truncate_diff(diff, max_chars)
+def _cap_cumulative_diff(
+    diff: str, *, max_chars: int = _recovery.MAX_CUMULATIVE_DIFF_CHARS
+) -> str:
+    _recovery.logger = logger
+    return _RECOVERY_CAP_DIFF(diff, max_chars=max_chars)
 
 
 def _flush_llm_calls(
@@ -229,11 +231,7 @@ def _get_task_run_id(conn, task_id: str) -> int:
 
 
 def _build_diff_text(edits) -> str:
-    """Build unified-diff-style text from a list of PatchEdit objects."""
-    parts = []
-    for edit in edits:
-        parts.append(f"--- {edit.file_path}\n-{edit.search}\n+{edit.replacement}\n")
-    return "".join(parts)
+    return _RECOVERY_BUILD_DIFF_TEXT(edits)
 
 
 def _update_cumulative_diff(
@@ -243,20 +241,15 @@ def _update_cumulative_diff(
     commit_msg: str,
     max_diff_chars: int,
 ) -> tuple[str, str | None]:
-    """Commit edits (if git enabled) and update cumulative diff.
-
-    Returns (new_cumulative_diff, commit_sha).
-    commit_sha is None when git is disabled.
-    """
-    if git is not None:
-        sha = git.commit_checkpoint(commit_msg)
-        new_diff = git.get_cumulative_diff(max_chars=max_diff_chars)
-        return new_diff, sha
-    new_diff = _cap_cumulative_diff(
-        current_diff + _build_diff_text(edits),
-        max_chars=max_diff_chars,
+    _recovery.cap_cumulative_diff = _cap_cumulative_diff
+    _recovery.build_diff_text = _build_diff_text
+    return _RECOVERY_UPDATE_DIFF(
+        git,
+        current_diff,
+        edits,
+        commit_msg,
+        max_diff_chars,
     )
-    return new_diff, None
 
 
 def _accumulate_optional_tokens(values: list[int | None]) -> int | None:
@@ -281,57 +274,21 @@ def _rollback_part(
     raw_conn,
     task_id: str,
 ) -> None:
-    """Rollback all patches for a part after validation failure (A6).
-
-    Uses git reset if git is enabled, otherwise LIFO rollback (test → doc → code).
-    Marks affected run_attempts as patch_applied=False in raw DB.
-    """
-    if git is not None:
-        git.rollback_to_checkpoint(commit_sha=part_start_sha)
-    else:
-        rollback_errors = []
-        for tp in reversed(test_patches):
-            try:
-                rollback_edits(tp, repo_path)
-            except (RuntimeError, OSError) as e:
-                rollback_errors.append(str(e))
-        for dp in reversed(doc_patches):
-            try:
-                rollback_edits(dp, repo_path)
-            except (RuntimeError, OSError) as e:
-                rollback_errors.append(str(e))
-        for cp in reversed(code_patches):
-            try:
-                rollback_edits(cp, repo_path)
-            except (RuntimeError, OSError) as e:
-                rollback_errors.append(str(e))
-
-    # A6: Mark affected run_attempts as rolled back in raw DB
-    # Must happen before any raise — DB should reflect reality even on partial failure
-    mark_part_attempts_rolled_back(raw_conn, task_id, part_id)
-
-    # T2-9: log rollback event to raw DB audit trail
-    rollback_files = []
-    for patches in (code_patches, doc_patches, test_patches):
-        for p in patches:
-            if hasattr(p, "edits"):
-                rollback_files.extend(e.file_path for e in p.edits if hasattr(e, "file_path"))
-    insert_audit_event(
-        raw_conn, "rollback", "part_rolled_back",
-        item_path=part_id,
-        detail=json.dumps({
-            "files": rollback_files,
-            "git_reset": git is not None,
-            "sha": part_start_sha,
-        }),
+    _recovery.rollback_edits = rollback_edits
+    _recovery.mark_part_attempts_rolled_back = mark_part_attempts_rolled_back
+    _recovery.insert_audit_event = insert_audit_event
+    _recovery.logger = logger
+    _RECOVERY_ROLLBACK_PART(
+        git=git,
+        repo_path=repo_path,
+        part_id=part_id,
+        part_start_sha=part_start_sha,
+        code_patches=code_patches,
+        doc_patches=doc_patches,
+        test_patches=test_patches,
+        raw_conn=raw_conn,
         task_id=task_id,
     )
-
-    raw_conn.commit()
-    logger.info("Rollback: marked run_attempts as rolled back for part %s", part_id)
-
-    if git is None and rollback_errors:
-        raise RuntimeError(f"Rollback partially failed: {rollback_errors}")
 
 
 def _topological_sort(items, get_id, get_deps):
@@ -1517,3 +1474,4 @@ def run_single_pass(
         cumulative_diff=cumulative_diff,
         pass_results=pass_results,
     )
+
