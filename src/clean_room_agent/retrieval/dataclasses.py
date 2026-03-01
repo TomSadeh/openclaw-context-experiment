@@ -160,6 +160,33 @@ class FileContent:
                 f"detail_level must be one of {VALID_FILE_DETAIL_LEVELS}, got {self.detail_level!r}"
             )
 
+    def to_dict(self) -> dict:
+        """Serialize file content for ContextPackage persistence."""
+        return {
+            "file_id": self.file_id,
+            "path": self.path,
+            "language": self.language,
+            "content": self.content,
+            "token_estimate": self.token_estimate,
+            "detail_level": self.detail_level,
+            "included_symbols": self.included_symbols,
+            "metadata_summary": self.metadata_summary,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> FileContent:
+        """Deserialize file content. Missing keys raise KeyError."""
+        return cls(
+            file_id=data["file_id"],
+            path=data["path"],
+            language=data["language"],
+            content=data["content"],
+            token_estimate=data["token_estimate"],
+            detail_level=data["detail_level"],
+            included_symbols=data["included_symbols"],
+            metadata_summary=data["metadata_summary"],
+        )
+
 
 @dataclass
 class ContextPackage:
@@ -188,6 +215,39 @@ class ContextPackage:
             meta_line = f"{fc.metadata_summary}\n" if fc.metadata_summary else ""
             parts.append(f"{header}\n{meta_line}<code lang=\"{fc.language}\">\n{fc.content}\n</code>\n")
         return "\n".join(parts)
+
+    def to_dict(self) -> dict:
+        """Serialize full package for raw DB persistence/replay."""
+        return {
+            "task": self.task.to_dict(),
+            "files": [fc.to_dict() for fc in self.files],
+            "total_token_estimate": self.total_token_estimate,
+            "budget": None if self.budget is None else {
+                "context_window": self.budget.context_window,
+                "reserved_tokens": self.budget.reserved_tokens,
+            },
+            "metadata": self.metadata,
+            "environment_brief": self.environment_brief,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> ContextPackage:
+        """Deserialize full package. Missing keys raise KeyError."""
+        budget_data = data["budget"]
+        budget = None
+        if budget_data is not None:
+            budget = BudgetConfig(
+                context_window=budget_data["context_window"],
+                reserved_tokens=budget_data["reserved_tokens"],
+            )
+        return cls(
+            task=TaskQuery.from_dict(data["task"]),
+            files=[FileContent.from_dict(item) for item in data["files"]],
+            total_token_estimate=data["total_token_estimate"],
+            budget=budget,
+            metadata=data["metadata"],
+            environment_brief=data["environment_brief"],
+        )
 
 
 @dataclass

@@ -367,6 +367,47 @@ def create_raw_schema(conn: sqlite3.Connection) -> None:
             sequence_order INTEGER NOT NULL,
             timestamp TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS context_packages (
+            id INTEGER PRIMARY KEY,
+            task_id TEXT NOT NULL,
+            task_run_id INTEGER NOT NULL REFERENCES task_runs(id),
+            schema_version INTEGER NOT NULL,
+            package_json TEXT NOT NULL,
+            package_sha256 TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_context_packages_task_id ON context_packages(task_id);
+        CREATE INDEX IF NOT EXISTS idx_context_packages_task_run_id ON context_packages(task_run_id);
+
+        CREATE TABLE IF NOT EXISTS reports (
+            id INTEGER PRIMARY KEY,
+            task_id TEXT NOT NULL,
+            context_package_id INTEGER NOT NULL REFERENCES context_packages(id),
+            context_package_sha256 TEXT NOT NULL,
+            content TEXT NOT NULL,
+            citations_json TEXT NOT NULL,
+            status TEXT NOT NULL,
+            supersedes_report_id INTEGER REFERENCES reports(id),
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_reports_task_id ON reports(task_id);
+
+        CREATE TABLE IF NOT EXISTS report_reviews (
+            id INTEGER PRIMARY KEY,
+            report_id INTEGER NOT NULL REFERENCES reports(id),
+            task_id TEXT NOT NULL,
+            citations_checked INTEGER NOT NULL DEFAULT 0,
+            citations_verified INTEGER NOT NULL DEFAULT 0,
+            citation_details_json TEXT NOT NULL DEFAULT '[]',
+            omissions TEXT NOT NULL DEFAULT '[]',
+            recommendation TEXT,
+            score REAL,
+            raw_review TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
     """)
 
     # Migrations: idempotent column additions for schema evolution.
@@ -379,6 +420,9 @@ def create_raw_schema(conn: sqlite3.Connection) -> None:
     _migrate_add_column(conn, "orchestrator_runs", "error_message TEXT")
     _migrate_add_column(conn, "orchestrator_passes", "commit_sha TEXT")
     _migrate_add_column(conn, "validation_results", "tests_executed INTEGER NOT NULL DEFAULT 0")
+    _migrate_add_column(conn, "reports", "citations_json TEXT NOT NULL DEFAULT '[]'")
+    _migrate_add_column(conn, "reports", "context_package_sha256 TEXT NOT NULL DEFAULT ''")
+    _migrate_add_column(conn, "report_reviews", "citation_details_json TEXT NOT NULL DEFAULT '[]'")
 
     # Migration (A14): add thinking, prompt_tokens, completion_tokens, latency_ms
     # to enrichment_outputs for full LLM call traceability

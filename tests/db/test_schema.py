@@ -88,6 +88,7 @@ class TestRawSchema:
         tables = _table_names(raw_conn)
         expected = [
             "adapter_registry", "enrichment_outputs", "index_runs",
+            "context_packages", "reports", "report_reviews",
             "orchestrator_passes", "orchestrator_runs",
             "retrieval_decisions", "retrieval_llm_calls", "run_attempts",
             "session_archives", "task_runs", "training_datasets",

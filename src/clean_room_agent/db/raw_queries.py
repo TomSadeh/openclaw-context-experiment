@@ -283,6 +283,117 @@ def insert_audit_event(
     )
 
 
+def insert_context_package(
+    conn: sqlite3.Connection,
+    task_id: str,
+    task_run_id: int,
+    schema_version: int,
+    package_json: str,
+    package_sha256: str,
+) -> int:
+    """Insert immutable ContextPackage record. Returns context_packages.id."""
+    return _insert_row(
+        conn,
+        "context_packages",
+        ["task_id", "task_run_id", "schema_version", "package_json", "package_sha256", "created_at"],
+        [task_id, task_run_id, schema_version, package_json, package_sha256, _now()],
+    )
+
+
+def insert_report_revision(
+    conn: sqlite3.Connection,
+    task_id: str,
+    context_package_id: int,
+    context_package_sha256: str,
+    content: str,
+    citations_json: str,
+    *,
+    status: str = "complete",
+    supersedes_report_id: int | None = None,
+) -> int:
+    """Insert immutable report content revision. Returns reports.id."""
+    return _insert_row(
+        conn,
+        "reports",
+        [
+            "task_id",
+            "context_package_id",
+            "context_package_sha256",
+            "content",
+            "citations_json",
+            "status",
+            "supersedes_report_id",
+            "created_at",
+        ],
+        [
+            task_id,
+            context_package_id,
+            context_package_sha256,
+            content,
+            citations_json,
+            status,
+            supersedes_report_id,
+            _now(),
+        ],
+    )
+
+
+def update_report_status(
+    conn: sqlite3.Connection,
+    report_id: int,
+    *,
+    status: str,
+) -> None:
+    """Update mutable report status only."""
+    cursor = conn.execute("UPDATE reports SET status = ? WHERE id = ?", (status, report_id))
+    if cursor.rowcount == 0:
+        raise RuntimeError(f"No report with id={report_id} to update")
+
+
+def insert_report_review(
+    conn: sqlite3.Connection,
+    report_id: int,
+    task_id: str,
+    raw_review: str,
+    *,
+    citations_checked: int = 0,
+    citations_verified: int = 0,
+    citation_details_json: str = "[]",
+    omissions: str = "[]",
+    recommendation: str | None = None,
+    score: float | None = None,
+) -> int:
+    """Insert review row for a report. Returns report_reviews.id."""
+    return _insert_row(
+        conn,
+        "report_reviews",
+        [
+            "report_id",
+            "task_id",
+            "citations_checked",
+            "citations_verified",
+            "citation_details_json",
+            "omissions",
+            "recommendation",
+            "score",
+            "raw_review",
+            "created_at",
+        ],
+        [
+            report_id,
+            task_id,
+            citations_checked,
+            citations_verified,
+            citation_details_json,
+            omissions,
+            recommendation,
+            score,
+            raw_review,
+            _now(),
+        ],
+    )
+
+
 def insert_enrichment_output(
     conn: sqlite3.Connection,
     file_id: int,
