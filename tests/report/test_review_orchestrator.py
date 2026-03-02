@@ -19,6 +19,7 @@ from clean_room_agent.db.raw_queries import (
 from clean_room_agent.llm.client import ModelConfig
 from clean_room_agent.report.citations import parse_citations
 from clean_room_agent.report.review_orchestrator import (
+    _load_author_attempt_and_validation,
     _parse_supported_json,
     _materialize_row_evidence,
     generate_review,
@@ -71,6 +72,7 @@ def _base_config():
             "reasoning": "qwen3:1.7b",
             "base_url": "http://localhost:11434",
             "context_window": 32768,
+            "max_tokens": 4096,
             "overrides": {},
             "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
         },
@@ -209,3 +211,76 @@ def test_generate_review_missing_synthesis_key_raises(monkeypatch, raw_conn, tmp
     monkeypatch.setattr("clean_room_agent.report.review_orchestrator.LoggedLLMClient", _FakeLLM)
     with pytest.raises(RuntimeError, match="missing 'summary'"):
         generate_review(tmp_repo, report_id, _base_config())
+
+
+def test_load_author_attempt_parses_failing_tests_json(raw_conn, tmp_repo):
+    task_run_id = insert_task_run(
+        raw_conn,
+        "TASK-R2",
+        str(tmp_repo),
+        "implement",
+        "model",
+        32768,
+        4096,
+        "scope,precision",
+    )
+    attempt_id = insert_run_attempt(
+        raw_conn,
+        task_run_id,
+        1,
+        10,
+        5,
+        1,
+        '<edit file="a.py"><search>x=1</search><replacement>x=2</replacement></edit>',
+        True,
+    )
+    insert_validation_result(
+        raw_conn,
+        attempt_id,
+        False,
+        tests_executed=True,
+        test_output="FAILED tests/test_a.py::test_x",
+        failing_tests='["tests/test_a.py::test_x","tests/test_b.py::test_y"]',
+    )
+    raw_conn.commit()
+
+    loaded = _load_author_attempt_and_validation(raw_conn, "TASK-R2")
+    assert loaded["failing_tests"] == [
+        "tests/test_a.py::test_x",
+        "tests/test_b.py::test_y",
+    ]
+
+
+def test_load_author_attempt_rejects_non_json_failing_tests(raw_conn, tmp_repo):
+    task_run_id = insert_task_run(
+        raw_conn,
+        "TASK-R3",
+        str(tmp_repo),
+        "implement",
+        "model",
+        32768,
+        4096,
+        "scope,precision",
+    )
+    attempt_id = insert_run_attempt(
+        raw_conn,
+        task_run_id,
+        1,
+        10,
+        5,
+        1,
+        '<edit file="a.py"><search>x=1</search><replacement>x=2</replacement></edit>',
+        True,
+    )
+    insert_validation_result(
+        raw_conn,
+        attempt_id,
+        False,
+        tests_executed=True,
+        test_output="FAILED tests/test_a.py::test_x",
+        failing_tests="tests/test_a.py::test_x,tests/test_b.py::test_y",
+    )
+    raw_conn.commit()
+
+    with pytest.raises(RuntimeError, match="must be a JSON array string"):
+        _load_author_attempt_and_validation(raw_conn, "TASK-R3")

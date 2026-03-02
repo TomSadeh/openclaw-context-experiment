@@ -63,11 +63,11 @@ def _base_config():
             "reasoning": "qwen3:1.7b",
             "base_url": "http://localhost:11434",
             "context_window": 32768,
+            "max_tokens": 4096,
             "overrides": {},
             "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
         },
         "report": {
-            "max_sections": 8,
             "max_section_revision_rounds": 0,
             "max_coherence_revision_rounds": 1,
         },
@@ -134,3 +134,47 @@ def test_generate_report_persists_report_and_llm_calls(monkeypatch, raw_conn, tm
     finally:
         conn.close()
 
+
+def test_generate_report_uses_scoped_context_package(monkeypatch, raw_conn, tmp_repo):
+    task_run_id = insert_task_run(
+        raw_conn,
+        "TASK-S:impl:p1:s1",
+        str(tmp_repo),
+        "implement",
+        "model",
+        32768,
+        4096,
+        "kb_retrieval,scope,precision",
+    )
+    attempt_id = insert_run_attempt(raw_conn, task_run_id, 1, 10, 5, 1, "resp", True)
+    insert_validation_result(raw_conn, attempt_id, True, tests_executed=True, test_output="ok")
+    insert_retrieval_decision(raw_conn, "TASK-S:impl:p1:s1", "scope", 1, True, reason="seed")
+    package_json = '{"task":{"task_id":"TASK-S:impl:p1:s1"},"files":[]}'
+    insert_context_package(
+        raw_conn,
+        "TASK-S:impl:p1:s1",
+        task_run_id,
+        1,
+        package_json,
+        hashlib.sha256(package_json.encode("utf-8")).hexdigest(),
+    )
+    raw_conn.commit()
+
+    _FakeLLM.responses = [
+        '{"sections":["Abstract","Problem Statement","Methodology","Results","Appendix"]}',
+        "Summary paragraph.",
+        "PASS",
+        "Problem evidence [@raw:task_runs:1].",
+        "PASS",
+        "Method evidence [@raw:retrieval_decisions:1].",
+        "PASS",
+        "Result evidence [@raw:validation_results:1].",
+        "PASS",
+        "Appendix details.",
+        "PASS",
+        "PASS",
+    ]
+    monkeypatch.setattr("clean_room_agent.report.orchestrator.LoggedLLMClient", _FakeLLM)
+
+    result = generate_report(tmp_repo, "TASK-S", _base_config())
+    assert result.status == "complete"

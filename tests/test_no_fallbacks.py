@@ -1,4 +1,4 @@
-"""Structural linter: detect and prevent silent fallback patterns.
+﻿"""Structural linter: detect and prevent silent fallback patterns.
 
 This test file runs as part of pytest and fails the build when banned
 anti-patterns are found in core logic directories.  It enforces the
@@ -55,14 +55,14 @@ def _rel(path: Path) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Allowlists — every entry must have a justification.
+# Allowlists ג€” every entry must have a justification.
 # Format: (relative_path_suffix, line_number, justification)
 # ---------------------------------------------------------------------------
 
 # Pattern A: getattr with 3 args (silent default) in core logic.
 GETATTR_ALLOWLIST: list[tuple[str, int, str]] = [
     # -- llm/client.py: interpreter-shutdown-safe stderr lookup in __del__ --
-    ("llm/client.py", 109, "Cleanup: __del__ uses stderr if available during interpreter shutdown"),
+    ("llm/client.py", 116, "Cleanup: __del__ uses stderr if available during interpreter shutdown"),
 ]
 
 # Pattern B: except blocks that catch and continue/return without re-raise.
@@ -104,10 +104,10 @@ CATCH_CONTINUE_ALLOWLIST: list[tuple[str, int, str]] = [
     ("report/review_orchestrator.py", -1, "Boundary: review verification loops use catch-and-continue"),
 ]
 
-# Pattern D: try/import/except — soft import failures.
+# Pattern D: try/import/except ג€” soft import failures.
 SOFT_IMPORT_ALLOWLIST: list[tuple[str, str]] = [
-    # Version bridge: tomllib (3.11+) / tomli (backport) — identical API.
-    ("audit/loader.py", "tomllib/tomli version bridge — both provide identical API"),
+    # Version bridge: tomllib (3.11+) / tomli (backport) ג€” identical API.
+    ("audit/loader.py", "tomllib/tomli version bridge ג€” both provide identical API"),
     # Hard fail: re-raises ImportError with actionable message.
     ("execute/scaffold.py", "Hard fail-fast: re-raises ImportError with install instructions"),
 ]
@@ -117,7 +117,7 @@ SOFT_IMPORT_ALLOWLIST: list[tuple[str, str]] = [
 # Pattern A: 3-arg getattr in core logic
 # ---------------------------------------------------------------------------
 class _GetAttrVisitor(ast.NodeVisitor):
-    """Find getattr(obj, attr, default) calls — 3-arg form."""
+    """Find getattr(obj, attr, default) calls ג€” 3-arg form."""
 
     def __init__(self, path: Path):
         self.path = path
@@ -302,7 +302,7 @@ def test_all_stages_declare_preferred_role():
         assert has_own, (
             f"Stage {name!r} ({cls.__name__}) does not declare its own "
             f"preferred_role property. Every stage must explicitly declare "
-            f"its model role — no reliance on protocol defaults."
+            f"its model role ג€” no reliance on protocol defaults."
         )
 
 
@@ -322,5 +322,6 @@ def test_stage_preferred_roles_are_valid():
             f"Stage {name!r} declares preferred_role={role!r} which is not "
             f"a valid model role. Must be one of {valid_roles}."
         )
+
 
 

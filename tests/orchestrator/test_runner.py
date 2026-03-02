@@ -17,6 +17,7 @@ from clean_room_agent.execute.dataclasses import (
     PlanStep,
     StepResult,
     ValidationResult,
+    WorkingDocResult,
 )
 from clean_room_agent.retrieval.dataclasses import (
     BudgetConfig,
@@ -99,6 +100,7 @@ def _make_config():
             "reasoning": "qwen3:4b",
             "base_url": "http://localhost:11434",
             "context_window": 32768,
+            "max_tokens": 4096,
             "overrides": {},
             "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
         },
@@ -753,6 +755,7 @@ class TestResolveBudgetMissingConfig:
                 "reasoning": "qwen3:4b",
                 "base_url": "http://localhost:11434",
                 "context_window": 32768,
+                "max_tokens": 4096,
                 "overrides": {},
                 "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
             },
@@ -770,6 +773,7 @@ class TestResolveBudgetMissingConfig:
                 "reasoning": "qwen3:4b",
                 "base_url": "http://localhost:11434",
                 "context_window": 32768,
+                "max_tokens": 4096,
                 "overrides": {},
                 "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
             },
@@ -787,6 +791,7 @@ class TestResolveBudgetMissingConfig:
                 "reasoning": "qwen3:4b",
                 "base_url": "http://localhost:11434",
                 "context_window": 32768,
+                "max_tokens": 4096,
                 "overrides": {},
                 "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
             },
@@ -839,6 +844,7 @@ class TestOrchestratorMissingMaxRetries:
                 "reasoning": "qwen3:4b",
                 "base_url": "http://localhost:11434",
                 "context_window": 32768,
+                "max_tokens": 4096,
                 "overrides": {},
                 "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
             },
@@ -870,6 +876,7 @@ class TestOrchestratorMissingMaxRetries:
                 "reasoning": "qwen3:4b",
                 "base_url": "http://localhost:11434",
                 "context_window": 32768,
+                "max_tokens": 4096,
                 "overrides": {},
                 "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
             },
@@ -999,9 +1006,12 @@ class TestCapCumulativeDiff:
     """Cumulative diff overflow fails fast (no truncation)."""
 
     def test_short_diff_unchanged(self):
-        from clean_room_agent.orchestrator.runner import _cap_cumulative_diff
+        from clean_room_agent.orchestrator.runner import (
+            _MAX_CUMULATIVE_DIFF_CHARS,
+            _cap_cumulative_diff,
+        )
         diff = "--- a.py\n-old\n+new\n"
-        assert _cap_cumulative_diff(diff) == diff
+        assert _cap_cumulative_diff(diff, max_chars=_MAX_CUMULATIVE_DIFF_CHARS) == diff
 
     def test_long_diff_raises(self):
         from clean_room_agent.orchestrator.runner import (
@@ -1015,7 +1025,7 @@ class TestCapCumulativeDiff:
         assert len(long_diff) > _MAX_CUMULATIVE_DIFF_CHARS
 
         with pytest.raises(RuntimeError, match="Cumulative diff exceeds configured max"):
-            _cap_cumulative_diff(long_diff)
+            _cap_cumulative_diff(long_diff, max_chars=_MAX_CUMULATIVE_DIFF_CHARS)
 
     def test_block_boundary_case_raises(self):
         from clean_room_agent.orchestrator.runner import (
@@ -1027,7 +1037,7 @@ class TestCapCumulativeDiff:
         long_diff = block * repeats
 
         with pytest.raises(RuntimeError, match="Cumulative diff exceeds configured max"):
-            _cap_cumulative_diff(long_diff)
+            _cap_cumulative_diff(long_diff, max_chars=_MAX_CUMULATIVE_DIFF_CHARS)
 
 
 class TestUpdateCumulativeDiff:
@@ -1828,3 +1838,186 @@ class TestCleanupOrderingAndPrecedence:
 
             with pytest.raises(ValueError, match="root failure"):
                 _invoke()
+
+    def test_skip_finalize_when_already_finalized(self, tmp_path):
+        from clean_room_agent.orchestrator.runner import _cleanup_orchestrator
+
+        ctx = self._make_ctx(tmp_path)
+        ctx.finalized = True
+        with patch("clean_room_agent.orchestrator.runner._finalize_orchestrator_run") as mock_finalize, \
+             patch("clean_room_agent.orchestrator.runner.set_state"), \
+             patch("clean_room_agent.orchestrator.runner._archive_session"), \
+             patch("clean_room_agent.orchestrator.runner._git_cleanup"):
+            _cleanup_orchestrator(ctx, status="complete")
+        mock_finalize.assert_not_called()
+
+
+class TestWorkingDocAndReportIntegration:
+    @patch("clean_room_agent.orchestrator.runner.execute_test_implement")
+    @patch("clean_room_agent.orchestrator.runner.run_validation")
+    @patch("clean_room_agent.orchestrator.runner.apply_edits")
+    @patch("clean_room_agent.orchestrator.runner.execute_implement")
+    @patch("clean_room_agent.orchestrator.runner.execute_plan")
+    @patch("clean_room_agent.orchestrator.runner.run_pipeline")
+    @patch("clean_room_agent.orchestrator.runner.get_connection")
+    @patch("clean_room_agent.orchestrator.runner.assemble_working_doc")
+    def test_working_doc_called_when_enabled(
+        self, mock_assemble, mock_get_conn, mock_pipeline, mock_exec_plan,
+        mock_exec_impl, mock_apply, mock_validate, mock_exec_test_impl, tmp_path,
+    ):
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.execute.return_value.lastrowid = 1
+        mock_raw_conn.execute.return_value.fetchone.return_value = {"id": 1}
+        mock_session_conn = MagicMock()
+        mock_get_conn.side_effect = lambda role, **kw: (
+            mock_raw_conn if role == "raw" else mock_session_conn
+        )
+        mock_pipeline.return_value = _make_context()
+        mock_exec_plan.side_effect = [
+            _make_meta_plan(),
+            _make_part_plan(),
+            _make_adjustment(),
+            _make_test_plan(),
+        ]
+        mock_exec_impl.return_value = _make_step_result()
+        mock_exec_test_impl.return_value = _make_step_result()
+        from clean_room_agent.execute.dataclasses import PatchResult
+        mock_apply.return_value = PatchResult(success=True, files_modified=["a.py"])
+        mock_validate.return_value = _make_validation(True)
+        mock_assemble.return_value = WorkingDocResult(
+            task_id="t",
+            status="complete",
+            note_count=1,
+            output_path=str(tmp_path / ".clean_room" / "reports" / "t" / "working_doc.md"),
+            categories={"status": 1},
+        )
+        (tmp_path / ".clean_room" / "tmp").mkdir(parents=True)
+        cfg = _make_config()
+        cfg["orchestrator"]["working_doc"] = True
+        from clean_room_agent.orchestrator.runner import run_orchestrator
+        result = run_orchestrator("Test task", tmp_path, cfg)
+        mock_assemble.assert_called_once()
+        assert result.working_doc_path is not None
+
+    @patch("clean_room_agent.orchestrator.runner.execute_test_implement")
+    @patch("clean_room_agent.orchestrator.runner.run_validation")
+    @patch("clean_room_agent.orchestrator.runner.apply_edits")
+    @patch("clean_room_agent.orchestrator.runner.execute_implement")
+    @patch("clean_room_agent.orchestrator.runner.execute_plan")
+    @patch("clean_room_agent.orchestrator.runner.run_pipeline")
+    @patch("clean_room_agent.orchestrator.runner.get_connection")
+    @patch("clean_room_agent.orchestrator.runner.assemble_working_doc")
+    def test_working_doc_failure_is_fatal(
+        self, mock_assemble, mock_get_conn, mock_pipeline, mock_exec_plan,
+        mock_exec_impl, mock_apply, mock_validate, mock_exec_test_impl, tmp_path,
+    ):
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.execute.return_value.lastrowid = 1
+        mock_raw_conn.execute.return_value.fetchone.return_value = {"id": 1}
+        mock_session_conn = MagicMock()
+        mock_get_conn.side_effect = lambda role, **kw: (
+            mock_raw_conn if role == "raw" else mock_session_conn
+        )
+        mock_pipeline.return_value = _make_context()
+        mock_exec_plan.side_effect = [
+            _make_meta_plan(),
+            _make_part_plan(),
+            _make_adjustment(),
+            _make_test_plan(),
+        ]
+        mock_exec_impl.return_value = _make_step_result()
+        mock_exec_test_impl.return_value = _make_step_result()
+        from clean_room_agent.execute.dataclasses import PatchResult
+        mock_apply.return_value = PatchResult(success=True, files_modified=["a.py"])
+        mock_validate.return_value = _make_validation(True)
+        mock_assemble.side_effect = RuntimeError("bad notes")
+        (tmp_path / ".clean_room" / "tmp").mkdir(parents=True)
+        cfg = _make_config()
+        cfg["orchestrator"]["working_doc"] = True
+        from clean_room_agent.orchestrator.runner import run_orchestrator
+        result = run_orchestrator("Test task", tmp_path, cfg)
+        assert result.status == "failed"
+        assert result.working_doc_path is None
+
+    @patch("clean_room_agent.orchestrator.runner.execute_test_implement")
+    @patch("clean_room_agent.orchestrator.runner.run_validation")
+    @patch("clean_room_agent.orchestrator.runner.apply_edits")
+    @patch("clean_room_agent.orchestrator.runner.execute_implement")
+    @patch("clean_room_agent.orchestrator.runner.execute_plan")
+    @patch("clean_room_agent.orchestrator.runner.run_pipeline")
+    @patch("clean_room_agent.orchestrator.runner.get_connection")
+    @patch("clean_room_agent.orchestrator.runner.assemble_working_doc")
+    def test_working_doc_skipped_when_disabled(
+        self, mock_assemble, mock_get_conn, mock_pipeline, mock_exec_plan,
+        mock_exec_impl, mock_apply, mock_validate, mock_exec_test_impl, tmp_path,
+    ):
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.execute.return_value.lastrowid = 1
+        mock_raw_conn.execute.return_value.fetchone.return_value = {"id": 1}
+        mock_session_conn = MagicMock()
+        mock_get_conn.side_effect = lambda role, **kw: (
+            mock_raw_conn if role == "raw" else mock_session_conn
+        )
+        mock_pipeline.return_value = _make_context()
+        mock_exec_plan.side_effect = [
+            _make_meta_plan(),
+            _make_part_plan(),
+            _make_adjustment(),
+            _make_test_plan(),
+        ]
+        mock_exec_impl.return_value = _make_step_result()
+        mock_exec_test_impl.return_value = _make_step_result()
+        from clean_room_agent.execute.dataclasses import PatchResult
+        mock_apply.return_value = PatchResult(success=True, files_modified=["a.py"])
+        mock_validate.return_value = _make_validation(True)
+        (tmp_path / ".clean_room" / "tmp").mkdir(parents=True)
+        cfg = _make_config()
+        cfg["orchestrator"]["working_doc"] = False
+        from clean_room_agent.orchestrator.runner import run_orchestrator
+        result = run_orchestrator("Test task", tmp_path, cfg)
+        mock_assemble.assert_not_called()
+        assert result.working_doc_path is None
+
+    @patch("clean_room_agent.orchestrator.runner.execute_test_implement")
+    @patch("clean_room_agent.orchestrator.runner.run_validation")
+    @patch("clean_room_agent.orchestrator.runner.apply_edits")
+    @patch("clean_room_agent.orchestrator.runner.execute_implement")
+    @patch("clean_room_agent.orchestrator.runner.execute_plan")
+    @patch("clean_room_agent.orchestrator.runner.run_pipeline")
+    @patch("clean_room_agent.orchestrator.runner.get_connection")
+    @patch("clean_room_agent.orchestrator.runner.generate_report")
+    @patch("clean_room_agent.orchestrator.runner.insert_audit_event")
+    def test_report_nonfatal_failure(
+        self, mock_audit, mock_report, mock_get_conn, mock_pipeline, mock_exec_plan,
+        mock_exec_impl, mock_apply, mock_validate, mock_exec_test_impl, tmp_path,
+    ):
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.execute.return_value.lastrowid = 1
+        mock_raw_conn.execute.return_value.fetchone.return_value = {"id": 1}
+        mock_session_conn = MagicMock()
+        mock_get_conn.side_effect = lambda role, **kw: (
+            mock_raw_conn if role == "raw" else mock_session_conn
+        )
+        mock_pipeline.return_value = _make_context()
+        mock_exec_plan.side_effect = [
+            _make_meta_plan(),
+            _make_part_plan(),
+            _make_adjustment(),
+            _make_test_plan(),
+        ]
+        mock_exec_impl.return_value = _make_step_result()
+        mock_exec_test_impl.return_value = _make_step_result()
+        from clean_room_agent.execute.dataclasses import PatchResult
+        mock_apply.return_value = PatchResult(success=True, files_modified=["a.py"])
+        mock_validate.return_value = _make_validation(True)
+        mock_report.side_effect = RuntimeError("report failed")
+        (tmp_path / ".clean_room" / "tmp").mkdir(parents=True)
+        cfg = _make_config()
+        cfg["orchestrator"]["report_on_completion"] = True
+        from clean_room_agent.orchestrator.runner import run_orchestrator
+        result = run_orchestrator("Test task", tmp_path, cfg)
+        assert result.status == "complete"
+        assert result.report_id is None
+        event_types = [call.kwargs.get("event_type") for call in mock_audit.call_args_list]
+        assert "generation_started" in event_types
+        assert "generation_failed" in event_types
