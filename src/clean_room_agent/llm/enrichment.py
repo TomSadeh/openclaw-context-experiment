@@ -45,6 +45,8 @@ def _flush_to_retrieval_llm_calls(
             system_prompt=call["system"],
             thinking=call.get("thinking"),
             sub_stage=call.get("sub_stage"),
+            model_version=client.config.model_version,
+            adapter=client.config.adapter,
         )
 
 

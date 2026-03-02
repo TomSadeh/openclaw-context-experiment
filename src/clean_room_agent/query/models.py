@@ -56,27 +56,6 @@ class Dependency:
 
 
 @dataclass
-class Commit:
-    id: int
-    repo_id: int
-    hash: str
-    author: str | None
-    message: str | None
-    timestamp: str
-    files_changed: int | None = None
-    insertions: int | None = None
-    deletions: int | None = None
-
-
-@dataclass
-class CoChange:
-    file_a_id: int
-    file_b_id: int
-    count: int
-    last_commit_hash: str | None = None
-
-
-@dataclass
 class FileMetadata:
     file_id: int
     purpose: str | None = None
@@ -105,8 +84,6 @@ class FileContext:
     docstrings: list[Docstring] = field(default_factory=list)
     rationale_comments: list[Comment] = field(default_factory=list)
     dependencies: list[Dependency] = field(default_factory=list)
-    co_changes: list[CoChange] = field(default_factory=list)
-    recent_commits: list[Commit] = field(default_factory=list)
 
 
 @dataclass

@@ -123,85 +123,6 @@ def insert_symbol_reference(
     )
 
 
-def insert_commit(
-    conn: sqlite3.Connection,
-    repo_id: int,
-    hash_: str,
-    timestamp: str,
-    author: str | None = None,
-    message: str | None = None,
-    files_changed: int | None = None,
-    insertions: int | None = None,
-    deletions: int | None = None,
-) -> int:
-    """Insert or update a git commit. Returns the commit id.
-
-    Commits are keyed by (repo_id, hash_) to avoid duplication across re-index runs.
-    """
-    existing = conn.execute(
-        "SELECT id FROM commits WHERE repo_id = ? AND hash = ?",
-        (repo_id, hash_),
-    ).fetchone()
-    if existing:
-        conn.execute(
-            "UPDATE commits SET author = ?, message = ?, timestamp = ?, files_changed = ?, "
-            "insertions = ?, deletions = ? WHERE id = ?",
-            (author, message, timestamp, files_changed, insertions, deletions, existing["id"]),
-        )
-        return existing["id"]
-
-    cursor = conn.execute(
-        "INSERT INTO commits (repo_id, hash, author, message, timestamp, files_changed, insertions, deletions) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (repo_id, hash_, author, message, timestamp, files_changed, insertions, deletions),
-    )
-    return cursor.lastrowid
-
-
-def insert_file_commit(
-    conn: sqlite3.Connection,
-    file_id: int,
-    commit_id: int,
-) -> None:
-    """Associate a file with a commit."""
-    conn.execute(
-        "INSERT OR IGNORE INTO file_commits (file_id, commit_id) VALUES (?, ?)",
-        (file_id, commit_id),
-    )
-
-
-def upsert_co_change(
-    conn: sqlite3.Connection,
-    file_a_id: int,
-    file_b_id: int,
-    last_commit_hash: str | None = None,
-    *,
-    count: int | None = None,
-) -> None:
-    """Upsert a co-change pair. Enforces a < b ordering.
-
-    If count is None (default), increments by 1.
-    If count is provided, sets the count to that absolute value.
-    """
-    lo, hi = (file_a_id, file_b_id) if file_a_id < file_b_id else (file_b_id, file_a_id)
-    if count is not None:
-        conn.execute(
-            "INSERT INTO co_changes (file_a_id, file_b_id, count, last_commit_hash) "
-            "VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(file_a_id, file_b_id) DO UPDATE SET "
-            "count = excluded.count, last_commit_hash = excluded.last_commit_hash",
-            (lo, hi, count, last_commit_hash),
-        )
-    else:
-        conn.execute(
-            "INSERT INTO co_changes (file_a_id, file_b_id, count, last_commit_hash) "
-            "VALUES (?, ?, 1, ?) "
-            "ON CONFLICT(file_a_id, file_b_id) DO UPDATE SET "
-            "count = count + 1, last_commit_hash = excluded.last_commit_hash",
-            (lo, hi, last_commit_hash),
-        )
-
-
 def upsert_file_metadata(
     conn: sqlite3.Connection,
     file_id: int,
@@ -365,7 +286,7 @@ def clear_file_children(conn: sqlite3.Connection, file_id: int) -> None:
     Only deletes data that "belongs" to this file:
     - Outgoing dependencies (source_file_id), NOT incoming from other files
     - Symbol references involving this file's symbols
-    - Co-changes, file_commits, docstrings, comments, metadata, symbols
+    - Docstrings, comments, metadata, symbols
     """
     conn.execute(
         "DELETE FROM symbol_references WHERE caller_symbol_id IN "
@@ -376,11 +297,6 @@ def clear_file_children(conn: sqlite3.Connection, file_id: int) -> None:
     conn.execute("DELETE FROM docstrings WHERE file_id = ?", (file_id,))
     conn.execute("DELETE FROM inline_comments WHERE file_id = ?", (file_id,))
     conn.execute("DELETE FROM dependencies WHERE source_file_id = ?", (file_id,))
-    conn.execute("DELETE FROM file_commits WHERE file_id = ?", (file_id,))
-    conn.execute(
-        "DELETE FROM co_changes WHERE file_a_id = ? OR file_b_id = ?",
-        (file_id, file_id),
-    )
     conn.execute("DELETE FROM file_metadata WHERE file_id = ?", (file_id,))
     conn.execute("DELETE FROM symbols WHERE file_id = ?", (file_id,))
 

@@ -106,7 +106,7 @@ class ScopedFile:
     file_id: int
     path: str
     language: str
-    tier: int  # 0=plan, 1=seed, 2=dep, 3=co-change, 4=metadata
+    tier: int  # 0=plan, 1=seed, 2=dep
     relevance: str = "pending"  # pending, relevant, irrelevant
     reason: str = ""
 

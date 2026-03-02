@@ -91,15 +91,11 @@ class ModelRouter:
             "classifier": temps.get("classifier", _DEFAULT_TEMPERATURE),
         }
 
-        # max_tokens per role: optional, derived from context_window // 8 when absent
-        mt = models_config.get("max_tokens")
-        if mt is None:
-            self._max_tokens = {r: self._context_window[r] // 8 for r in self._active_roles}
-            logger.info(
-                "ModelRouter: max_tokens omitted; derived per role as context_window // 8: %s",
-                {r: self._max_tokens[r] for r in self._active_roles},
-            )
-        elif isinstance(mt, int):
+        # max_tokens per role: required (no implicit derivation).
+        if "max_tokens" not in models_config:
+            raise RuntimeError("Missing 'max_tokens' in [models] config")
+        mt = models_config["max_tokens"]
+        if isinstance(mt, int):
             self._max_tokens = {r: mt for r in self._active_roles}
         elif isinstance(mt, dict):
             self._max_tokens = {}
@@ -156,6 +152,8 @@ class ModelRouter:
                 model_tag = override
                 cw = self._context_window[role]
                 mt = self._max_tokens[role]
+                model_version = None
+                adapter = None
             elif isinstance(override, dict):
                 if "model" not in override:
                     raise RuntimeError(
@@ -164,6 +162,8 @@ class ModelRouter:
                 model_tag = override["model"]
                 cw = override.get("context_window", self._context_window[role])
                 mt = override.get("max_tokens", self._max_tokens[role])
+                model_version = override.get("model_version")
+                adapter = override.get("adapter")
             else:
                 raise RuntimeError(
                     f"Override for stage '{stage_name}' must be a string or dict, "
@@ -176,6 +176,8 @@ class ModelRouter:
                 temperature=self._temperature[role],
                 max_tokens=mt,
                 context_window=cw,
+                model_version=model_version,
+                adapter=adapter,
             )
 
         # Role-based default

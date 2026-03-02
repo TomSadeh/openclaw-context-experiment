@@ -222,6 +222,22 @@ def solve(task, repo_path, plan_path, trace_flag, trace_output, verbose):
 
 
 @cli.command()
+@click.argument("task")
+@click.option("--repo", "repo_path", default=".", type=click.Path(exists=True), help="Repository path.")
+@click.option("--plan", "plan_path", default=None, type=click.Path(exists=True),
+              help="Pre-computed plan file (single atomic pass, skips orchestrator).")
+@click.option("--output", type=click.Path(), default=None, help="Write report markdown to file.")
+@click.option("--trace", "trace_flag", is_flag=True, help="Enable pipeline trace log.")
+@click.option("--trace-output", type=click.Path(), default=None, help="Custom trace output path (implies --trace).")
+@click.option("-v", "--verbose", is_flag=True, help="Verbose output.")
+def run(task, repo_path, plan_path, output, trace_flag, trace_output, verbose):
+    """Solve a task and generate a report in one command."""
+    from clean_room_agent.commands.run import run_run
+
+    run_run(task, repo_path, plan_path, output, trace_flag, trace_output, verbose)
+
+
+@cli.command()
 @click.argument("task_id")
 @click.option("--repo", "repo_path", default=".", type=click.Path(exists=True), help="Repository path.")
 @click.option("--output", type=click.Path(), default=None, help="Write report markdown to file.")

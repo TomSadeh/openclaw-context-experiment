@@ -265,11 +265,11 @@ def _load_latest_context_package(raw_conn, target_task_id: str):
         """
         SELECT id, task_run_id, schema_version, package_json, package_sha256
         FROM context_packages
-        WHERE task_id = ?
+        WHERE task_id = ? OR task_id LIKE ?
         ORDER BY id DESC
         LIMIT 1
         """,
-        (target_task_id,),
+        (target_task_id, f"{target_task_id}:%"),
     ).fetchone()
     if row is None:
         raise RuntimeError(

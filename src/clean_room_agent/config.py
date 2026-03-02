@@ -5,6 +5,7 @@ import tomllib
 from pathlib import Path
 
 _DEFAULT_CODING_STYLE = "development"
+_DEFAULT_MAX_CUMULATIVE_DIFF_CHARS = 50_000
 logger = logging.getLogger(__name__)
 
 
@@ -69,7 +70,7 @@ def create_default_config(repo_path: Path) -> Path:
         'reasoning = "qwen3:4b-instruct-2507"\n'
         'base_url = "http://localhost:11434"\n'
         'context_window = 32768\n'
-        '# max_tokens = 4096  # defaults to context_window // 8 if omitted\n'
+        'max_tokens = 4096\n'
         '\n'
         '# Thinking mode: OFF by default. The N-prompt pipeline curates context\n'
         '# before the model sees it -- thinking tokens are redundant retrieval at\n'
@@ -111,7 +112,7 @@ def create_default_config(repo_path: Path) -> Path:
         'default = "kb_retrieval,scope,precision"\n'
         '\n'
         '[testing]\n'
-        'test_command = "pytest tests/"\n'
+        'test_command = "pytest tests/ --basetemp .pytest_tmp"\n'
         '# lint_command = "ruff check src/"\n'
         '# type_check_command = "mypy src/"\n'
         'timeout = 120\n'
@@ -121,8 +122,10 @@ def create_default_config(repo_path: Path) -> Path:
         '# max_retries_per_test_step = 1  # defaults to max_retries_per_step if omitted\n'
         'max_adjustment_rounds = 3\n'
         'git_workflow = true\n'
-        'max_cumulative_diff_chars = 50000\n'
+        f'max_cumulative_diff_chars = {_DEFAULT_MAX_CUMULATIVE_DIFF_CHARS}\n'
         'documentation_pass = true\n'
+        '# working_doc = true  # deterministic working doc assembly at orchestrator end\n'
+        '# report_on_completion = false  # run cra report automatically after successful orchestration\n'
         '# scaffold_enabled = false  # C-only: generate compilable scaffolds before implementing\n'
         '# scaffold_compiler = "gcc"  # compiler for scaffold validation\n'
         '# scaffold_compiler_flags = "-c -fsyntax-only -Wall"  # compiler flags for scaffold validation\n'
@@ -132,17 +135,13 @@ def create_default_config(repo_path: Path) -> Path:
         '# decomposed_error_classification = false  # Binary compiler error classification on retry (A18 decomposition)\n'
         '\n'
         '[report]\n'
-        'max_sections = 8\n'
         'max_section_revision_rounds = 2\n'
         'max_coherence_revision_rounds = 1\n'
         '\n'
         '[review]\n'
-        'max_citation_audit_items = 200\n'
-        'max_omission_scan_items = 200\n'
         '\n'
         '# [retrieval]\n'
         '# max_deps = 30\n'
-        '# max_co_changes = 20\n'
         '# max_symbol_matches = 10\n'
         '# max_callees = 5\n'
         '# max_callers = 5\n'
@@ -157,9 +156,6 @@ def create_default_config(repo_path: Path) -> Path:
         '\n'
         '# [indexer]\n'
         '# max_file_size = 1048576\n'
-        '# co_change_max_files = 50\n'
-        '# co_change_min_count = 2\n'
-        '# max_commits = 500\n'
         '# library_sources = ["auto"]\n'
         '# library_paths = []\n'
         '# library_skip_dirs = ["tests", "test", "_vendor", "examples", "docs", "__pycache__", ".git"]\n'

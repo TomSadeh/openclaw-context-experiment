@@ -165,7 +165,6 @@ def get_stage_descriptions() -> dict[str, str]:
 # These are tuning knobs, not behavioral switches. Override via [retrieval] config.
 _RETRIEVAL_DEFAULTS: dict[str, int | float] = {
     "max_deps": 30,
-    "max_co_changes": 20,
     "max_metadata": 20,
     "max_keywords": 5,
     "max_symbol_matches": 10,

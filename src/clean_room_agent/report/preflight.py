@@ -49,8 +49,8 @@ def run_report_preflight(repo_path: Path, target_task_id: str) -> None:
                 "Cannot generate report without raw execution data."
             )
         cp_count = conn.execute(
-            "SELECT COUNT(*) FROM context_packages WHERE task_id = ?",
-            (target_task_id,),
+            "SELECT COUNT(*) FROM context_packages WHERE task_id = ? OR task_id LIKE ?",
+            (target_task_id, f"{target_task_id}:%"),
         ).fetchone()[0]
         if cp_count == 0:
             raise RuntimeError(

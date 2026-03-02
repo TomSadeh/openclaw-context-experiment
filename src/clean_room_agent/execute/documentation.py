@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 from pathlib import Path
 
@@ -21,7 +22,57 @@ PY_LANGUAGE = Language(tspython.language())
 # Extension to language mapping for supported languages
 _EXTENSION_TO_LANGUAGE: dict[str, str] = {
     ".py": "python",
+    ".c": "c",
+    ".h": "c",
 }
+
+
+_C_DECLARATION_NODE_TYPES = frozenset({
+    "declaration",
+    "function_definition",
+    "type_definition",
+    "struct_specifier",
+    "union_specifier",
+    "enum_specifier",
+})
+
+
+def _get_c_language() -> Language:
+    """Load tree-sitter-c language grammar or fail with explicit guidance."""
+    if importlib.util.find_spec("tree_sitter_c") is None:
+        raise RuntimeError(
+            "tree-sitter-c is required for C documentation verification. "
+            "Install with: pip install tree-sitter-c"
+        )
+    import tree_sitter_c as tsc
+
+    return Language(tsc.language())
+
+
+def _collect_comment_nodes(node, out: list) -> None:
+    for child in node.children:
+        if child.type == "comment":
+            out.append(child)
+        _collect_comment_nodes(child, out)
+
+
+def _merge_ranges(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    ranges.sort()
+    merged: list[tuple[int, int]] = []
+    for start, end in ranges:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _comment_range(node) -> tuple[int, int]:
+    return (node.start_byte, node.end_byte)
+
+
+def _is_c_declaration_node(node) -> bool:
+    return node.is_named and node.type in _C_DECLARATION_NODE_TYPES
 
 
 def _require_logged_client(llm, caller: str) -> None:
@@ -41,44 +92,72 @@ def _get_doc_byte_ranges(
     For Python: comment nodes + docstring nodes (expression_statement > string
     as first statement in function/class/module body).
     """
-    if language != "python":
-        raise ValueError(f"Unsupported language for doc range extraction: {language!r}")
+    if language == "python":
+        ranges: list[tuple[int, int]] = []
 
-    ranges: list[tuple[int, int]] = []
-
-    def _walk(node):
-        for child in node.children:
-            # Comment nodes
-            if child.type == "comment":
-                ranges.append((child.start_byte, child.end_byte))
-
-            # Module-level docstring: first expression_statement with string
-            # Function/class docstring: first expression_statement in body
-            elif child.type == "expression_statement":
-                if _is_docstring(child, node):
+        def _walk(node):
+            for child in node.children:
+                # Comment nodes
+                if child.type == "comment":
                     ranges.append((child.start_byte, child.end_byte))
 
-            # Recurse into compound structures
-            if child.type in (
-                "module", "block", "function_definition", "class_definition",
-                "decorated_definition", "if_statement", "try_statement",
-                "else_clause", "except_clause", "finally_clause",
-                "for_statement", "while_statement", "with_statement",
-            ):
-                _walk(child)
+                # Module-level docstring: first expression_statement with string
+                # Function/class docstring: first expression_statement in body
+                elif child.type == "expression_statement":
+                    if _is_docstring(child, node):
+                        ranges.append((child.start_byte, child.end_byte))
 
-    _walk(tree.root_node)
+                # Recurse into compound structures
+                if child.type in (
+                    "module", "block", "function_definition", "class_definition",
+                    "decorated_definition", "if_statement", "try_statement",
+                    "else_clause", "except_clause", "finally_clause",
+                    "for_statement", "while_statement", "with_statement",
+                ):
+                    _walk(child)
 
-    # Sort and merge overlapping ranges
-    ranges.sort()
-    merged: list[tuple[int, int]] = []
-    for start, end in ranges:
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
+        _walk(tree.root_node)
+        return _merge_ranges(ranges)
 
-    return merged
+    if language == "c":
+        ranges: list[tuple[int, int]] = []
+        root_children = list(tree.root_node.children)
+
+        # File-header docs: contiguous leading comments at top of file.
+        for child in root_children:
+            if child.type != "comment":
+                break
+            ranges.append(_comment_range(child))
+
+        # Declaration-adjacent docs and inline declaration comments.
+        all_comments: list = []
+        _collect_comment_nodes(tree.root_node, all_comments)
+        for idx, node in enumerate(root_children):
+            if not _is_c_declaration_node(node):
+                continue
+
+            # Attached doc block immediately before declaration.
+            j = idx - 1
+            attached: list = []
+            while j >= 0 and root_children[j].type == "comment":
+                attached.append(root_children[j])
+                j -= 1
+            if attached:
+                nearest = attached[0]
+                blank_lines = node.start_point.row - nearest.end_point.row - 1
+                if blank_lines <= 1:
+                    for comment_node in attached:
+                        ranges.append(_comment_range(comment_node))
+
+            # Inline trailing comment on declaration line.
+            decl_line = node.start_point.row
+            for comment_node in all_comments:
+                if comment_node.start_point.row == decl_line:
+                    ranges.append(_comment_range(comment_node))
+
+        return _merge_ranges(ranges)
+
+    raise ValueError(f"Unsupported language for doc range extraction: {language!r}")
 
 
 def _is_docstring(expr_stmt_node, parent_node) -> bool:
@@ -138,13 +217,17 @@ def verify_doc_only_edits(original: str, edited: str, language: str) -> bool:
     and compares the remaining code-only content. Returns True if the
     code-only content is identical.
 
-    Only Python is supported. For unsupported languages, returns False
-    (default-deny per R2).
+    For unsupported languages, returns False (default-deny per R2).
     """
     if language not in _EXTENSION_TO_LANGUAGE.values():
         return False
 
-    parser = Parser(PY_LANGUAGE)
+    if language == "python":
+        parser = Parser(PY_LANGUAGE)
+    elif language == "c":
+        parser = Parser(_get_c_language())
+    else:
+        return False
 
     original_bytes = original.encode("utf-8")
     edited_bytes = edited.encode("utf-8")

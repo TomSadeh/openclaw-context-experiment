@@ -1,4 +1,4 @@
-"""Context assembly: build ContextPackage from stage outputs + disk reads."""
+﻿"""Context assembly: build ContextPackage from stage outputs + disk reads."""
 
 from __future__ import annotations
 
@@ -52,8 +52,8 @@ def assemble_context(
 
     R1 compliance: if assembled content exceeds budget:
     - With LLM: call _refilter_files() to let LLM choose subset to keep.
-    - Without LLM: drop entire files by priority (type_context first, then
-      supporting, then primary). No within-level downgrades.
+    - Without LLM: hard-fail. Upstream must provide refilter capability or
+      reduce candidate set before assembly.
     """
     tracker = BudgetTracker(budget)
     assembly_decisions: list[dict] = []
@@ -75,7 +75,7 @@ def assemble_context(
     )
     assembly_decisions.extend(read_decisions)
 
-    # Phase 3: trim to budget (refilter, priority drop, group integrity)
+    # Phase 3: trim to budget (refilter, group integrity)
     rendered_files, trim_decisions = _trim_to_budget(
         rendered_files, tracker, context, llm,
     )
@@ -86,7 +86,7 @@ def assemble_context(
     for rf in rendered_files:
         if not tracker.can_fit(rf["tokens"]):
             logger.warning(
-                "R1: dropping '%s' — cannot fit %d tokens in remaining %d budget",
+                "R1: dropping '%s' ג€” cannot fit %d tokens in remaining %d budget",
                 rf["path"], rf["tokens"], tracker.remaining,
             )
             assembly_decisions.append({
@@ -187,13 +187,13 @@ def _classify_file_inclusions(
             file_detail[cs.file_id] = cs.detail_level
         file_symbols.setdefault(cs.file_id, []).append(cs.name)
 
-    # R2: files with no classified symbols → default exclude
+    # R2: files with no classified symbols ג†’ default exclude
     for fid in context.included_file_ids:
         if fid not in file_detail:
-            logger.warning("R2: file_id=%d has no classified symbols — excluding from context", fid)
+            logger.warning("R2: file_id=%d has no classified symbols ג€” excluding from context", fid)
             decisions.append({
                 "file_id": fid, "included": False,
-                "reason": "R2: no classified symbols — default exclude",
+                "reason": "R2: no classified symbols ג€” default exclude",
             })
 
     file_info: dict[int, dict] = {}
@@ -239,10 +239,10 @@ def _read_and_render_files(
     for fid in sorted_fids:
         info = file_info[fid]
         if fid not in file_detail:
-            logger.warning("R2: file %d has no detail classification — excluding", fid)
+            logger.warning("R2: file %d has no detail classification ג€” excluding", fid)
             decisions.append({
                 "file_id": fid, "included": False,
-                "reason": "R2: no detail classification — default exclude",
+                "reason": "R2: no detail classification ג€” default exclude",
             })
             continue
         detail = file_detail[fid]
@@ -291,7 +291,7 @@ def _trim_to_budget(
 ) -> tuple[list[dict], list[dict]]:
     """Trim rendered files to fit within the budget tracker's remaining capacity.
 
-    Applies refilter (LLM) or priority drop, then group integrity enforcement.
+    Applies refilter (LLM), then group integrity enforcement.
     Returns (trimmed_files, assembly_decisions).
     """
     decisions: list[dict] = []
@@ -309,18 +309,14 @@ def _trim_to_budget(
                         "reason": f"refilter: LLM excluded (detail={rf['detail']}, tokens={rf['tokens']})",
                     })
         else:
-            logger.warning("R1: budget exceeded (%d > %d) without LLM — dropping files by priority",
-                           total_tokens, tracker.remaining)
-            rendered_files = _drop_by_priority(rendered_files, tracker.remaining)
-            kept_ids = {rf["file_id"] for rf in rendered_files}
-            for rf in files_before:
-                if rf["file_id"] not in kept_ids:
-                    decisions.append({
-                        "file_id": rf["file_id"], "included": False,
-                        "reason": f"priority_drop: budget exceeded (detail={rf['detail']}, tokens={rf['tokens']})",
-                    })
+            raise RuntimeError(
+                "R1: budget exceeded during context assembly "
+                f"({total_tokens} > {tracker.remaining}) with no refilter LLM. "
+                "Provide a logging-capable LLM client for refilter or reduce "
+                "upstream candidate selection before assembly."
+            )
 
-    # Group integrity: partial groups → drop entire group (R2 default-deny)
+    # Group integrity: partial groups ג†’ drop entire group (R2 default-deny)
     rendered_files, group_drops = _enforce_group_integrity(rendered_files, context.classified_symbols)
     for drop in group_drops:
         decisions.append({
@@ -344,7 +340,7 @@ def _enforce_group_integrity(
     """
     from clean_room_agent.retrieval.dataclasses import ClassifiedSymbol
 
-    # Build group → required file_ids mapping
+    # Build group ג†’ required file_ids mapping
     group_files: dict[str, set[int]] = {}
     for cs in classified_symbols:
         if isinstance(cs, ClassifiedSymbol) and cs.group_id is not None:
@@ -360,9 +356,9 @@ def _enforce_group_integrity(
     for group_id, required_fids in group_files.items():
         present = required_fids & included_file_ids
         if present and present != required_fids:
-            # Partially included → drop entire group
+            # Partially included ג†’ drop entire group
             logger.warning(
-                "R2: group %s partially included (%d/%d files) — dropping all group files",
+                "R2: group %s partially included (%d/%d files) ג€” dropping all group files",
                 group_id, len(present), len(required_fids),
             )
             drop_file_ids |= present
@@ -440,7 +436,7 @@ def _refilter_files(
     keep_paths = {p for p in keep_list if isinstance(p, str) and p in valid_paths}
     dropped = [p for p in keep_list if isinstance(p, str) and p not in valid_paths]
     if dropped:
-        logger.warning("R2: refilter LLM suggested %d unknown paths — dropped: %s", len(dropped), dropped)
+        logger.warning("R2: refilter LLM suggested %d unknown paths ג€” dropped: %s", len(dropped), dropped)
     if not keep_paths and keep_list:
         raise ValueError(
             f"R18: refilter LLM returned {len(keep_list)} paths, none valid. "
@@ -448,21 +444,6 @@ def _refilter_files(
         )
     return keep_paths
 
-
-def _drop_by_priority(rendered_files: list[dict], budget_limit: int) -> list[dict]:
-    """Drop entire files in reverse priority order to fit budget.
-
-    Drops type_context first, then supporting, then primary. No downgrades.
-    """
-    result = list(rendered_files)
-
-    for level in ("type_context", "supporting", "primary"):
-        total = sum(rf["tokens"] for rf in result)
-        if total <= budget_limit:
-            break
-        result = [rf for rf in result if rf["detail"] != level]
-
-    return result
 
 
 def _read_file_source(
@@ -596,7 +577,7 @@ def _extract_supporting(
             # signature line(s) + docstring
             sig_end = min(cs.start_line + 1 + doc_lines, cs.end_line, len(lines))
         else:
-            # No docstring — include full symbol
+            # No docstring ג€” include full symbol
             sig_end = min(cs.end_line, len(lines))
 
         chunk = "\n".join(lines[max(0, cs.start_line - 1):sig_end])
@@ -604,4 +585,5 @@ def _extract_supporting(
         prev_end = cs.end_line
 
     return "\n".join(parts) if parts else _extract_signatures(lines, file_id, context)
+
 

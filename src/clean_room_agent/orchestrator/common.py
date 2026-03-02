@@ -54,6 +54,8 @@ def flush_llm_calls(
             system_prompt=call["system"],
             thinking=call.get("thinking"),
             sub_stage=call.get("sub_stage"),
+            model_version=llm.config.model_version,
+            adapter=llm.config.adapter,
         )
         prompt_tokens_list.append(call["prompt_tokens"])
         completion_tokens_list.append(call["completion_tokens"])

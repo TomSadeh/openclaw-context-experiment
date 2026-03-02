@@ -301,9 +301,6 @@ class DebugSession:
         candidates = expand_scope(
             task_query, self.kb, self.repo_id, plan_file_ids,
             max_deps=resolve_retrieval_param(rp, "max_deps"),
-            max_co_changes=resolve_retrieval_param(rp, "max_co_changes"),
-            max_metadata=resolve_retrieval_param(rp, "max_metadata"),
-            max_keywords=resolve_retrieval_param(rp, "max_keywords"),
         )
         expand_elapsed = int((time.monotonic() - start) * 1000)
 
@@ -315,11 +312,10 @@ class DebugSession:
             "classifier" if self.router.has_role("classifier") else "reasoning",
             "scope",
         )
-        binary = self.router.has_role("classifier")
         with LoggedLLMClient(scope_config) as base_llm:
             llm = EnvironmentLLMClient(base_llm, self.brief_text)
             start = time.monotonic()
-            judged = judge_scope(candidates, task_query, llm, kb=self.kb, binary=binary)
+            judged = judge_scope(candidates, task_query, llm, kb=self.kb)
             judge_elapsed = int((time.monotonic() - start) * 1000)
             llm_calls = llm.flush()
 

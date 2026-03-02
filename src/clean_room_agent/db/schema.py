@@ -77,33 +77,6 @@ def create_curated_schema(conn: sqlite3.Connection) -> None:
             reference_kind TEXT NOT NULL
         );
 
-        CREATE TABLE IF NOT EXISTS commits (
-            id INTEGER PRIMARY KEY,
-            repo_id INTEGER NOT NULL REFERENCES repos(id),
-            hash TEXT NOT NULL,
-            author TEXT,
-            message TEXT,
-            timestamp TEXT NOT NULL,
-            files_changed INTEGER,
-            insertions INTEGER,
-            deletions INTEGER
-        );
-
-        CREATE TABLE IF NOT EXISTS file_commits (
-            file_id INTEGER NOT NULL REFERENCES files(id),
-            commit_id INTEGER NOT NULL REFERENCES commits(id),
-            PRIMARY KEY (file_id, commit_id)
-        );
-
-        CREATE TABLE IF NOT EXISTS co_changes (
-            file_a_id INTEGER NOT NULL REFERENCES files(id),
-            file_b_id INTEGER NOT NULL REFERENCES files(id),
-            count INTEGER NOT NULL DEFAULT 1,
-            last_commit_hash TEXT,
-            PRIMARY KEY (file_a_id, file_b_id),
-            CHECK (file_a_id < file_b_id)
-        );
-
         CREATE TABLE IF NOT EXISTS file_metadata (
             file_id INTEGER PRIMARY KEY REFERENCES files(id),
             purpose TEXT,
@@ -169,7 +142,6 @@ def create_curated_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_symbol_refs_callee ON symbol_references(callee_symbol_id);
         CREATE INDEX IF NOT EXISTS idx_deps_source ON dependencies(source_file_id);
         CREATE INDEX IF NOT EXISTS idx_deps_target ON dependencies(target_file_id);
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_commits_repo_hash ON commits(repo_id, hash);
         CREATE INDEX IF NOT EXISTS idx_file_metadata_domain ON file_metadata(domain);
         CREATE INDEX IF NOT EXISTS idx_file_metadata_module ON file_metadata(module);
         CREATE INDEX IF NOT EXISTS idx_adapter_stage_active ON adapter_metadata(stage_name, active);
@@ -401,8 +373,11 @@ def create_raw_schema(conn: sqlite3.Connection) -> None:
             task_id TEXT NOT NULL,
             citations_checked INTEGER NOT NULL DEFAULT 0,
             citations_verified INTEGER NOT NULL DEFAULT 0,
-            citation_details_json TEXT NOT NULL DEFAULT '[]',
-            omissions TEXT NOT NULL DEFAULT '[]',
+            citation_reviews_json TEXT NOT NULL,
+            omissions_json TEXT NOT NULL,
+            replication_json TEXT NOT NULL,
+            methodology_review TEXT NOT NULL,
+            synthesis_json TEXT NOT NULL,
             recommendation TEXT,
             score REAL,
             raw_review TEXT NOT NULL,
@@ -422,8 +397,17 @@ def create_raw_schema(conn: sqlite3.Connection) -> None:
     _migrate_add_column(conn, "validation_results", "tests_executed INTEGER NOT NULL DEFAULT 0")
     _migrate_add_column(conn, "reports", "citations_json TEXT NOT NULL DEFAULT '[]'")
     _migrate_add_column(conn, "reports", "context_package_sha256 TEXT NOT NULL DEFAULT ''")
-    _migrate_add_column(conn, "report_reviews", "citation_details_json TEXT NOT NULL DEFAULT '[]'")
-
+    # Phase 4 model provenance: which base model version, adapter version, and
+    # generation parameters produced each LLM call.
+    # model_version is the internal base checkpoint tag (e.g., "0.6b-4k-base-v1",
+    # "1.7b-32k-base-v2", "1.7b-mdlm-v1"). Distinguishes fine-tune iterations
+    # and model architecture (AR vs diffusion) beyond the provider's model tag.
+    # adapter is the LoRA identifier (e.g., "scope-v1").
+    # generation_params is JSON for model-type-specific config (e.g., diffusion
+    # step count, noise schedule) that AR models don't need.
+    _migrate_add_column(conn, "retrieval_llm_calls", "model_version TEXT")
+    _migrate_add_column(conn, "retrieval_llm_calls", "adapter TEXT")
+    _migrate_add_column(conn, "retrieval_llm_calls", "generation_params TEXT")
     # Migration (A14): add thinking, prompt_tokens, completion_tokens, latency_ms
     # to enrichment_outputs for full LLM call traceability
     for col, col_type in [

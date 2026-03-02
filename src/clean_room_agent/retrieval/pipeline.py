@@ -203,6 +203,8 @@ def run_pipeline(
                         stage_name="task_analysis",
                         system_prompt=call["system"],
                         thinking=call.get("thinking"),
+                        model_version=reasoning_config.model_version,
+                        adapter=reasoning_config.adapter,
                     )
                 raw_conn.commit()
 
@@ -243,6 +245,8 @@ def run_pipeline(
                     system_prompt=call["system"],
                     thinking=call.get("thinking"),
                     sub_stage=call.get("sub_stage"),
+                    model_version=routing_config.model_version,
+                    adapter=routing_config.adapter,
                 )
             insert_audit_event(
                 raw_conn,
@@ -324,6 +328,8 @@ def run_pipeline(
                         stage_name=stage_name,
                         system_prompt=call["system"],
                         thinking=call.get("thinking"),
+                        model_version=stage_config.model_version,
+                        adapter=stage_config.adapter,
                     )
 
             # Log decisions only for files new or changed in this stage
@@ -375,6 +381,8 @@ def run_pipeline(
                     system_prompt=call["system"],
                     thinking=call.get("thinking"),
                     sub_stage=call.get("sub_stage"),
+                    model_version=assembly_config.model_version,
+                    adapter=assembly_config.adapter,
                 )
 
         # Log assembly-stage file decisions to raw DB

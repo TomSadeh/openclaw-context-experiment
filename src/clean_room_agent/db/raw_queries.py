@@ -34,15 +34,19 @@ def insert_retrieval_llm_call(
     system_prompt: str | None = None,
     thinking: str | None = None,
     sub_stage: str | None = None,
+    model_version: str | None = None,
+    adapter: str | None = None,
+    generation_params: str | None = None,
 ) -> int:
     """Log a retrieval LLM call to the raw DB. Returns the call id."""
     return _insert_row(conn, "retrieval_llm_calls",
         ["task_id", "call_type", "stage_name", "model", "system_prompt", "prompt",
          "response", "prompt_tokens", "completion_tokens", "latency_ms",
-         "thinking", "sub_stage", "timestamp"],
+         "thinking", "sub_stage", "model_version", "adapter", "generation_params",
+         "timestamp"],
         [task_id, call_type, stage_name, model, system_prompt, prompt,
          response, prompt_tokens, completion_tokens, latency_ms,
-         thinking, sub_stage, _now()],
+         thinking, sub_stage, model_version, adapter, generation_params, _now()],
     )
 
 

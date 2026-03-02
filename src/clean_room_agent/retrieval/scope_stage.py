@@ -13,7 +13,6 @@ logger = logging.getLogger(__name__)
 
 # Per-tier caps to avoid explosion
 MAX_DEPS = 30
-MAX_CO_CHANGES = 20
 
 class ScopeCandidate(NamedTuple):
     """A candidate file for scope expansion with its sort score."""
@@ -50,11 +49,10 @@ def expand_scope(
     plan_file_ids: list[int] | None = None,
     *,
     max_deps: int = MAX_DEPS,
-    max_co_changes: int = MAX_CO_CHANGES,
 ) -> list[ScopedFile]:
     """Deterministic tiered expansion from project-file seeds.
 
-    Tiers: 0=plan, 1=seed, 2=dep, 3=co-change.
+    Tiers: 0=plan, 1=seed, 2=dep.
     Lower tier wins on dedup.
     """
     seen: dict[int, ScopedFile] = {}
@@ -94,7 +92,6 @@ def expand_scope(
 
     # Expansion base: tier 0 and 1 files
     base_fids = [fid for fid, sf in seen.items() if sf.tier <= 1]
-    base_fids_set = set(base_fids)
 
     # Tier 2: dependencies (imports + imported_by)
     # R6a: collect all dep candidates, order by connections to seed files, then cap
@@ -133,32 +130,6 @@ def expand_scope(
             "Scope tier 2 dropped candidates beyond cap: %s",
             [(c.path, c.score, c.reason) for c in dep_dropped],
         )
-
-    # Tier 3: co-change neighbors — R6: collect globally, sort by count, then cap
-    co_candidates: list[ScopeCandidate] = []
-    for fid in base_fids:
-        neighbors = kb.get_co_change_neighbors(fid, min_count=2)
-        for cc in neighbors:
-            other_fid = cc.file_b_id if cc.file_a_id == fid else cc.file_a_id
-            info = _file_lookup(other_fid)
-            if info and info["id"] not in seen:
-                co_candidates.append(ScopeCandidate(
-                    info["id"], info["path"], info["language"],
-                    f"co-changed {cc.count}x with {fid}", cc.count,
-                ))
-
-    # R6: dedup by file_id (highest score wins), sort descending, then cap
-    co_ranked = _dedup_by_score(co_candidates)
-    co_kept = co_ranked[:max_co_changes]
-    co_dropped = co_ranked[max_co_changes:]
-    for c in co_kept:
-        _add(c.file_id, c.path, c.language, 3, c.reason)
-    if co_dropped:
-        logger.info(
-            "Scope tier 3 dropped candidates beyond cap: %s",
-            [(c.path, c.score, c.reason) for c in co_dropped],
-        )
-
     return list(seen.values())
 
 
@@ -233,7 +204,7 @@ def judge_scope(
 
 @register_stage("scope", description=(
     "Finds related files beyond those explicitly mentioned, using import "
-    "dependencies and co-change history, then judges "
+    "dependencies, then judges "
     "each file's relevance."
 ))
 class ScopeStage:
@@ -269,7 +240,6 @@ class ScopeStage:
         candidates = expand_scope(
             task, kb, context.repo_id, plan_file_ids,
             max_deps=resolve_retrieval_param(rp, "max_deps"),
-            max_co_changes=resolve_retrieval_param(rp, "max_co_changes"),
         )
 
         judged = judge_scope(candidates, task, llm, kb=kb)

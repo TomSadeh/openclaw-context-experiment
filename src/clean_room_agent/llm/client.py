@@ -23,6 +23,7 @@ OUTPUT_MARGIN_TOKENS = 256
 class ModelConfig:
     model: str
     base_url: str
+    max_tokens: int
     provider: str = "ollama"
     temperature: float = 0.0
     # max_tokens is the minimum reserved output budget.  Upstream budget
@@ -31,8 +32,14 @@ class ModelConfig:
     # At call time, the actual num_predict is computed dynamically:
     #   num_predict = context_window - input_tokens - OUTPUT_MARGIN_TOKENS
     # so the model always gets the full remaining space.
-    max_tokens: int = 4096
     context_window: int = 32768
+    # Phase 4: internal base model checkpoint version (e.g., "0.6b-4k-base-v1").
+    # Distinguishes fine-tune iterations and architecture (AR vs diffusion)
+    # beyond the provider's model tag. None means unversioned (pre-Phase 4).
+    model_version: str | None = None
+    # Phase 4: per-task LoRA adapter identifier (e.g., "scope-v1").
+    # None means base model without adapter.
+    adapter: str | None = None
 
     def __post_init__(self):
         if self.max_tokens >= self.context_window:

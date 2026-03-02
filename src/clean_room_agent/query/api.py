@@ -6,9 +6,7 @@ from typing import Callable, TypeVar
 
 from clean_room_agent.query.models import (
     AdapterInfo,
-    CoChange,
     Comment,
-    Commit,
     Dependency,
     Docstring,
     File,
@@ -34,8 +32,6 @@ _row_to_file = _make_row_converter(File)
 _row_to_symbol = _make_row_converter(Symbol)
 _row_to_docstring = _make_row_converter(Docstring)
 _row_to_dep = _make_row_converter(Dependency)
-_row_to_commit = _make_row_converter(Commit)
-_row_to_co_change = _make_row_converter(CoChange)
 _row_to_file_metadata = _make_row_converter(FileMetadata)
 _row_to_adapter_info = _make_row_converter(AdapterInfo)
 
@@ -246,16 +242,6 @@ class KnowledgeBase:
 
         return all_deps
 
-    # --- Co-change queries ---
-
-    def get_co_change_neighbors(self, file_id: int, min_count: int) -> list[CoChange]:
-        rows = self._conn.execute(
-            "SELECT * FROM co_changes "
-            "WHERE (file_a_id = ? OR file_b_id = ?) AND count >= ?",
-            (file_id, file_id, min_count),
-        ).fetchall()
-        return [_row_to_co_change(r) for r in rows]
-
     # --- Docstring / comment queries ---
 
     def get_docstrings_for_file(self, file_id: int) -> list[Docstring]:
@@ -271,17 +257,6 @@ class KnowledgeBase:
         ).fetchall()
         return [self._row_to_comment(r) for r in rows]
 
-    # --- Commit queries ---
-
-    def get_recent_commits_for_file(self, file_id: int, limit: int = 10) -> list[Commit]:
-        rows = self._conn.execute(
-            "SELECT c.* FROM commits c "
-            "JOIN file_commits fc ON c.id = fc.commit_id "
-            "WHERE fc.file_id = ? ORDER BY c.timestamp DESC LIMIT ?",
-            (file_id, limit),
-        ).fetchall()
-        return [_row_to_commit(r) for r in rows]
-
     # --- Composite queries ---
 
     def get_file_context(self, file_id: int) -> FileContext | None:
@@ -295,8 +270,6 @@ class KnowledgeBase:
             docstrings=self.get_docstrings_for_file(file_id),
             rationale_comments=self.get_rationale_comments(file_id),
             dependencies=self.get_dependencies(file_id, "imports"),
-            co_changes=self.get_co_change_neighbors(file_id, min_count=2),
-            recent_commits=self.get_recent_commits_for_file(file_id),
         )
 
     def get_repo_overview(self, repo_id: int) -> RepoOverview:

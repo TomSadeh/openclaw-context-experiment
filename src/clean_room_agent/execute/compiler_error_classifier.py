@@ -216,37 +216,6 @@ def _run_single_binary(
     return verdict_map[0]
 
 
-def _extract_primary_error_context(comp_error: str) -> str:
-    """Extract the first compiler-error block deterministically.
-
-    Uses structural boundaries (next line containing "error:") instead of
-    character slicing. This keeps context focused without post-assembly truncation.
-    """
-    lines = comp_error.splitlines()
-    if not lines:
-        return comp_error
-
-    start = 0
-    for idx, line in enumerate(lines):
-        lowered = line.lower()
-        if (
-            "error:" in lowered
-            or "undefined reference" in lowered
-            or "implicit declaration" in lowered
-        ):
-            start = idx
-            break
-
-    end = len(lines)
-    for idx in range(start + 1, len(lines)):
-        if "error:" in lines[idx].lower():
-            end = idx
-            break
-
-    excerpt = "\n".join(lines[start:end]).strip()
-    return excerpt or comp_error
-
-
 def _resolve_missing_include(
     comp_error: str,
     llm: LoggedLLMClient,
@@ -257,19 +226,18 @@ def _resolve_missing_include(
     Raises ValueError if LLM returns unparseable output.
     """
     system = SYSTEM_PROMPTS["error_which_include"]
-    filtered_error = _extract_primary_error_context(comp_error)
     budget_assert(
-        filtered_error, llm.config.context_window, llm.config.max_tokens,
+        comp_error, llm.config.context_window, llm.config.max_tokens,
         max_content_fraction=0.5, stage_name="error_which_include",
     )
 
     validate_prompt_budget(
-        filtered_error, system,
+        comp_error, system,
         llm.config.context_window, llm.config.max_tokens,
         "error_which_include",
     )
 
-    response = llm.complete(filtered_error, system=system)
+    response = llm.complete(comp_error, system=system)
     header = response.text.strip().strip('"').strip("'").strip("<>")
 
     if not header or " " in header:
@@ -306,10 +274,9 @@ def classify_compiler_error(
         )
         return det_result
 
-    # Budget-aware truncation for binary prompts (keep it small for 0.6B)
-    filtered_error = _extract_primary_error_context(comp_error)
+    # Fail-fast on oversize prompts; do not truncate compiler output.
     budget_assert(
-        filtered_error, llm.config.context_window, llm.config.max_tokens,
+        comp_error, llm.config.context_window, llm.config.max_tokens,
         max_content_fraction=0.3, stage_name="error_classify_binary",
     )
 
@@ -322,7 +289,7 @@ def classify_compiler_error(
 
     # Stage 2: Binary -- missing include?
     is_missing_include = _run_single_binary(
-        llm, "error_missing_include", task_context, filtered_error,
+        llm, "error_missing_include", task_context, comp_error,
         stage_name="error_classify_include",
     )
     if is_missing_include:
@@ -336,7 +303,7 @@ def classify_compiler_error(
 
     # Stage 3: Binary -- signature mismatch?
     is_sig_mismatch = _run_single_binary(
-        llm, "error_signature_mismatch", task_context, filtered_error,
+        llm, "error_signature_mismatch", task_context, comp_error,
         stage_name="error_classify_signature",
     )
     if is_sig_mismatch:
@@ -352,7 +319,7 @@ def classify_compiler_error(
 
     # Stage 4: Binary -- missing definition?
     is_missing_def = _run_single_binary(
-        llm, "error_missing_definition", task_context, filtered_error,
+        llm, "error_missing_definition", task_context, comp_error,
         stage_name="error_classify_definition",
     )
     if is_missing_def:

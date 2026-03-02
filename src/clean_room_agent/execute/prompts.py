@@ -410,6 +410,23 @@ SYSTEM_PROMPTS: dict[str, str] = {
         "- All edits must be in one response\n"
         "- If the file already has good documentation, output no edit blocks"
     ),
+    "documentation_c": (
+        "You are Jane, a documentation specialist for C code. Given a source file and its "
+        "task context, improve documentation comments without changing any code logic.\n\n"
+        "Output one or more edit blocks in this exact format:\n"
+        "<edit file=\"path/to/file.c\">\n"
+        "<search>\nexact text to find\n</search>\n"
+        "<replacement>\nnew text to replace it with\n</replacement>\n"
+        "</edit>\n\n"
+        "Rules:\n"
+        "- ONLY modify documentation comments; never change code, signatures, includes, macros, or typedefs\n"
+        "- Search text must match file content EXACTLY (including whitespace)\n"
+        "- Prefer Doxygen-style comments (/** ... */ or ///) for declarations\n"
+        "- Focus on intent, edge cases, ownership/lifetime semantics, and error behavior\n"
+        "- Keep edits minimal and declaration-adjacent\n"
+        "- All edits must be in one response\n"
+        "- If documentation is already sufficient, output no edit blocks"
+    ),
 }
 
 _PLAN_PASS_TYPES = frozenset({
@@ -687,14 +704,15 @@ def build_documentation_prompt(
     Raises:
         ValueError: If prompt exceeds budget.
     """
-    system = SYSTEM_PROMPTS["documentation"]
+    lang = language_from_extension(file_path) or "text"
+    system = SYSTEM_PROMPTS["documentation_c"] if lang == "c" else SYSTEM_PROMPTS["documentation"]
 
     parts = []
     if environment_brief:
         parts.append(f"{environment_brief}\n")
 
     parts.append(f"# File: {file_path}\n")
-    parts.append(f'<code lang="{language_from_extension(file_path) or "text"}">\n{file_content}\n</code>\n')
+    parts.append(f'<code lang="{lang}">\n{file_content}\n</code>\n')
     parts.append(f"\n# Task Context\nTask: {task_description}\nPart: {part_description}\n")
 
     user = "".join(parts)

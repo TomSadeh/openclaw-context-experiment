@@ -52,7 +52,7 @@ def require_testing_config(config: dict | None) -> dict:
     if not testing.get("test_command"):
         raise RuntimeError(
             "Missing or empty test_command in [testing] config. "
-            "Set test_command (e.g. 'pytest tests/') in .clean_room/config.toml"
+            "Set test_command (e.g. 'pytest tests/ --basetemp .pytest_tmp') in .clean_room/config.toml"
         )
     if testing.get("timeout") is None:
         raise RuntimeError(

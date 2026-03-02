@@ -77,14 +77,6 @@ def _classify_failure(text: str) -> str:
     return FAILURE_CATEGORY_UNKNOWN
 
 
-def _extract_primary_failure_excerpt(text: str) -> str:
-    """Extract the first non-empty paragraph from failure text."""
-    paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
-    if paragraphs:
-        return paragraphs[0]
-    return text
-
-
 def _extract_diff_for_target_files(cumulative_diff: str, target_files: set[str]) -> str:
     """Extract unified-diff blocks for target files.
 
@@ -150,14 +142,13 @@ def extract_failure_signals(
             continue
 
         if not sr.success and sr.error_info:
-            msg = _extract_primary_failure_excerpt(sr.error_info)
             budget_assert(
-                msg, context_window, max_tokens,
+                sr.error_info, context_window, max_tokens,
                 max_content_fraction=0.2, stage_name="failure_signal_extraction",
             )
             category = _classify_failure(sr.error_info)
             signals.append(FailureSignal(
-                category=category, message=msg, source="error_info",
+                category=category, message=sr.error_info, source="error_info",
             ))
         elif not sr.success and sr.error_info is None:
             signals.append(FailureSignal(

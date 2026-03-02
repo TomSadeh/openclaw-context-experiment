@@ -816,7 +816,28 @@ def _load_author_attempt_and_validation(raw_conn, target_task_id: str) -> dict:
         raise RuntimeError(f"No validation_results for attempt_id={row['attempt_id']}")
     tests: list[str] = []
     if vr["failing_tests"]:
-        tests = [s.strip() for s in vr["failing_tests"].split(",") if s.strip()]
+        try:
+            parsed = json.loads(vr["failing_tests"])
+        except json.JSONDecodeError as e:
+            raise RuntimeError(
+                "validation_results.failing_tests must be a JSON array string "
+                f"(attempt_id={row['attempt_id']})"
+            ) from e
+        if not isinstance(parsed, list):
+            raise RuntimeError(
+                "validation_results.failing_tests must decode to a JSON array "
+                f"(attempt_id={row['attempt_id']})"
+            )
+        tests = []
+        for item in parsed:
+            if not isinstance(item, str):
+                raise RuntimeError(
+                    "validation_results.failing_tests entries must be strings "
+                    f"(attempt_id={row['attempt_id']})"
+                )
+            stripped = item.strip()
+            if stripped:
+                tests.append(stripped)
     return {
         "raw_response": row["raw_response"],
         "success": bool(vr["success"]),

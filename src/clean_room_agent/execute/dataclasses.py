@@ -245,7 +245,7 @@ class PlanAdjustment(_SerializableMixin):
 class FailureSignal(_SerializableMixin):
     """A single categorized failure extracted from a StepResult."""
     category: str     # "compile_error", "test_failure", "patch_failure", "unknown"
-    message: str      # the raw failure text (budget-truncated if necessary)
+    message: str      # the raw failure text
     source: str       # "error_info" or "step_failed"
 
     _REQUIRED = ("category", "message", "source")
@@ -439,6 +439,34 @@ class ValidationResult(_SerializableMixin):
     _REQUIRED = ("success",)
 
 
+@dataclass
+class NoteEntry(_SerializableMixin):
+    """Structured note captured during orchestrator execution."""
+    category: str
+    module: str
+    title: str
+    content: str
+    related_files: list[str] = field(default_factory=list)
+    timestamp: str = ""
+
+    _REQUIRED = ("category", "module", "title", "content")
+    _NON_EMPTY = ("category", "module", "title", "content")
+    _VALIDATE_LISTS = ("related_files",)
+
+
+@dataclass
+class WorkingDocResult(_SerializableMixin):
+    """Result metadata for deterministic working-doc assembly."""
+    task_id: str
+    status: str
+    note_count: int
+    output_path: str
+    categories: dict[str, int] = field(default_factory=dict)
+
+    _REQUIRED = ("task_id", "status", "note_count", "output_path")
+    _NON_EMPTY = ("task_id", "output_path")
+
+
 # -- Orchestrator data structures --
 
 @dataclass
@@ -480,6 +508,8 @@ class OrchestratorResult(_SerializableMixin):
     steps_completed: int = 0
     cumulative_diff: str = ""
     pass_results: list[PassResult] = field(default_factory=list)
+    working_doc_path: str | None = None
+    report_id: int | None = None
 
     _REQUIRED = ("task_id", "status")
     _NESTED = {"pass_results": PassResult}

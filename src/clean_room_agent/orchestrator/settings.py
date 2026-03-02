@@ -61,6 +61,26 @@ def use_decomposed_error_classification(config: dict) -> bool:
     return bool(value)
 
 
+def working_doc_enabled(config: dict) -> bool:
+    """Check if deterministic working-doc assembly is enabled. Default True."""
+    orch = config.get("orchestrator", {})
+    value = orch.get("working_doc")
+    if value is None:
+        logger.debug("working_doc not in config, defaulting to True")
+        return True
+    return bool(value)
+
+
+def report_on_completion_enabled(config: dict) -> bool:
+    """Check if post-run report generation is enabled. Default False."""
+    orch = config.get("orchestrator", {})
+    value = orch.get("report_on_completion")
+    if value is None:
+        logger.debug("report_on_completion not in config, defaulting to False")
+        return False
+    return bool(value)
+
+
 def resolve_budget(config: dict, role: str) -> BudgetConfig:
     """Resolve budget for a given model role. Hard error if missing."""
     models_config = require_models_config(config)

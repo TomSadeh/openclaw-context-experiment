@@ -49,6 +49,8 @@ def complete_stage(
         system_prompt=call["system"],
         thinking=call.get("thinking"),
         sub_stage=call.get("sub_stage"),
+        model_version=llm.config.model_version,
+        adapter=llm.config.adapter,
     )
     raw_conn.commit()
     return call["response"]

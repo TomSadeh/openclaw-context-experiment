@@ -53,6 +53,8 @@ _CHAPTER_TITLES: dict[str, str] = {
     "8": "The UNIX System Interface",
 }
 
+_MIN_PREFACE_LINE_INDEX = 50
+
 
 def parse_knr2(text: str) -> list[RefSection]:
     """Parse K&R 2nd edition text into structured sections.
@@ -87,9 +89,12 @@ def parse_knr2(text: str) -> list[RefSection]:
 def _find_body_start(lines: list[str]) -> int:
     """Find where the body text starts (after TOC, at Preface)."""
     for i, line in enumerate(lines):
-        if _PREFACE_RE.match(line.lstrip("\x0c").strip()) and i > 50:
+        if _PREFACE_RE.match(line.lstrip("\x0c").strip()) and i > _MIN_PREFACE_LINE_INDEX:
             return i
-    return 350
+    raise RuntimeError(
+        "Could not find Preface marker after TOC in knr2 text; "
+        "cannot determine body start without a verified heading."
+    )
 
 
 def _find_headings(

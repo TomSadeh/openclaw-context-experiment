@@ -100,6 +100,8 @@ def run_plan(
                             system_prompt=call["system"],
                             thinking=call.get("thinking"),
                             sub_stage=call.get("sub_stage"),
+                            model_version=reasoning_config.model_version,
+                            adapter=reasoning_config.adapter,
                         )
                     raw_conn.commit()
                 finally:

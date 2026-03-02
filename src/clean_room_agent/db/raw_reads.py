@@ -37,8 +37,11 @@ class ReportReviewRecord:
     task_id: str
     citations_checked: int
     citations_verified: int
-    citation_details_json: str
-    omissions: str
+    citation_reviews_json: str
+    omissions_json: str
+    replication_json: str
+    methodology_review: str
+    synthesis_json: str
     recommendation: str | None
     score: float | None
     raw_review: str
@@ -99,7 +102,8 @@ def get_report_review_by_id(conn: sqlite3.Connection, review_id: int) -> ReportR
     row = conn.execute(
         """
         SELECT id, report_id, task_id, citations_checked, citations_verified,
-               citation_details_json, omissions, recommendation, score, raw_review, created_at
+               citation_reviews_json, omissions_json, replication_json, methodology_review,
+               synthesis_json, recommendation, score, raw_review, created_at
         FROM report_reviews
         WHERE id = ?
         """,
@@ -113,11 +117,13 @@ def get_report_review_by_id(conn: sqlite3.Connection, review_id: int) -> ReportR
         task_id=row["task_id"],
         citations_checked=row["citations_checked"],
         citations_verified=row["citations_verified"],
-        citation_details_json=row["citation_details_json"],
-        omissions=row["omissions"],
+        citation_reviews_json=row["citation_reviews_json"],
+        omissions_json=row["omissions_json"],
+        replication_json=row["replication_json"],
+        methodology_review=row["methodology_review"],
+        synthesis_json=row["synthesis_json"],
         recommendation=row["recommendation"],
         score=row["score"],
         raw_review=row["raw_review"],
         created_at=row["created_at"],
     )
-

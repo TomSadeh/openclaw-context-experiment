@@ -17,10 +17,12 @@ logger = logging.getLogger(__name__)
 
 # Cap cumulative diff at ~12,500 tokens (4 chars/token).  Oldest entries are
 # no longer truncated; overflow is a hard error so upstream scope must be fixed.
-MAX_CUMULATIVE_DIFF_CHARS = 50_000
+DEFAULT_MAX_CUMULATIVE_DIFF_CHARS = 50_000
+# Back-compat export used by tests/internal imports.
+MAX_CUMULATIVE_DIFF_CHARS = DEFAULT_MAX_CUMULATIVE_DIFF_CHARS
 
 
-def cap_cumulative_diff(diff: str, *, max_chars: int = MAX_CUMULATIVE_DIFF_CHARS) -> str:
+def cap_cumulative_diff(diff: str, *, max_chars: int) -> str:
     """Validate cumulative diff size (fail-fast, no truncation)."""
     from clean_room_agent.orchestrator.git_ops import truncate_diff
 

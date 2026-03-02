@@ -11,7 +11,7 @@ from clean_room_agent.db.connection import get_connection
 from clean_room_agent.db import queries, raw_queries
 from clean_room_agent.db.raw_queries import insert_audit_event
 from clean_room_agent.extractors.dependencies import resolve_dependencies
-from clean_room_agent.extractors.git_extractor import extract_git_history, get_remote_url
+from clean_room_agent.extractors.git_utils import get_remote_url
 from clean_room_agent.indexer.file_scanner import scan_repo
 from clean_room_agent.indexer.library_scanner import _DEFAULT_LIBRARY_MAX_FILE_SIZE
 from clean_room_agent.constants import language_from_extension
@@ -193,50 +193,6 @@ def _resolve_deps_and_refs(
     conn.commit()
 
 
-def _index_git_history(
-    conn: sqlite3.Connection,
-    repo_id: int,
-    repo_path: Path,
-    file_id_map: dict[str, int],
-    remote_url: str | None,
-    indexer_config: dict,
-) -> None:
-    """Extract and store git history (commits, co-changes)."""
-    file_index = set(file_id_map.keys())
-    git_kwargs: dict = {}
-    if "max_commits" in indexer_config:
-        git_kwargs["max_commits"] = indexer_config["max_commits"]
-    if "co_change_max_files" in indexer_config:
-        git_kwargs["co_change_max_files"] = indexer_config["co_change_max_files"]
-    if "co_change_min_count" in indexer_config:
-        git_kwargs["co_change_min_count"] = indexer_config["co_change_min_count"]
-    git_history = extract_git_history(repo_path, file_index, remote_url=remote_url, **git_kwargs)
-
-    if git_history:
-        for commit in git_history.commits:
-            # Only insert commits that touch at least one indexed file (T23).
-            # Commits touching only excluded files would create orphan rows.
-            tracked_files = [fp for fp in commit.changed_files if fp in file_id_map]
-            if not tracked_files:
-                continue
-            commit_id = queries.insert_commit(
-                conn, repo_id, commit.hash, commit.timestamp,
-                commit.author, commit.message, commit.files_changed,
-                commit.insertions, commit.deletions,
-            )
-            for fp in tracked_files:
-                queries.insert_file_commit(conn, file_id_map[fp], commit_id)
-
-        for (fa, fb), count in git_history.co_change_counts.items():
-            fa_id = file_id_map.get(fa)
-            fb_id = file_id_map.get(fb)
-            if fa_id and fb_id:
-                queries.upsert_co_change(
-                    conn, fa_id, fb_id, count=count,
-                )
-    conn.commit()
-
-
 def index_repository(
     repo_path: Path,
     indexer_config: dict | None = None,
@@ -252,8 +208,7 @@ def index_repository(
     6. Upsert files
     7. Parse new/changed files
     8. Resolve dependencies
-    9. Extract git history
-    10. Log to raw DB
+    9. Log to raw DB
     """
     start = time.monotonic()
     repo_path = repo_path.resolve()
@@ -396,11 +351,6 @@ def _do_index(
         new_paths | changed_paths, scanned_map, repo_path,
     )
 
-    # Extract and store git history
-    _index_git_history(
-        curated_conn, repo_id, repo_path, file_id_map, remote_url, ic,
-    )
-
     elapsed_ms = int((time.monotonic() - start) * 1000)
 
     # T17: Curated is committed first here because indexing data IS the curated DB —
@@ -447,8 +397,8 @@ def index_libraries(
     """Index library/dependency source files into the curated DB.
 
     Uses the same repo_id as the project (files differentiated by file_source='library').
-    Parses symbols, signatures, docstrings. Skips git history, co-changes, inline
-    comments, symbol_references (not useful for libraries).
+    Parses symbols, signatures, docstrings. Skips inline comments and
+    symbol_references (not useful for libraries).
     Incremental via content_hash comparison.
     """
     from clean_room_agent.indexer.library_scanner import (
