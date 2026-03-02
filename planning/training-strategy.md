@@ -593,7 +593,7 @@ This inverts the old priority where planning was Tier 1. Planning is no longer a
 
 | Priority | What | Why first |
 |----------|------|-----------|
-| 1a | Base model fine-tunes (0.6B at 4K, 1.7B at 32K) | All LoRAs stack on top. Coding style + context reduction + IN2. Two runs. Outsource if needed. |
+| 1a | Base model fine-tunes (0.8B at 4K, 2B at 32K) | All LoRAs stack on top. Context compression + C coding style + IN2 + fail-fast. Two runs. **Now pre-deployment**: trained on Layer 0 pipeline activity (~15K-25K real pairs + synthetic IN2) on the dev PC, then shipped to the air-gapped machine. See `protocols/design_records/seed_model_finetuning.md`. |
 | 1b | Plan validation harness infrastructure | Everything downstream depends on this: auto-venv, commit filtering, pipeline integration. Engineering time, no GPU time. |
 | 1c | Binary judgment adapters (A1-A9) | Simplest tasks, most data, fastest to train. Validate 0.6B viability early. If 0.6B fails binary judgment, the two-tier cascade collapses — discover this in week 1, not week 5. Ground truth from synthetic pipeline runs is sufficient — no teacher API calls needed. |
 

@@ -224,13 +224,13 @@ def run_run(
             click.echo("Working doc: MISSING")
 
         report_source = "generated"
-        try:
-            if result.report_id is not None:
-                report_content = _load_existing_report(repo, result.report_id, result.task_id)
-                _log_report_reuse(repo, result.task_id, result.report_id)
-                report_id = result.report_id
-                report_source = "reused"
-            else:
+        if result.report_id is not None:
+            report_content = _load_existing_report(repo, result.report_id, result.task_id)
+            _log_report_reuse(repo, result.task_id, result.report_id)
+            report_id = result.report_id
+            report_source = "reused"
+        else:
+            try:
                 report_result = generate_report(
                     repo_path=repo,
                     target_task_id=result.task_id,
@@ -240,16 +240,16 @@ def run_run(
                 report_content = report_result.content
                 report_id = report_result.report_id
                 report_source = "generated"
-        except Exception as e:
-            report_source = "fallback"
-            report_content = _build_failure_paper(
-                task=task,
-                task_id=result.task_id,
-                status=result.status,
-                reason=str(e),
-            )
-            _log_report_fallback(repo, result.task_id, str(e))
-            report_id = _persist_fallback_report(repo, result.task_id, report_content)
+            except Exception as e:
+                report_source = "fallback"
+                report_content = _build_failure_paper(
+                    task=task,
+                    task_id=result.task_id,
+                    status=result.status,
+                    reason=str(e),
+                )
+                _log_report_fallback(repo, result.task_id, str(e))
+                report_id = _persist_fallback_report(repo, result.task_id, report_content)
 
         report_path = repo / ".clean_room" / _REPORTS_DIRNAME / result.task_id / _REPORT_FILENAME
         report_path.parent.mkdir(parents=True, exist_ok=True)

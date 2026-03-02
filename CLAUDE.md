@@ -144,4 +144,4 @@ Phase 3 complete (code agent with plan + implement modes, decomposed planning, r
 3. ~~Build the code agent with plan + implement modes (Phase 3)~~ -- DONE (MVP boundary)
 4. Build the self-improvement loop (Phase 4) -- post-MVP
 
-Phase 4's bootstrapping path (synthetic training data from external repos plus open cold-start datasets like OpenCodeInstruct and CommitPackFT) depends only on Phase 1 -- LoRA training can begin before Phases 2-3 are built. The self-improvement path within Phase 4 requires Phase 3 logged data.
+Pre-deployment: run Layer 0 (47 C infrastructure tasks) on the dev PC with raw base models. Use logged pipeline activity (~15K-25K real training pairs from failures and retries) to full-fine-tune base models for context compression (262K→32K/4K), C coding style, and positional robustness (IN2). Ship fine-tuned models to the air-gapped machine without Layer 0 code or training data -- Jane recreates Layer 0 from scratch as a capability test. Per-task LoRA training (Phase 4) begins post-deployment on recreation data.

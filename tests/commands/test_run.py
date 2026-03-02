@@ -153,7 +153,7 @@ def test_run_uses_fallback_paper_when_solve_fails(monkeypatch, tmp_path):
     assert manifest["report_id"] == 301
 
 
-def test_run_handles_report_task_id_mismatch_with_fallback(monkeypatch, tmp_path):
+def test_run_fails_on_report_task_id_mismatch(monkeypatch, tmp_path):
     _write_min_config(tmp_path)
     wd_path = _ensure_working_doc(tmp_path, "TASK-4")
 
@@ -170,12 +170,11 @@ def test_run_handles_report_task_id_mismatch_with_fallback(monkeypatch, tmp_path
         "clean_room_agent.commands.run._load_existing_report",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("Report task_id mismatch")),
     )
-    monkeypatch.setattr("clean_room_agent.commands.run._persist_fallback_report", lambda *a, **k: 401)
-
     runner = CliRunner()
     result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path)])
-    assert result.exit_code == 0
-    assert "report source: fallback" in result.output.lower()
+    assert result.exit_code != 0
+    assert isinstance(result.exception, RuntimeError)
+    assert "report task_id mismatch" in str(result.exception).lower()
 
 
 def test_run_falls_back_when_report_generation_fails(monkeypatch, tmp_path):
