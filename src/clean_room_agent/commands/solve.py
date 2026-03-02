@@ -3,6 +3,8 @@
 import uuid
 from pathlib import Path
 
+import click
+
 from clean_room_agent.commands import (
     configure_logging,
     finalize_trace,
