@@ -140,14 +140,17 @@ def test_run_uses_fallback_paper_when_solve_fails(monkeypatch, tmp_path):
         "clean_room_agent.commands.run.generate_report",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("no context package")),
     )
+    monkeypatch.setattr("clean_room_agent.commands.run._persist_fallback_report", lambda *a, **k: 301)
 
     runner = CliRunner()
     result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path)])
     assert result.exit_code == 0
     paper = (tmp_path / ".clean_room" / "reports" / "TASK-3" / "paper.md").read_text(encoding="utf-8")
     assert "fallback paper" in paper.lower()
+    assert "Report ID: 301" in result.output
     manifest = json.loads((tmp_path / ".clean_room" / "reports" / "TASK-3" / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["report_source"] == "fallback"
+    assert manifest["report_id"] == 301
 
 
 def test_run_handles_report_task_id_mismatch_with_fallback(monkeypatch, tmp_path):
@@ -167,6 +170,7 @@ def test_run_handles_report_task_id_mismatch_with_fallback(monkeypatch, tmp_path
         "clean_room_agent.commands.run._load_existing_report",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("Report task_id mismatch")),
     )
+    monkeypatch.setattr("clean_room_agent.commands.run._persist_fallback_report", lambda *a, **k: 401)
 
     runner = CliRunner()
     result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path)])
@@ -191,11 +195,13 @@ def test_run_falls_back_when_report_generation_fails(monkeypatch, tmp_path):
         "clean_room_agent.commands.run.generate_report",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
     )
+    monkeypatch.setattr("clean_room_agent.commands.run._persist_fallback_report", lambda *a, **k: 601)
 
     runner = CliRunner()
     result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path)])
     assert result.exit_code == 0
     assert "report source: fallback" in result.output.lower()
+    assert "report id: 601" in result.output.lower()
 
 
 def test_run_updates_trace_task_id(monkeypatch, tmp_path):
