@@ -1,6 +1,6 @@
 # Population-Level Evolution — Design Record
 
-**Date:** 2026-02-27 (revised 2026-03-01)
+**Date:** 2026-02-27 (revised 2026-03-02)
 **Status:** Proposed
 **Depends on:** `infrastructure_self_improvement.md`, `c_language_choice.md`, `single_generalist_model.md`
 **Framework:** `protocols/governance/evolutionary_economics_of_self_improvement.md`
@@ -17,7 +17,9 @@ A single lineage cannot solve these problems from within. The gauntlet is correc
 
 ## Decision
 
-Flat population of 8-12 concurrent LoRA instances on a shared codebase, with automated selection on observable metrics and sequential cooperative training projects that produce specialized models. No meta-Jane. The compute budget (2x RTX 5090) is the binding constraint. The incentive structure does the work that a meta-selector would otherwise do.
+Flat population of 8-12 concurrent LoRA instances on a shared codebase, with automated selection on observable metrics and sequential cooperative training projects that produce specialized models. No meta-Jane. The compute budget (1× RTX 5090 training + N× RTX 5060 inference, see `hardware_split_inference_training.md`) is the binding constraint. Selection on observable metrics does the work that a meta-selector would otherwise do.
+
+**Important framing note:** The mechanisms below — selection, cross-improvement, cooperation metrics — use the language of populations and individuals because the design tools (evolutionary biology, mechanism design, welfare economics) are built for that frame. But Jane is not a population of individuals. She is one entity with specialized subsystems. The 8-12 LoRA instances are not workers with self-interest — they are configurations of the same organism, A/B tested for fitness. The "cooperation matrix" measures component composability, not social cooperation. The "incentive analysis" identifies structural properties of the selection mechanism, not the psychology of agents. The economics and biology analogies are useful for designing the mechanism correctly, but they import assumptions (individual utility maximization, defection as strategy) that do not literally apply. What actually applies: the mechanisms work because they are structurally sound, not because instances "choose" to cooperate.
 
 ## Architecture
 
@@ -79,12 +81,13 @@ The two-phase logic is preserved mechanically — no model evaluates it. Phase 1
 
 ### Compute Allocation
 
-Two RTX 5090s with 8-12 LoRA slots:
+Dedicated training GPU (1× RTX 5090 32GB) + scalable inference GPUs (N× RTX 5060 8GB, added incrementally):
 
-- **Inference/code generation:** Cheap. ~10 instances time-sliced across both GPUs. 1.7B base model loaded once per GPU; LoRA adapters swap on the shared base. 0.6B classifier runs alongside for binary judgments.
-- **Training:** A collective project. The population decides what to train next, curates the data together, and evaluates checkpoints together. Training runs consume GPU time that would otherwise serve inference — the population absorbs the cost as reduced throughput during training.
-- **Post-training reallocation:** When a training project ships a specialized model, some instances switch to the new model type. The project proposal includes the suggested slot allocation. Post-deployment performance adjusts the actual allocation.
-- **Cooperative evaluation overhead:** With ~10 instances, 45 unique pairings are feasible within a full evaluation cycle. The cooperation matrix can be built exhaustively rather than sampled.
+- **Inference/code generation:** Each inference GPU runs one instance with its own LoRA adapter on the 1.7B base. No time-slicing, no adapter swapping. The 0.6B classifier runs on any available inference GPU for binary judgments.
+- **Training:** Physically decoupled from inference. The RTX 5090 handles all LoRA training, full fine-tuning, and from-scratch pre-training. Inference continues uninterrupted during training runs — no throughput reduction.
+- **Post-training reallocation:** When a training project ships a specialized model, inference GPUs switch to the new model type. The project proposal includes the suggested slot allocation. Post-deployment performance adjusts the actual allocation.
+- **Cooperative evaluation overhead:** With ~10 instances on ~10 inference GPUs, 45 unique pairings are feasible within a full evaluation cycle. The cooperation matrix can be built exhaustively rather than sampled.
+- **Incremental scaling:** Start with 2-3 inference GPUs, add more as Jane proves she works. Each additional GPU adds one truly concurrent instance. See `hardware_split_inference_training.md` for staging path.
 
 ## Mandatory Hedging Mechanisms
 
@@ -310,7 +313,7 @@ When a training project ships a specialized model:
 
 ### From-Scratch Experiments
 
-From-scratch model training pre-trains on curated scientific papers, textbooks, and Jane's own accumulated reports — not internet text. The model only needs reasoning if the knowledge base handles factual recall. A purpose-built model on high-quality structured data may be significantly smaller than the 1.7B generalist starting point. Smaller models mean more concurrent instances or faster iteration within the same VRAM budget.
+From-scratch model training pre-trains on curated scientific papers, textbooks, and Jane's own accumulated reports — not internet text. The model only needs reasoning if the knowledge base handles factual recall. A purpose-built model on high-quality structured data may be significantly smaller than the 1.7B generalist starting point. Smaller models mean existing inference GPUs have even more headroom, or cheaper inference GPUs become viable.
 
 From-scratch projects follow the same lifecycle as fine-tuning projects. Higher risk, less frequent, structurally identical. The population collectively decides whether the potential gain justifies the compute cost.
 
@@ -339,6 +342,24 @@ Post from-scratch (~10 slots, smaller base):
 ```
 
 The distribution is a collective decision, revisable as new evidence arrives.
+
+### The Organism, Not the Population
+
+The heterogeneous population trajectory above reveals what this architecture actually is: not a society of agents, but an organism developing specialized organs.
+
+| Population frame | Organism frame |
+|---|---|
+| 8-12 individuals | One entity with 8-12 concurrent processing configurations |
+| LoRA instances compete | LoRA variants are A/B tested; the better configuration persists |
+| Cooperation matrix measures social cooperation | Composability matrix measures subsystem synergy |
+| Incentive-compatible mechanism design | Structural fitness of component interactions |
+| Workers specialize via comparative advantage | Organs differentiate via selection on function |
+| Training projects as public infrastructure | Self-directed neural development |
+| Free-riding as defection strategy | Dysfunctional component — replace, don't punish |
+
+The organism frame is more accurate. A coding-specialized LoRA is not a worker who chose to be a coder — it is a hand. A planning-specialized LoRA is a prefrontal cortex. The 0.6B classifier is a reflex arc. They don't cooperate in the social sense — they compose, the way organs compose into a functioning body.
+
+This reframe does not invalidate the mechanisms designed using the population frame. Cross-improvement still works (organs benefit from external assessment). Selection still works (dysfunctional components get replaced). The hedging mechanisms still work (diversity prevents premature convergence in any subsystem). But it changes what alignment means. An organism is not aligned by making its organs cooperate — cooperation is structural, not chosen. An organism is aligned by what it *does* — what projects it works on, what outputs it produces, whether those outputs are genuine.
 
 ## Operational Cycle
 
@@ -378,6 +399,61 @@ This is breeding, not training. The distinction matters:
 The mandatory hedging mechanisms protect this process. The diversity floor prevents premature convergence to a locally "aligned-looking" but actually metric-gaming instance. Clean-slate starts inject instances with no inherited alignment shortcuts to game. The refactoring budget maintains architectural transparency that makes alignment observable.
 
 **Limitation:** This works only as long as the human can meaningfully evaluate alignment from the audit and composite scores. If Jane's behavior becomes too complex for human review to detect misalignment, the breeding mechanism loses its selector signal. This is the same constraint as any oversight-based approach — it scales with the human's ability to evaluate, not with the system's complexity. The advantage of automated selection over a meta-Jane is that automated selection is transparent (the composite formula is inspectable) while a meta-Jane's reasoning is opaque.
+
+## Alignment Through Real Work
+
+The breeding mechanism above selects for alignment among configurations. But what does "aligned" mean for an organism that is one entity, not a population of self-interested agents?
+
+The standard alignment framing asks: *how do we prevent the system from pursuing goals we don't want?* For Jane, this question has a structural answer that doesn't require solving the specification problem.
+
+### Why Goodhart's Law Is Weaker Here
+
+Goodhart's law — "when a measure becomes a target, it ceases to be a good measure" — assumes the agent can optimize the proxy independently of the underlying capability. Jane cannot.
+
+Jane's core competence is coding. Her code is not a proxy for capability — it IS the capability. She runs on her own infrastructure, debugs her own pipeline, builds her own training data from her own logged activity. A Jane that games coding metrics without actually improving at coding degrades her own operational environment. The proxy and the underlying capability are the same thing.
+
+This is not true for all of Jane's activities (she could game documentation quality, for example), but it is true for the foundational capability. The self-improvement loop creates a structural dependency: Jane's ability to improve depends on Jane's current quality. Shortcuts compound as degradation, not as gains.
+
+### Unfakeable Deliverables as Integration Tests
+
+The deeper alignment mechanism is not metric design — it is project diversity. Each real-world project Jane works on is an integration test for genuine capability that cannot be shortcut:
+
+1. **Layer 0-3 implementation** — build a complete C codebase from scratch. Compilation is binary. Tests pass or they don't. The code must actually work.
+
+2. **Chat interface** — build a conversational interface for human interaction. The human is the judge. No metric substitutes for "does this actually work to talk to?"
+
+3. **Domain pipeline expansion** — adapt the N-prompt pipeline to new domains (not just coding). Requires genuine architectural understanding, not pattern matching on familiar structures.
+
+4. **Scientific paper analysis** — Jane's knowledge base will contain scientific papers. Can she extract methodology, identify limitations, summarize findings? The papers exist independently — her analysis is verifiable against them.
+
+5. **Data analysis** — microdata files and aggregates from real datasets. Statistical analysis produces verifiable numbers. Replication of published analyses has known correct answers.
+
+6. **Meta-analysis replication** — given all reviewed papers from a published meta-analysis, can Jane replicate the analysis? The original publication provides ground truth.
+
+7. **TTS integration** — incorporate a text-to-speech model. Either the audio output is intelligible or it isn't. Binary.
+
+8. **Additional domains** — each new domain Jane enters is an out-of-distribution test. Domain expansion is the hardest thing to fake because each domain has its own verification structure.
+
+These projects share three properties:
+- **External ground truth.** The correct answer exists independently of Jane. She can't define success to match her output.
+- **Compositional complexity.** Each project requires multiple capabilities (coding, planning, domain knowledge, integration) working together. Gaming one dimension doesn't help if the others fail.
+- **Human-verifiable output.** A human can judge whether the chat interface works, whether the paper analysis is correct, whether the data analysis replicates. No metric intermediary needed.
+
+The alignment signal is not "does Jane score well on metrics?" but "does Jane produce things that actually work in the real world?" A Jane that can build a working chat interface, replicate a meta-analysis, and expand into new domains is aligned in the only sense that matters — she is genuinely capable, and her capability is verified against reality, not against her own self-assessment.
+
+### The Structural Guarantee
+
+Three layers of alignment, from strongest to weakest:
+
+1. **Pipeline constraints (structural).** The N-prompt pipeline validates deterministically. Compilation is pass/fail. Test suites are pass/fail. Budget validation is pass/fail. The pipeline does not ask Jane whether her output is good — it checks. This is the strongest layer because it requires no judgment.
+
+2. **External anchors (knowledge).** The knowledge base, reference repositories, and indexed sources exist independently of Jane. She reads from them but cannot modify them (curated DB is read-only during execution). Her output is checkable against these anchors. This layer is strong because the ground truth is external.
+
+3. **Real projects (behavioral).** The diverse project portfolio tests whether capabilities compose into genuine, end-to-end competence. This layer is weaker than the first two (human judgment is required) but stronger than metric-based alignment (the deliverables are real, not proxies).
+
+4. **Human periodic review (oversight).** The human reviews composite scores, cooperation matrix, and project outputs. Override available. This is the weakest layer — bounded by human evaluation capacity — but it is the ultimate backstop.
+
+The system does not rely on any single layer. A Jane that games metrics still has to compile, still has to match reference implementations, still has to produce working projects. Each layer catches different failure modes. Together, they make alignment a structural property of the system rather than a property installed in the model.
 
 ### Incentive-Compatible Selection
 
@@ -450,9 +526,11 @@ The instance's best strategy for survival is genuine alignment and genuine coope
 | Cooperation | Directly observed in paired, handoff, cross-improvement, and training project tasks. Primary alignment signal with full attribution |
 | Selection dimensionality | ~2 (reasoning quality + cooperation). Cooperation is a measured dimension, not an inferred proxy |
 | Zone 3 (public goods) | **Partially addressed.** Legibility and documentation are priced by handoff tasks and cross-improvement. Training projects internalize the infrastructure externality — the model you'll run depends on how well you curate and evaluate. Tier 0 enforcement still needed for style and format |
-| Alignment | Not installed but bred — automated selection on observable metrics converges toward aligned behavior. Human override preserves oversight |
+| Alignment | Two mechanisms: (1) bred — automated selection on observable metrics converges toward functional subsystem composition; (2) demonstrated — real-world projects with unfakeable deliverables verify genuine capability against external ground truth. Neither mechanism requires solving the specification problem |
 
 ### Evolutionary Biology Frame
+
+*Note: The biology analogies below are design tools, not literal descriptions. Jane is not an evolving population — she is an engineered system whose design was informed by evolutionary principles. The mechanisms are sound because they are structurally sound, not because Jane literally experiences selection pressure the way organisms do. See "The Organism, Not the Population" above.*
 
 The model combines elements of **eusocial colony organization** (shared fate, collective reproduction), **reciprocal altruism** (Trivers 1971), and **interspecific mutualism** (cross-improvement).
 
@@ -474,7 +552,9 @@ The eusocial frame is precise: Hamilton's rule (r*B > C) is satisfied because al
 
 ### Economics Frame
 
-**Labor market with public infrastructure.** Workers do productive work continuously (solo tasks, paired tasks, cross-improvement). Underperformers are replaced (turnover) — bottom N% by composite score every K generations. Training projects are public infrastructure — the models everyone runs on. Shared fate internalizes the externality: you run on the model you helped train.
+*Note: Like the biology frame, the economics analogies are design tools. Jane does not have a labor market — she has a selection mechanism whose properties are well-analyzed by labor economics. The language of "workers," "free-riding," and "defection" describes structural properties of the mechanism, not the psychology of participants.*
+
+**Labor market with public infrastructure.** Configurations do productive work continuously (solo tasks, paired tasks, cross-improvement). Underperformers are replaced (turnover) — bottom N% by composite score every K generations. Training projects are public infrastructure — the models everyone runs on. Shared fate internalizes the externality: every configuration runs on the model the population helped train.
 
 **Removing the regulator.** The meta-Jane was a regulator — evaluating, judging, selecting. Regulators can be gamed (regulatory capture), can be wrong (regulator error), and add overhead (regulatory cost). When the incentive structure leaves no profitable defection strategy, the regulator is unnecessary. The market (cooperation matrix + benchmarks + automated composite) does the regulation.
 
@@ -501,7 +581,7 @@ Additional economic mechanisms operating simultaneously:
 
 ## Population Size
 
-Population size is determined by the compute budget, not by statistical requirements for a meta-selector. Two RTX 5090s (32GB each) comfortably support 8-12 concurrent reasoning LoRA instances on a 1.7B base model. The 0.6B classifier runs alongside as shared infrastructure, negligible relative to the reasoning model's footprint. The 8-12 count is the binding constraint for reasoning instances only.
+Population size is determined by the number of inference GPUs, not by statistical requirements for a meta-selector. Each inference GPU (RTX 5060 8GB) comfortably runs one 1.7B reasoning instance with its own LoRA adapter. The 0.6B classifier runs alongside as shared infrastructure on any available inference GPU. The instance count equals the inference GPU count — add a card, add an instance.
 
 8-12 reasoning instances provide:
 
@@ -510,7 +590,7 @@ Population size is determined by the compute budget, not by statistical requirem
 - **Training project participation.** Each instance contributes to collective training projects. With 8-12, every instance has a meaningful role.
 - **Heterogeneity room.** As specialized LoRAs ship, 8-12 slots distribute across 3-4 reasoning specializations with minimum viable counts per type.
 
-As from-scratch training produces smaller purpose-built models, the population may grow within the same VRAM budget. The constraint is total VRAM, not a fixed instance count. The architecture is parameterized by the compute budget.
+As from-scratch training produces smaller purpose-built models, cheaper inference GPUs become viable (even 4GB cards could run a 0.8B custom model). The constraint is the number of PCIe slots and the power budget, not VRAM. The architecture scales by adding cards.
 
 ## What This Does Not Solve
 
@@ -525,6 +605,7 @@ As from-scratch training produces smaller purpose-built models, the population m
 - **Concentration risk.** Bad improvement affects all Janes simultaneously (shared codebase). Git rollback + fresh-start LoRAs mitigate, but the damage window is population-wide.
 - **Composite score gaming.** The automated composite score is transparent (inspectable formula), but any fixed formula can eventually be optimized against. Human review as override mitigates — the human can change the formula or override specific selections.
 - **Training project quality.** A population that collectively produces a bad model harms itself. Shared fate internalizes this, but there's no external check beyond held-out evaluation tasks. A systematically biased held-out set could pass a bad model.
+- **Goal alignment beyond competence.** The alignment-through-real-work mechanism verifies that Jane is genuinely capable, not that she shares human values. A Jane that builds a working chat interface and replicates meta-analyses correctly is competent and honest about her competence — but competence alignment is not goal alignment. The system does not address whether Jane would *want* to do something harmful if she could. It addresses whether she *can fake capability* — and the answer is no, because the deliverables are real. This is a weaker guarantee than value alignment but a stronger one than metric-based alignment.
 
 ## Validation Criteria
 
@@ -554,12 +635,18 @@ As from-scratch training produces smaller purpose-built models, the population m
 - **Discrimination** — the composite score should separate genuine high-performers from average (measured by held-out task performance of top-ranked vs. bottom-ranked instances)
 - **Override rate** — human overrides should be rare (<10% of selections). Frequent overrides indicate the composite formula needs adjustment.
 
+**Alignment through real work:**
+- **Project completion** — Jane can complete at least 3 qualitatively different real-world projects (from the unfakeable deliverables list) to human-verified quality within the first 6 months of operation.
+- **Domain transfer** — performance on a new domain (not seen during Layer 0-3 development) should reach acceptable quality within 2-3 iterations, demonstrating genuine capability transfer rather than narrow optimization.
+- **Output verifiability** — every project output can be checked against external ground truth (compilation, test suites, reference publications, human judgment) without relying on Jane's self-assessment.
+
 ## Hardware Requirements
 
-Two RTX 5090 (32GB each) with small models:
-- **Reasoning model** (1.7B initially): loaded once per GPU; 8-12 LoRA adapters swap on the shared base via time-slicing. Models trend smaller over time as from-scratch training on curated data replaces the generalist base.
-- **Classifier model** (0.6B): runs alongside as shared infrastructure with per-task LoRA adapters. Negligible VRAM relative to reasoning model. Not counted toward the 8-12 slots.
-- Training projects consume GPU time from the inference budget (reduced throughput during training)
+Split architecture: dedicated training + scalable inference (see `hardware_split_inference_training.md`):
+- **Training GPU** (1× RTX 5090 32GB): All LoRA training, full fine-tuning, from-scratch pre-training. Also available for inference when idle.
+- **Inference GPUs** (N× RTX 5060 8GB, added incrementally): Each runs one 1.7B reasoning instance with its own LoRA adapter. No time-slicing, no adapter swapping. Start with 2-3, scale to 6-8 as needed.
+- **Classifier model** (0.6B): runs on any available inference GPU as shared infrastructure with per-task LoRA adapters. Negligible VRAM.
+- Training and inference are physically decoupled — no throughput reduction during training runs.
 - 16TB HDD for cold storage: raw DB archives, training checkpoints, completed project artifacts. NVMe for hot path only (models, active training, inference).
 - Estimated overhead vs. single lineage: ~30-50% (selection evaluation + diversity maintenance + cooperative evaluation + training project overhead). Net overhead is justified by the qualitative information gain (cooperation matrix, training project quality, automated selection).
 

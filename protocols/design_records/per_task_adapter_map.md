@@ -168,7 +168,7 @@ Phase 4 uses vLLM (or llama-server) for per-request LoRA routing. The adapter ma
 
 Config-only. No code changes needed to add or remove adapters. The ModelRouter already resolves per-stage, just needs adapter_path added to ModelConfig.
 
-With 23 adapters across 2 base models (growing as decomposition roadmap executes), concurrent adapter loading becomes a practical concern. vLLM's `--lora-modules` allows multiple adapters loaded simultaneously. Adapter weights are small (~20-50 MB each) — manageable on 24 GB VRAM.
+With 23 adapters across 2 base models (growing as decomposition roadmap executes), concurrent adapter loading becomes a practical concern. vLLM's `--lora-modules` allows multiple adapters loaded simultaneously. Adapter weights are small (~20-50 MB each) — manageable on 8-16 GB inference GPUs (see `hardware_split_inference_training.md`).
 
 ## Open Questions
 

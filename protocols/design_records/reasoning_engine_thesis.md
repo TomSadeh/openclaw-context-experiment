@@ -41,7 +41,7 @@ The hypothesis: separating knowledge (deterministic lookup from the KB) from rea
 
 Semantic search works for humans because humans are the final curation layer. You scan 10 Google results, ignore 7, click 2, and apply your own relevance judgment. The embedding only needs to be approximately right — the human finishes the job. LLMs cannot do this. Attention operates over the entire context window. There is no "scan and ignore." Irrelevant retrieved content doesn't just waste tokens — it actively interferes with reasoning. The model trusts the room.
 
-The clean room architecture replaces the fuzzy step entirely: deterministic pre-filtering (AST, dependency graphs, git co-change, metadata queries) produces exact, auditable candidates, then an LLM judgment call evaluates each candidate with a logged yes/no decision and rationale. No unexplainable floats. No approximate similarity. Default-deny if the signal isn't positive. Knowledge retrieval is deterministic, so use a deterministic process.
+The clean room architecture replaces the fuzzy step entirely: deterministic pre-filtering (AST, dependency graphs, metadata queries) produces exact, auditable candidates, then an LLM judgment call evaluates each candidate with a logged yes/no decision and rationale. No unexplainable floats. No approximate similarity. Default-deny if the signal isn't positive. Knowledge retrieval is deterministic, so use a deterministic process.
 
 **Corollary: expertise as defense against noise.** A fully-fledged Jane with a comprehensive KB handles noisy input (e.g., raw web search results) the way a human expert handles pop-science articles — not as a student consuming new information, but as an authority evaluating claims. The curated KB provides deterministic ground truth. Noisy input enters the context alongside that ground truth and is judged against it. Contradictions are detectable and resolvable — the verified KB wins. Genuinely new information can be evaluated for plausibility against existing knowledge.
 
@@ -129,7 +129,7 @@ Nobody has tested this combination. The research baselines — Phi-1 handling ar
 
 The research estimates "a few billion tokens of high-quality procedural data" for 1-3B parameter reasoning engines. This assumes models handling arbitrary domains with imperfect retrieval. Under Jane's constraints, the required scale may be substantially smaller. A 1B model — or potentially 0.5B — may be sufficient once retrieval is proven and the training loop has run several generations.
 
-Training compute on 2x RTX 5090: a 1B model trains in ~7-8 days, a 0.5B model in ~1 day. With C-based training infrastructure (llm.c, LibNC), 2-4x speedup over PyTorch. This means generation cycles of days, not months. Fast iteration compensates for uncertainty about minimum viable scale — try 0.5B, evaluate, scale up if needed.
+Training compute on 1× RTX 5090 (dedicated training GPU, see `hardware_split_inference_training.md`): a 1B model trains in ~7-8 days, a 0.5B model in ~1 day. With C-based training infrastructure (llm.c, LibNC), 2-4x speedup over PyTorch. This means generation cycles of days, not months. Fast iteration compensates for uncertainty about minimum viable scale — try 0.5B, evaluate, scale up if needed. Inference continues uninterrupted on separate inference GPUs during training.
 
 ## Domain-Agnostic Architecture
 

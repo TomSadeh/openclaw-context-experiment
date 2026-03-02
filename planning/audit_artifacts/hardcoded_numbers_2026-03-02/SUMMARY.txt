@@ -1,0 +1,2 @@
+﻿src rows=1130 files=70 unique_literals=62
+tests rows=5315 files=78 unique_literals=174

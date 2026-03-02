@@ -80,22 +80,22 @@ For CUDA toolkit management, **install only the driver system-wide**. PyTorch's 
 
 ---
 
-## The multi-GPU bottleneck you need to know about
+## Multi-GPU architecture: training + inference split
 
-The most consequential finding for future planning: **the ASUS Prime X670E-PRO WiFi cannot provide adequate bandwidth for two GPUs**. The board's PCIe slot layout is:
+*Revised (Mar 2026): The hardware plan has shifted from 2× RTX 5090 to 1× RTX 5090 (training) + N× RTX 5060 (inference). See `protocols/design_records/hardware_split_inference_training.md` for the full rationale. This changes the PCIe requirements significantly.*
+
+The ASUS Prime X670E-PRO WiFi (dev PC) has limited multi-GPU bandwidth:
 
 - **Slot 1** (CPU-direct): PCIe 5.0 x16 — **~64 GB/s** bidirectional
 - **Slot 2** (chipset-routed): PCIe 4.0 x4 — **~8 GB/s** bidirectional (1/8th of Slot 1)
 
-The Ryzen 9 9900X provides **28 total PCIe 5.0 lanes** from the CPU (24 usable + 4 for chipset downlink), with 16 lanes dedicated exclusively to the primary GPU slot. There is **no x8/x8 bifurcation option**. A second GPU in Slot 2 communicates through the X670E chipset at a fraction of the bandwidth, making distributed training (DDP, model parallelism) with gradient synchronization between GPUs impractical.
+This is inadequate for distributed training (gradient sync between GPUs), but the hardware split eliminates the need for distributed training entirely. Training runs on a single RTX 5090 in Slot 1. Inference GPUs in chipset-routed slots have more than enough bandwidth for small model inference (1.7B autoregressive generation is memory-bandwidth-bound within the GPU, not PCIe-bound).
 
-The viable dual-GPU strategy on this board is **task isolation, not distributed training**: place the RTX 5090 in Slot 1 for primary ML compute, and relegate the RTX 4060 Ti to Slot 2 for display output, light inference, or data preprocessing. Connect monitors to the 4060 Ti to keep the 5090's full VRAM available for training. Use `CUDA_VISIBLE_DEVICES=0` to isolate training jobs to the primary GPU.
+**Dev PC strategy:** Place the RTX 5090 in Slot 1 for training. The RTX 4060 Ti in Slot 2 serves as the first inference GPU + display output. Use `CUDA_VISIBLE_DEVICES=0` to isolate training jobs to the primary GPU.
 
-Mixed GPU models (Ada Lovelace + Blackwell) work under a single driver version — driver 570+ supports both architectures. CUDA handles different compute capabilities transparently. However, DDP across mismatched GPUs is inherently problematic regardless of bandwidth: every training step waits for the slowest GPU.
+**Endgame workstation (ProArt X870E-Creator):** Multiple PCIe slots support the training GPU (primary x16 slot) plus 2-6 inference GPUs. Inference cards don't need full x16 bandwidth — x4 or x8 lanes are sufficient. This is a major relaxation from the original dual-5090 plan, which required x8/x8 bifurcation with matching bandwidth.
 
-**If true multi-GPU distributed training is the goal**, the platform upgrade path is AMD Threadripper PRO (WRX90) with **128 PCIe 5.0 lanes** supporting multiple x16 GPU slots, or select X870E boards that offer PCIe bifurcation.
-
-Power planning for dual GPU: the RTX 5090 draws **575W TDP** (spikes higher), the 4060 Ti draws 160W, and the 9900X draws ~170W under PBO. Total system power approaches **~1,000W**, requiring a **1,300W+ ATX 3.0/3.1 PSU** with native 12V-2x6 connectors. Thermal management becomes critical — combined GPU heat output exceeds 735W, demanding a full tower with excellent airflow.
+Power planning for the split architecture: RTX 5090 draws **575W TDP**, each RTX 5060 draws **~150W**, 9900X draws ~170W under PBO. Phase 1 (1+2 GPUs): ~1,125W peak. Phase 2 (1+6 GPUs): ~1,725W peak. A **1,600W PSU** covers Phase 1 comfortably; full expansion may need a 2,000W PSU.
 
 ---
 

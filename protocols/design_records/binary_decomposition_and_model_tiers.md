@@ -109,3 +109,13 @@ Teacher (Qwen3.5-397B via API) → student (1.7B for code/planning, 0.6B for cla
 1. **0.6B may not be reliable enough for binary classification.** The quantization sensitivity data shows Q4 degrades meaningfully at 0.6B. If the binary classifier's error rate is too high even after fine-tuning, the tier 0 model may need to be 1.7B, collapsing to two tiers.
 2. **1.7B may be too small for complex C code generation.** The code benchmarks are Python-heavy. C code generation (manual memory management, pointer arithmetic, undefined behavior awareness) may require more capacity. This will be tested empirically during Phase 4 bootstrapping.
 3. **Thinking mode token overhead.** At 1.7B, thinking tokens compete with context tokens in a 32K window. If the model generates 2K thinking tokens per call, that's ~6% of the context budget per LLM call. Need to measure empirically and potentially disable thinking for simple classification calls.
+
+## Qwen3.5 as Challenger (Mar 2026)
+
+Qwen3.5 small models (0.8B, 2B, 4B) released with a hybrid Gated DeltaNet + sparse MoE architecture and 262K native context. These are potential replacements for the Qwen3 models above. No fine-tuning investment has been committed to Qwen3 yet.
+
+**Key changes from Qwen3**: 3:1 hybrid attention (GDN linear attention + standard softmax), natively multimodal (vision + text), 262K context (vs 32K). The Qwen3.5-2B shows +15 pts MMLU-Pro and +11.5 pts GPQA over Qwen3-1.7B, but -7 pts IFEval (instruction following).
+
+**Decision**: A/B test both model families through the pipeline before committing. The retrieval audit protocol provides the measurement framework. See `protocols/design_records/qwen35_model_evaluation.md` for full analysis.
+
+**Context compression advantage**: The 262K native context enables 8x context reduction on the reasoning model (262K → 32K) where Qwen3-1.7B had no reduction headroom (32K → 32K). This is the biggest practical advantage — concentrated attention patterns from compressing a 262K-trained model into a 32K operating range.

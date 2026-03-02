@@ -151,9 +151,11 @@ The industry's race to extend context windows — 4K to 128K to 256K — has out
 - **Irreversible per base.** The model loses long-context capability. Retrain from original weights if the target range needs to change. This means base checkpoints must be versioned.
 - **Shrink ratio for 0.6B.** 32K → 4K (8x reduction) shifts the RoPE frequency distribution significantly — validate on a held-out set before committing. This is the most aggressive reduction in the system and the highest risk. Ablate 4K vs 8K before choosing.
 - **Shrink ratio for 1.7B.** Qwen3-1.7B has a 32K stock window. If the 1.7B already trains at 32K, no reduction is needed — the base fine-tune applies coding style and IN2 only. If the stock window is larger (e.g., 128K), reduce to 32K (4x, safe range).
-- **Unsloth supports full fine-tuning** on 24GB VRAM for 1.7B models. Training time is hours — one-time cost per base model release, amortized across all LoRA adapters trained on top of it.
+- **Unsloth supports full fine-tuning** on the dedicated training GPU (RTX 5090 32GB) for 1.7B models. Training time is hours — one-time cost per base model release, amortized across all LoRA adapters trained on top of it.
 
 > **Revision note (Feb 2026):** The specific `max_position_embeddings` targets above are based on current Qwen3 model specifications. When Qwen 3.5 small models release (expected with 64K+ base context), the reduction ratios and RoPE retraining parameters will need recalculation. The architecture and rationale are stable; the specific numbers are not.
+>
+> **Update (Mar 2026):** Qwen3.5 released with 262K native context (4x larger than the 64K+ estimate). The 2B reasoning model goes from no-reduction (Qwen3-1.7B at 32K) to 8x reduction (262K → 32K), matching the compression ratio previously only available on the classifier tier. The 0.8B classifier goes from 8x (32K → 4K) to 65x (262K → 4K). This is a larger context compression advantage than anticipated — see `protocols/design_records/qwen35_model_evaluation.md` for full analysis. A/B testing against Qwen3 models planned before any fine-tuning investment. No fine-tuning has been committed to Qwen3 yet.
 
 ### 2.6 Full-Window Generalist
 
@@ -186,7 +188,7 @@ vLLM with per-request LoRA adapter selection. Ollama cannot hot-swap LoRA adapte
 | 1 | Qwen3-0.6B (4K) | 4K | A1-A9 (9 adapters, ~20 MB each) | ~1-2 GB base + ~180 MB adapters + KV cache |
 | 2 | Qwen3-1.7B (32K) | 32K | A10-A22 (13 adapters, ~30-50 MB each) | ~2-3 GB base + ~400-650 MB adapters + KV cache |
 
-Total VRAM: ~5-8 GB for both instances. Fits comfortably on a single 24 GB GPU with room for batch processing.
+Total VRAM: ~5-8 GB for both instances. With the split hardware architecture (see `hardware_split_inference_training.md`), each vLLM instance runs on its own inference GPU (8-16 GB each), eliminating VRAM contention entirely.
 
 ### 3.3 Phase-Based Adapter Grouping
 
@@ -507,7 +509,7 @@ With 22 adapters across 3 judgment patterns, the distillation strategy must acco
 
 **Binary judgment LoRAs (A1-A9, 0.6B base):**
 
-| # | Task | Technique | Rank | Examples | Time (RTX 5090) |
+| # | Task | Technique | Rank | Examples | Time (training GPU) |
 |---|------|-----------|------|----------|-----------------|
 | A1-A9 | All binary tasks | SFT | 8-16 | 2-5K each | ~5-15 min each |
 
@@ -515,7 +517,7 @@ Training is fast because: (a) small model (0.6B), (b) tiny context windows (~1-4
 
 **Structured enumeration LoRAs (A10-A14, 1.7B base):**
 
-| # | Task | Technique | Rank | Examples | Time (RTX 5090) |
+| # | Task | Technique | Rank | Examples | Time (training GPU) |
 |---|------|-----------|------|----------|-----------------|
 | A10 | Change point enum | SFT | 16-32 | 3-5K | ~15-30 min |
 | A11 | Part grouping | SFT | 16-32 | 3-5K | ~15-30 min |
@@ -527,7 +529,7 @@ These tasks depend most on teacher distillation for volume.
 
 **Design/generation LoRAs (A15-A22, 1.7B base):**
 
-| # | Task | Technique | Rank | Examples | Time (RTX 5090) |
+| # | Task | Technique | Rank | Examples | Time (training GPU) |
 |---|------|-----------|------|----------|-----------------|
 | A15 | Step design | SFT + DPO | 32-64 | 5-10K | ~30-60 min |
 | A16 | Header generation | SFT | 16-32 | 2-3K | ~10-20 min |
@@ -540,7 +542,7 @@ These tasks depend most on teacher distillation for volume.
 
 A17 (implement) is the largest adapter by training volume — it benefits from CommitPackFT, OpenCodeInstruct subsamples, SRI Tuning, and harness data combined.
 
-**Total estimated training time**: ~4-8 hours for all 22 adapters on RTX 5090. The base fine-tunes (two runs: 0.6B at 4K + 1.7B at 32K) are separate, estimated at 2-4 hours each.
+**Total estimated training time**: ~4-8 hours for all 22 adapters on the dedicated training GPU (1× RTX 5090, see `hardware_split_inference_training.md`). The base fine-tunes (two runs: 0.6B at 4K + 1.7B at 32K) are separate, estimated at 2-4 hours each. Inference continues uninterrupted on separate inference GPUs during all training.
 
 ### 7.4 Training Infrastructure
 
@@ -568,14 +570,14 @@ A17 (implement) is the largest adapter by training volume — it benefits from C
 | Qwen3-0.6B | 2-3 GB | 3-4 GB | 4-6 GB |
 | Qwen3-1.7B | 3-5 GB | 4-6 GB | 6-9 GB |
 
-A 24 GB RTX 5090 runs LoRA on the 1.7B at batch size 4+ comfortably. The 0.6B is trivial. Training times are fast: LoRA fine-tuning the 1.7B takes ~1-2 days for all 13 adapters, the 0.6B trains all 9 adapters in hours.
+The dedicated training GPU (1× RTX 5090 32GB) runs LoRA on the 1.7B at batch size 4+ comfortably. The 0.6B is trivial. Training times are fast: LoRA fine-tuning the 1.7B takes ~1-2 days for all 13 adapters, the 0.6B trains all 9 adapters in hours. Training is physically decoupled from inference (see `hardware_split_inference_training.md`).
 
 **LoRA-to-deployment conversion** (three paths):
 1. **Unsloth auto-export**: `save_pretrained_gguf()` + `save_pretrained_ollama()` — auto-generates Modelfile with correct Qwen ChatML template.
 2. **Manual merge**: PEFT `merge_and_unload()` → `llama.cpp/convert_hf_to_gguf.py` → Modelfile → `ollama create`. For merged-model deployment.
 3. **Adapter-only GGUF**: `llama.cpp/scripts/convert_lora_to_gguf.py` → reference via vLLM `--lora-modules`. For per-request adapter selection.
 
-**Estimated cost**: ~$80-200 total teacher inference API calls (primarily for A10-A14 structured enum distillation). ~4-8 hrs total local GPU LoRA training + ~4-8 hrs base fine-tune on RTX 5090.
+**Estimated cost**: ~$80-200 total teacher inference API calls (primarily for A10-A14 structured enum distillation). ~4-8 hrs total local GPU LoRA training + ~4-8 hrs base fine-tune on the dedicated training GPU (1× RTX 5090).
 
 ---
 
@@ -862,3 +864,222 @@ New curated repos are the only external input post-migration. They enter through
 **What does NOT go through the USB**: model weights, training scripts, pipeline code, configuration changes, software updates. The system is frozen at migration time. Only training data (curated repos) enters.
 
 **Repo package validation**: manifest schema check, wheel completeness, test command dry-run, no unexpected file types.
+
+---
+
+## 13. Open Research Direction: Diffusion Language Models
+
+The entire training strategy above assumes autoregressive (AR) generation — next-token prediction as the learning objective, sequential left-to-right generation as the inference mechanism, SFT/DPO as the training techniques. This assumption may be wrong for our architecture.
+
+### 13.1 Why Diffusion May Be a Better Fit for This Architecture
+
+The project's three-mechanism separation is the key frame:
+
+| Mechanism | What it teaches | Where it lives |
+|-----------|----------------|----------------|
+| Pre-training | Reasoning **FORM** (how to structure responses, chain logic, apply patterns) | Model weights |
+| Fine-tuning | Reasoning **QUALITY** (which patterns work better for which tasks) | LoRA adapters |
+| Knowledge Base | **FACTS** (what `malloc` returns, what CERT rules say, API signatures) | Curated DB + KB |
+
+Standard AR training learns `P(next_token | previous_tokens)`, which entangles factual associations and reasoning patterns in the same weights via the same mechanism. The model learns "Paris is the capital of France" and "how to decompose a problem into steps" through identical gradient updates. At 1.7B parameters, capacity spent memorizing facts is capacity not learning reasoning patterns.
+
+Diffusion models learn a fundamentally different thing: **how to iteratively transform noise into valid output, conditioned on input.** This decomposes naturally into our architecture:
+
+- **Conditioning** = the curated context window (facts from KB, AST structure, task description). This is where FACTS enter.
+- **Learned denoising process** = reasoning patterns (how to structure a response, how to chain logical steps, how to apply patterns to given context). This is where FORM lives.
+
+The facts arrive through conditioning; the reasoning lives in the learned transformation. The model doesn't need to *store* that `malloc` returns `NULL` on failure — it gets that from the KB. It only needs to learn the *pattern* of "check return value → handle error → continue." Diffusion's training objective may push capacity toward learning that structural transformation more efficiently than AR's next-token prediction, which cannot separate the two.
+
+**Three additional alignment points:**
+
+1. **Iterative refinement matches the pipeline philosophy.** The N-prompt pipeline's core claim is "don't try to get it right in one pass — refine iteratively through curated stages." Diffusion's denoising steps *are* iterative refinement. The number of diffusion steps becomes an adjustable "thinking budget" — more steps for complex reasoning, fewer for binary classification. This rhymes with decomposed planning.
+
+2. **Capacity efficiency at small scale.** At 1.7B parameters, every parameter spent memorizing facts is a parameter not learning reasoning patterns. If diffusion's objective naturally de-prioritizes fact memorization (because factual content varies across training examples while structural patterns are consistent, making structure the stronger denoising signal), you get more reasoning capability per parameter. This matters more at 1.7B than at 70B where capacity is abundant.
+
+3. **The binary classifier case.** The 0.6B classifier receives fully curated context via `run_binary_judgment()` and outputs yes/no. That's pure conditioned transformation with zero factual recall. Diffusion might learn this transformation more sample-efficiently than AR, where the model must still "decide" on a next token from a 150K vocabulary when the answer is one bit.
+
+### 13.2 Diffusion Model Landscape
+
+The diffusion LM space has diversified rapidly. The families below are ordered by maturity and relevance to our architecture. Information synthesized from two independent literature surveys (Perplexity, ChatGPT — raw reports in `research/dlms_perplexity.md` and `research/dlms_chatgpt.md`).
+
+#### 13.2.1 Discrete Diffusion on Tokens
+
+Operates directly on token IDs. Corruption via masking, absorbing states, or categorical transitions. The most mature family for text and the one with the most sub-2B evidence.
+
+| Model | Year | Corruption | Objective | Generation | Scale tested | Code? | Open? |
+|-------|------|-----------|-----------|------------|-------------|-------|-------|
+| D3PM | 2021 | Learned/fixed transition matrix; absorbing [MASK] variant | Predict original tokens or reverse transitions | Ancestral reverse diffusion | GPT-2 class | No | Yes |
+| SEDD | 2024 | Discrete CTMC with score-entropy formulation | Ratio/score-based denoising (discrete analogue of score matching) | Analytic samplers; controllable step-count tradeoff | ~90-320M (GPT-2 scale). Beats GPT-2 on several zero-shot perplexity tasks. | No | Yes |
+| **MDLM** | 2024 | Absorbing-style masked diffusion reparameterized as substitution noise | **Loss decomposes into weighted mixture of MLM losses** — clean, stable, BERT-like optimization | Ancestral, analytic (SEDD-style), efficient sampler (3-4x faster), semi-autoregressive (SAR) | ~110M. Within ~14% of AR perplexity. SOTA among DLMs on LM1B/OWT. | No | **Yes (GitHub, multiple baselines + samplers)** |
+| **SMDM** | 2025 | Masked diffusion with explicit scaling law analysis | Similar to MDLM; adds unsupervised classifier-free guidance for conditional inference | KV-cache-aided sampling | **1.1B**. Scaling rate comparable to AR. ~16x compute gap (down from ~64x for continuous diffusion). | No | Yes |
+
+#### 13.2.2 Continuous Diffusion on Embeddings / Simplex
+
+Maps tokens to continuous space. Major drawback for code: token-level hard constraints (exact syntax, identifiers, API names) can break during rounding from continuous space back to discrete tokens. This is why the community shifted toward discrete/masked approaches for code.
+
+| Model | Year | Key idea | Scale | Notes |
+|-------|------|----------|-------|-------|
+| Diffusion-LM | ~2022 | Gaussian noise on embeddings, nearest-neighbor decoding | Small | Early baseline. Clearly behind AR. |
+| Plaid | 2023 | Likelihood-based continuous diffusion (variational). Releases a 1.3B model. | 28M-**1.3B** | Explicit scaling laws. Reports ~64x compute gap vs AR. Outperforms GPT-2 124M on likelihood but trails larger GPT-2. |
+| SSD-LM | 2023 | Semi-autoregressive: AR over blocks, continuous diffusion within each block on probability simplex | GPT-2 class | Parity or better vs GPT-2. Modular controllability via classifier guidance. Bidirectional refinement within blocks. |
+
+#### 13.2.3 Flow Matching
+
+Deterministic ODE transport from noise to data (velocity field, not score). Can reduce sampling to single-digit steps.
+
+| Model | Year | Key idea | Scale | Code? | Notes |
+|-------|------|----------|-------|-------|-------|
+| FlowSeq | 2024 (EACL) | Flow matching for conditional text generation "in a few steps." Anchor loss. | Research scale | No | Targets diffusion's slow sampling problem. |
+| **Discrete Flow Matching** | 2024 | Discrete flow paradigm for high-dimensional discrete data | **1.7B** | **Yes (HumanEval, 1-shot MBPP)** | **Only non-AR paradigm with direct evidence at our parameter scale on code benchmarks.** |
+
+#### 13.2.4 Masked Generative Models / Large-Scale Masked Diffusion
+
+Boundary between diffusion and masked prediction. MDLM explicitly unifies these.
+
+| Model | Year | Key idea | Scale | Code? | Open? |
+|-------|------|----------|-------|-------|-------|
+| **LLaDA** | 2025 | Mask-ratio-as-time pretraining + reverse sampling from fully masked answer. SFT for instruction following. Semi-AR remasking for stability. | **1B controlled comparison** with AR baseline + **8B** open weights (base + instruct) | **Yes (HumanEval/MBPP)** | **Yes (weights + inference code). Training framework not fully provided.** |
+| LLaDA 1.5 | 2025 | Adds VRPO (variance-reduced preference optimization) for alignment | 8B | Yes | Yes |
+
+LLaDA is the most relevant open reference: large enough to study architectural choices, open enough to adapt, includes code benchmarks, and has a controlled 1B-vs-AR comparison. Generation order is explicitly *not* left-to-right — parts of the final answer can appear before intermediate steps during remasking, which must be handled carefully for sequential reasoning.
+
+#### 13.2.5 Hybrid AR + Diffusion (Block Diffusion)
+
+Autoregressive at block level, diffusion within blocks. **Most architecturally promising family for our pipeline** — preserves sequential coherence (AR over coarse structure) while enabling bidirectional refinement (diffusion within each unit), and restores KV caching at block boundaries.
+
+| Model | Year | Key idea | Scale | Notes |
+|-------|------|----------|-------|-------|
+| SSD-LM | 2023 | AR over blocks, diffusion within blocks on simplex | GPT-2 class | Canonical hybrid. Modular control. |
+| **BD3-LM (Block Diffusion)** | 2025 (ICLR) | AR distribution over blocks + discrete diffusion within blocks. Data-driven/clipped noise schedules to reduce gradient variance. | **110M**. Improved perplexity vs SEDD and MDLM on LM1B/OWT. Variable-length generation (samples ~10x longer than SEDD). | **Restores KV caching and variable-length generation.** Explicitly designed to combine diffusion refinement with AR serving advantages. Published code + weights. |
+| Latent planning (PLANNER, STAR-LDM) | Various | Diffusion produces latent plan/semantic embedding, AR realizes tokens | Research | More about coherence/control than speed. Less direct fit. |
+
+BD3-LM should be the secondary prototype target (replacing SSD-LM from the initial assessment). It's more recent, has KV caching support, maps better to our adapter infrastructure (AR outer loop is familiar), and addresses gradient variance issues that SSD-LM doesn't.
+
+#### 13.2.6 Diffusion-Native Reasoning and Code
+
+These are not model families but application-specific results directly relevant to our use case.
+
+| Work | Year | Key finding |
+|------|------|-------------|
+| Diffusion-of-Thought | 2024 | Diffusion-native chain-of-thought where reasoning steps "diffuse over time." Reports compute-performance tradeoffs and self-correction behaviors. First evidence that diffusion can do step-by-step reasoning. |
+| d1 | 2025 | Diffusion LMs benefit from RL post-training: masked SFT + critic-free policy-gradient method (diffu-GRPO). Improves reasoning benchmark performance. |
+| DiffuCoder | 2025 | Diffusion-native code generation with coupled-GRPO. Demonstrates RL alignment for code is feasible in principle. |
+
+#### 13.2.7 Industry Models
+
+| Model | Status | Architecture | Relevance |
+|-------|--------|-------------|-----------|
+| Mercury (Inception Labs) | Commercial, API + on-prem. **Not open-weight.** | Transformer-based parallel token prediction. Mercury Coder "small" reportedly matches GPT-4o-mini on code, >10x faster. | Proof diffusion works for code at scale. Not usable (closed). |
+| Gemini Diffusion (Google) | Experimental. Published benchmarks with **max prompt 32K**. Code benchmark scores (HumanEval/MBPP) + speed numbers disclosed. | Text diffusion with long-context support. | Proves 32K conditioning is viable for diffusion. Not usable (closed). Architecture signal only. |
+| **LLaDA** | **Open-source 8B weights (base + instruct).** | See 13.2.4. | **Primary open reference.** |
+
+#### 13.2.8 Preference Alignment for Diffusion LMs
+
+This was initially assessed as a confirmed gap. The gap is **narrower than first reported** but still immature.
+
+| Method | Year | Approach | Maturity |
+|--------|------|----------|----------|
+| **D3PO** | 2025 | Adapts DPO to discrete diffusion (CTMC formulation). Pairwise preference loss while staying close to reference distribution. | Research. **Most direct analogue to our DPO usage.** |
+| diffu-GRPO (d1) | 2025 | Critic-free policy gradient for diffusion LMs. Applied to reasoning. | Research. |
+| coupled-GRPO (DiffuCoder) | 2025 | Diffusion-native RL for code. | Research. |
+| VRPO (LLaDA 1.5) | 2025 | Variance-reduced preference optimization. | Integrated into LLaDA ecosystem. |
+| Diffusion-SDPO | Various | DPO-style alignment for continuous diffusion (mostly image). | Not language-specific. |
+
+**Assessment:** The DPO gap is real but closing. D3PO is the most applicable for discrete diffusion families (MDLM, BD3-LM). diffu-GRPO and coupled-GRPO offer RL-based alternatives. For our pipeline, the conservative path is SFT first, then D3PO-style preference optimization once the diffusion base is validated.
+
+#### 13.2.9 Inference Serving
+
+| Tool | Status | Notes |
+|------|--------|-------|
+| **dInfer** | 2025, open-source | Explicit diffusion-LM inference framework. Reports high tokens/sec. System optimizations: early termination, decoding optimizations, caching variants. |
+| vLLM-Omni | Emerging | Extends vLLM to non-autoregressive architectures including diffusion transformers. |
+| vLLM (core) | No DLM support | Public issue discussion confirms serving architecture mismatch. |
+| Custom PyTorch | Default | Most open DLM implementations ship with simple batching. |
+
+For air-gapped deployment, block diffusion (BD3-LM) reduces serving friction because it reuses AR-like caching patterns at block boundaries. dInfer is the most promising dedicated option.
+
+#### 13.2.10 Consolidated Findings
+
+| Question | Finding | Confidence |
+|----------|---------|------------|
+| Sub-2B feasibility? | Extensive evidence. SEDD at ~320M, MDLM at 110M, Plaid at 1.3B, SMDM at 1.1B, Discrete Flow Matching at 1.7B, LLaDA at 1B+8B, BD3-LM at 110M. | **High** |
+| LoRA compatibility? | All DLMs use transformer backbones. LoRA on attention/MLP is architecturally identical to AR. LLaDA has been fine-tuned with LoRA explicitly. Adapters are used across all denoising steps (overhead multiplied by step count). | **Medium-High** |
+| Conditioning mechanism? | Prefix-clamping (fix context, diffuse output) works across masked diffusion families. SEDD supports arbitrary-position conditioning. Cross-attention straightforward. Gemini Diffusion evaluated at 32K prompts. | **High** |
+| Inference latency? | Task-dependent. Binary (1 token): ~10x overhead, dealbreaker. Medium (50-200 tokens): competitive at 10-30 steps. Long (500+ tokens): potentially faster via parallel generation. Step count is a tunable "thinking budget." | **High** |
+| Sequential coherence? | Mixed but trending positive. Diffusion-of-Thought shows diffusion-native CoT. d1 shows RL improves reasoning. LLaDA shows coherence at scale but generation order is not inherently left-to-right. Block diffusion explicitly restores sequential structure. | **Medium** |
+| DPO equivalent? | Gap is narrowing. D3PO (discrete DPO), diffu-GRPO, coupled-GRPO, VRPO all exist as research implementations. No mature tooling yet. | **Medium** (was Low) |
+| Compute cost vs AR? | ~16x (SMDM masked diffusion) to ~64x (Plaid continuous diffusion) more compute for parity on language modeling. But this comparison assumes both models must memorize facts — may not apply when facts are externalized. | **High** (numbers known, applicability to our thesis unknown) |
+| Code generation? | Discrete Flow Matching (1.7B, HumanEval/MBPP), LLaDA (8B, HumanEval/MBPP), DiffuCoder, Mercury Coder. Evidence exists but is early-stage. | **Medium** |
+| Training from scratch vs checkpoint? | Unaddressed in literature. Major practical question. | **Unknown** |
+| Core thesis (capacity allocation with externalized facts)? | **Nobody has tested this.** This is our unique research contribution if we run the experiment. | **Unknown** |
+
+### 13.3 Experimental Plan
+
+Three prototype targets identified, prioritized by evidence strength. Binary classification stays AR (diffusion overhead is pure waste for 1-token output). The 1.7B reasoning model is the real test case.
+
+**Prototype targets (ranked):**
+
+1. **MDLM** — cleanest open implementation, most studied, stable MLM-style training objective. Best for validating the paradigm.
+2. **BD3-LM (Block Diffusion)** — AR over blocks + diffusion within blocks, KV caching, variable-length generation. Best architectural fit for our pipeline. ICLR 2025.
+3. **Discrete Flow Matching** — only non-AR paradigm tested at 1.7B with code benchmarks. Potentially fewest sampling steps. Thinnest ecosystem.
+
+**Phase 0 — Literature completion and feasibility assessment:**
+- Study LLaDA's 1B-vs-AR controlled comparison in detail. Extract methodology for our own comparison.
+- Determine checkpoint conversion feasibility (can we convert a Qwen3-1.7B AR checkpoint to a diffusion architecture, or must we pretrain from scratch?). This is the single biggest practical unknown — pretraining from scratch at 1.7B requires significant compute budget.
+- Estimate compute budget for each prototype using the ~16x (masked) to ~64x (continuous) gap as bounds.
+
+**Phase 1 — MDLM feasibility on 1.7B reasoning tasks:**
+1. Build an MDLM training loop at 1.7B scale using the open MDLM codebase as reference. Prefix-clamp the curated context, diffuse only the output region.
+2. Select one structured enumeration task (A10: change point enum) and one design/generation task (A17: implement). These span the 1.7B task range.
+3. Train on the same training corpus used for the AR 1.7B LoRA. Compare: task success rate, sample efficiency, output structural quality.
+4. Measure inference latency with 10, 20, and 30 denoising steps. Identify the quality/speed Pareto frontier.
+
+**Phase 2 — Block Diffusion hybrid (if Phase 1 shows promise):**
+5. Implement BD3-LM-style block-wise generation: AR over code blocks / plan steps, diffusion within each block. Block boundaries from AST structure (functions, statement groups) or plan structure (steps, parts). Leverage KV caching at block boundaries.
+6. Test on multi-step planning tasks where sequential coherence matters (A15: step design). Compare against pure MDLM, pure AR, and Discrete Flow Matching baselines.
+7. Evaluate per-task LoRA adapters on the diffusion backbone. Verify that 22 adapters on a single DLM base works. Measure adapter overhead × denoising steps.
+
+**Phase 3 — Preference alignment:**
+8. Implement D3PO-style preference optimization for the winning diffusion variant. Train on the same successful/failed code generation pairs used for AR DPO (A15, A17, A18, A19). Compare alignment quality vs AR DPO baseline.
+
+**Phase 4 — Architecture decision:**
+9. If diffusion outperforms AR: evaluate infrastructure cost (training pipeline, inference via dInfer or custom server, adapter deployment). The 0.6B binary classifier stays AR regardless.
+10. If results are mixed: evaluate a **split architecture** — AR for 0.6B classifier (A1-A9), diffusion for 1.7B reasoning (A10-A22). The pipeline is already model-agnostic above the transport layer.
+11. If diffusion underperforms: the experiment generates valuable data on capacity allocation, publishable as a negative result. The AR strategy (Sections 1-12) proceeds unchanged.
+
+**Critical experiment (any phase):** The thesis-validating measurement. Take the same task, same training data, same model size. Train AR and diffusion variants. Feed both models curated context containing all necessary facts. Measure: does the diffusion model generalize to *novel combinations of known facts* (new tasks using KB content it's seen in different contexts) better than AR? If yes, diffusion is allocating capacity to reasoning patterns rather than fact memorization. If no, the theoretical argument doesn't hold empirically and AR wins on ecosystem maturity alone. **Nobody has run this experiment. It is our unique contribution.**
+
+### 13.4 Risks and Counterarguments
+
+- **Sequential reasoning chains.** Chain-of-thought is inherently sequential — step N depends on step N-1. AR's left-to-right generation mirrors this. Diffusion refines globally, which could be better (revise earlier steps based on later insight) or worse (doesn't learn strict logical ordering). Diffusion-of-Thought (2024) shows diffusion-native CoT is possible. d1 (2025) shows RL post-training improves reasoning. BD3-LM restores sequential structure via AR over blocks. But LLaDA explicitly notes that generation order is not inherently left-to-right — parts of the answer can appear before intermediate steps. **Mitigation:** use block diffusion (BD3-LM) for tasks requiring sequential coherence; pure MDLM for tasks where generation order doesn't matter.
+
+- **Preference alignment is immature but not absent.** The AR strategy uses DPO for A15, A17, A18, A19. D3PO (2025) adapts DPO to discrete diffusion. diffu-GRPO and coupled-GRPO offer RL alternatives. LLaDA 1.5 has VRPO. None of these are as mature as AR DPO tooling, but the methodological gap is closing. **Mitigation:** start with SFT, add D3PO in Phase 3 of the experimental plan.
+
+- **Compute cost for parity.** ~16x (SMDM, masked) to ~64x (Plaid, continuous) more compute than AR for equivalent language modeling perplexity. **However**, this comparison assumes both models must memorize facts — our architecture externalizes facts, which may change the equation. If the diffusion model only needs to learn reasoning patterns (our thesis), the effective compute gap could be much smaller. This is exactly what the critical experiment tests.
+
+- **Ecosystem maturity.** No "Unsloth for DLMs." LoRA has been used on LLaDA but no turnkey stacks exist. dInfer and vLLM-Omni are emerging for serving but not production-grade. MDLM and BD3-LM provide open codebases but require significant adaptation. Budget 2-3x engineering time vs AR path.
+
+- **Training data format.** Existing `(prompt, completion)` pairs can be reused via prefix-clamping (mask only completion, train denoising on that region). Block diffusion may need block-aware preprocessing. No corpus rebuild, but the training loop (loss function, noise schedule, timestep sampling) is a significant rewrite.
+
+- **Inference speed is task-dependent.** Binary (1 token): ~10x overhead, stays AR. Medium (50-200 tokens): 10-30 diffusion steps vs 50-200 AR steps — competitive. Long (500+ tokens): diffusion's parallel generation could be faster. Step count is a tunable "thinking budget" (explicitly supported by MDLM, LLaDA, Diffusion-of-Thought). Mercury claims 1000+ tokens/sec on H100s.
+
+- **Long-context conditioning is unproven at our scale.** Most academic DLM evaluations used 128-2048 token contexts. Gemini Diffusion demonstrates 32K — proving it's not inherently incompatible — but we can't use that model. Any DLM trained at ≤2K context should be treated as "likely to regress at 32K" until proven otherwise. **Mitigation:** prototype at ≤4K context first, only invest in 32K training if the paradigm validates.
+
+- **No evidence for the core thesis.** Nobody has tested whether diffusion allocates capacity differently when facts are externalized. The theoretical argument is plausible but unvalidated. The Phase 1 experiment is designed to test this. If the thesis fails empirically, AR wins on ecosystem maturity alone.
+
+### 13.5 What Changes If Diffusion Wins
+
+If empirical results favor diffusion for some or all tasks, the impact is localized:
+
+| Component | Impact |
+|-----------|--------|
+| Retrieval pipeline (Phase 2) | **None.** Model-agnostic. |
+| Orchestrator (Phase 3) | **None.** Calls `complete()` regardless of generation mechanism. |
+| Context curation | **None.** Default-deny, budget tracking, etc. are generation-method-agnostic. |
+| `llm/client.py` | **Rewrite.** New transport for diffusion inference (dInfer or custom sampler). |
+| `llm/router.py` | **Minor.** Routing logic unchanged; model identifiers change. May route some tasks to AR (binary) and others to diffusion (reasoning). |
+| Training pipeline (Phase 4) | **Significant rewrite.** Loss function (MLM-style for MDLM, block-aware for BD3-LM), noise schedule, timestep sampling, D3PO instead of DPO. |
+| Inference server | **Replace or extend.** dInfer for diffusion tasks. vLLM/Ollama retained for AR binary classifier. BD3-LM may reuse AR serving patterns at block boundaries. |
+| Raw DB schema | **No change.** `(prompt, completion)` pairs remain canonical storage. Reformatting for diffusion training is a separate step. |
+
+The pipeline architecture's explicit model-agnosticism is the hedge that makes this exploration low-risk. The retrieval, orchestration, and context curation layers — the bulk of the system — don't change regardless of outcome. A split architecture (AR for binary, diffusion for reasoning) is the most likely outcome if diffusion shows advantages, and it's already supported by the model-agnostic design.

@@ -1,0 +1,693 @@
+path,line,literal,context
+src/clean_room_agent/environment.py,45,0,file_count: int = 0
+src/clean_room_agent/environment.py,85,0,"test_framework = test_command.split()[0] if test_command.strip() else """""
+src/clean_room_agent/environment.py,126,1,"indent = ""  "" * (len(parts) - 1)"
+src/clean_room_agent/environment.py,99,0,"runtime_version = f""Python {sys.version.split()[0]}"""
+src/clean_room_agent/environment.py,127,-1,"lines.append(f""{indent}{parts[-1]}"")"
+src/clean_room_agent/environment.py,127,1,"lines.append(f""{indent}{parts[-1]}"")"
+src/clean_room_agent/environment.py,55,1,"sorted(self.languages.items(), key=lambda x: x[1], reverse=True)]"
+src/clean_room_agent/token_estimation.py,10,4,CHARS_PER_TOKEN = 4
+src/clean_room_agent/token_estimation.py,15,3,CHARS_PER_TOKEN_CONSERVATIVE = 3
+src/clean_room_agent/token_estimation.py,53,0,if max_chars <= 0:
+src/clean_room_agent/trace.py,18,0,longest = 0
+src/clean_room_agent/trace.py,32,1,self._next_call_number = 1
+src/clean_room_agent/trace.py,35,0,self._total_calls = 0
+src/clean_room_agent/trace.py,36,0,self._total_prompt = 0
+src/clean_room_agent/trace.py,37,0,self._total_completion = 0
+src/clean_room_agent/trace.py,38,0,self._total_latency = 0
+src/clean_room_agent/trace.py,125,1,self._total_calls += 1
+src/clean_room_agent/trace.py,21,3,"return ""`"" * max(longest + 1, 3)"
+src/clean_room_agent/trace.py,77,1,self._next_call_number += 1
+src/clean_room_agent/trace.py,91,0,self._sections_file.seek(0)
+src/clean_room_agent/trace.py,21,1,"return ""`"" * max(longest + 1, 3)"
+src/clean_room_agent/audit/dataclasses.py,119,0,total_latency_ms: int = 0
+src/clean_room_agent/audit/dataclasses.py,33,20,"budget_range: tuple[int, int] = (20, 80)"
+src/clean_room_agent/audit/dataclasses.py,33,80,"budget_range: tuple[int, int] = (20, 80)"
+src/clean_room_agent/audit/dataclasses.py,133,0.0,return sum(scores) / len(scores) if scores else 0.0
+src/clean_room_agent/audit/dataclasses.py,138,0.0,return sum(vals) / len(vals) if vals else 0.0
+src/clean_room_agent/audit/dataclasses.py,143,0.0,return sum(vals) / len(vals) if vals else 0.0
+src/clean_room_agent/audit/dataclasses.py,52,0,if not (0 <= lo <= hi <= 100):
+src/clean_room_agent/audit/dataclasses.py,52,100,if not (0 <= lo <= hi <= 100):
+src/clean_room_agent/audit/loader.py,52,2,"if not isinstance(budget_range_raw, list) or len(budget_range_raw) != 2:"
+src/clean_room_agent/audit/loader.py,105,1,dupes = [tid for tid in ids if ids.count(tid) > 1]
+src/clean_room_agent/audit/runner.py,33,0,if result.returncode != 0:
+src/clean_room_agent/audit/runner.py,50,0,"total = row[""total""] if row else 0"
+src/clean_room_agent/audit/runner.py,51,0,if total == 0:
+src/clean_room_agent/audit/runner.py,62,0,"good = good_row[""good""] if good_row else 0"
+src/clean_room_agent/audit/runner.py,31,5,"capture_output=True, text=True, timeout=5,"
+src/clean_room_agent/audit/runner.py,122,1000,elapsed_ms = int((time.monotonic() - start) * 1000)
+src/clean_room_agent/audit/runner.py,137,0.0,"must_contain_recall=0.0,"
+src/clean_room_agent/audit/runner.py,138,0.0,"should_contain_recall=0.0,"
+src/clean_room_agent/audit/runner.py,139,0.0,"exclusion_accuracy=0.0,"
+src/clean_room_agent/audit/runner.py,140,0.0,"budget_utilization=0.0,"
+src/clean_room_agent/audit/runner.py,142,0.0,"parse_success_rate=0.0,"
+src/clean_room_agent/audit/runner.py,228,100,"result.scores.budget_utilization * 100,"
+src/clean_room_agent/audit/scorer.py,17,1.0,"parse_success_rate: float = 1.0,"
+src/clean_room_agent/audit/scorer.py,44,1.0,else 1.0
+src/clean_room_agent/audit/scorer.py,59,1.0,else 1.0
+src/clean_room_agent/audit/scorer.py,70,0,if exclusion_total > 0:
+src/clean_room_agent/audit/scorer.py,78,1.0,exclusion_accuracy = 1.0
+src/clean_room_agent/audit/scorer.py,89,0.0,budget_utilization = 0.0
+src/clean_room_agent/audit/scorer.py,92,100,budget_pct = budget_utilization * 100
+src/clean_room_agent/audit/scorer.py,76,1.0,exclusion_accuracy = 1.0 - (violated_patterns / exclusion_total)
+src/clean_room_agent/audit/scorer.py,86,0.0,else 0.0
+src/clean_room_agent/audit/scorer.py,73,1,1 for pattern in ref_task.must_not_contain
+src/clean_room_agent/audit/scorer.py,85,0,if budget_available > 0
+src/clean_room_agent/commands/plan.py,112,2,"plan_json = json.dumps(artifact.to_dict(), indent=2)"
+src/clean_room_agent/commands/solve.py,54,1,passes_ok = sum(1 for pr in result.pass_results if pr.success)
+src/clean_room_agent/db/connection.py,64,2,"if len(posix) >= 2 and posix[1] == "":"":"
+src/clean_room_agent/db/connection.py,64,1,"if len(posix) >= 2 and posix[1] == "":"":"
+src/clean_room_agent/db/queries.py,346,2,"parts = path.split(""/"", 2)"
+src/clean_room_agent/db/queries.py,347,3,if len(parts) < 3:
+src/clean_room_agent/db/queries.py,349,1,source_name = parts[1]
+src/clean_room_agent/db/queries.py,350,2,section_path = parts[2]
+src/clean_room_agent/db/raw_queries.py,363,0,"citations_checked: int = 0,"
+src/clean_room_agent/db/raw_queries.py,364,0,"citations_verified: int = 0,"
+src/clean_room_agent/db/raw_queries.py,104,0,if cursor.rowcount == 0:
+src/clean_room_agent/db/raw_queries.py,145,0,if cursor.rowcount == 0:
+src/clean_room_agent/db/raw_queries.py,236,0,if cursor.rowcount == 0:
+src/clean_room_agent/db/raw_queries.py,270,0,if cursor.rowcount == 0:
+src/clean_room_agent/db/raw_queries.py,353,0,if cursor.rowcount == 0:
+src/clean_room_agent/db/session_helpers.py,31,0,if cursor.rowcount == 0:
+src/clean_room_agent/execute/compiler_error_classifier.py,229,0,start = 0
+src/clean_room_agent/execute/compiler_error_classifier.py,406,0,insert_idx = 0
+src/clean_room_agent/execute/compiler_error_classifier.py,216,0,return verdict_map[0]
+src/clean_room_agent/execute/compiler_error_classifier.py,241,1,"for idx in range(start + 1, len(lines)):"
+src/clean_room_agent/execute/compiler_error_classifier.py,263,0.5,"max_content_fraction=0.5, stage_name=""error_which_include"","
+src/clean_room_agent/execute/compiler_error_classifier.py,313,0.3,"max_content_fraction=0.3, stage_name=""error_classify_binary"","
+src/clean_room_agent/execute/compiler_error_classifier.py,173,1,symbol = match.group(1)
+src/clean_room_agent/execute/compiler_error_classifier.py,211,0,"item_key=lambda _: 0,"
+src/clean_room_agent/execute/compiler_error_classifier.py,414,1,insert_idx = i + 1
+src/clean_room_agent/execute/dataclasses.py,479,0,parts_completed: int = 0
+src/clean_room_agent/execute/dataclasses.py,480,0,steps_completed: int = 0
+src/clean_room_agent/execute/decomposed_adjustment.py,84,0,return paragraphs[0]
+src/clean_room_agent/execute/decomposed_adjustment.py,307,0.3,"max_content_fraction=0.3, stage_name=""adjustment_root_cause_diff"","
+src/clean_room_agent/execute/decomposed_adjustment.py,156,0.2,"max_content_fraction=0.2, stage_name=""failure_signal_extraction"","
+src/clean_room_agent/execute/decomposed_adjustment.py,387,0,"item_key=lambda pair: pair[0],"
+src/clean_room_agent/execute/decomposed_adjustment.py,119,6,current_path = line[6:]
+src/clean_room_agent/execute/decomposed_adjustment.py,459,2,"parts.append(f""\n<remaining_steps>\n{json.dumps(step_dicts, indent=2)}\n</remaining_steps>\n"")"
+src/clean_room_agent/execute/decomposed_adjustment.py,318,0,"item_key=lambda pair: f""{pair[0][0]}:{pair[1].id}"","
+src/clean_room_agent/execute/decomposed_adjustment.py,318,1,"item_key=lambda pair: f""{pair[0][0]}:{pair[1].id}"","
+src/clean_room_agent/execute/decomposed_plan.py,226,1,if len(files) == 1:
+src/clean_room_agent/execute/decomposed_plan.py,295,1,if n <= 1:
+src/clean_room_agent/execute/decomposed_plan.py,365,1,if len(parts) <= 1:
+src/clean_room_agent/execute/decomposed_plan.py,544,1,if len(steps) <= 1:
+src/clean_room_agent/execute/decomposed_plan.py,107,2,"prior_output = json.dumps(cp_list, indent=2)"
+src/clean_room_agent/execute/decomposed_plan.py,252,1,"for part_num, root in enumerate(sorted_roots, start=1):"
+src/clean_room_agent/execute/decomposed_plan.py,518,2,"prior_output = json.dumps(target_list, indent=2)"
+src/clean_room_agent/execute/decomposed_plan.py,302,1,"for j in range(i + 1, n):"
+src/clean_room_agent/execute/decomposed_plan.py,227,0,"desc = f""{type_str.capitalize()} {sym_str} in {files[0]}"""
+src/clean_room_agent/execute/decomposed_plan.py,233,0,"desc += f"" -- {cps[0].rationale}"""
+src/clean_room_agent/execute/decomposed_plan.py,200,0,"change_point_indices=[0],"
+src/clean_room_agent/execute/decomposed_plan.py,201,0,"affected_files=[cps[0].file_path],"
+src/clean_room_agent/execute/decomposed_plan.py,199,0,"description=f""{cps[0].change_type.capitalize()} {cps[0].symbol} in {cps[0].file_path}"","
+src/clean_room_agent/execute/decomposed_scaffold.py,147,2,"}, indent=2)"
+src/clean_room_agent/execute/decomposed_scaffold.py,214,-1,"header_basename = header_path.rsplit(""/"", 1)[-1] if ""/"" in header_path else header_path"
+src/clean_room_agent/execute/decomposed_scaffold.py,214,1,"header_basename = header_path.rsplit(""/"", 1)[-1] if ""/"" in header_path else header_path"
+src/clean_room_agent/execute/decomposed_scaffold.py,208,-2,"source_file = header_path[:-2] + "".c"" if header_path.endswith("".h"") else header_path + "".c"""
+src/clean_room_agent/execute/decomposed_scaffold.py,208,2,"source_file = header_path[:-2] + "".c"" if header_path.endswith("".h"") else header_path + "".c"""
+src/clean_room_agent/execute/decomposed_scaffold.py,291,-1,full_text = full_text[:-1].rstrip()
+src/clean_room_agent/execute/decomposed_scaffold.py,291,1,full_text = full_text[:-1].rstrip()
+src/clean_room_agent/execute/documentation.py,177,1,if count != 1:
+src/clean_room_agent/execute/documentation.py,179,1,"content = content.replace(edit.search, edit.replacement, 1)"
+src/clean_room_agent/execute/documentation.py,77,-1,"merged[-1] = (merged[-1][0], max(merged[-1][1], end))"
+src/clean_room_agent/execute/documentation.py,76,1,if merged and start <= merged[-1][1]:
+src/clean_room_agent/execute/documentation.py,77,1,"merged[-1] = (merged[-1][0], max(merged[-1][1], end))"
+src/clean_room_agent/execute/documentation.py,77,0,"merged[-1] = (merged[-1][0], max(merged[-1][1], end))"
+src/clean_room_agent/execute/documentation.py,76,-1,if merged and start <= merged[-1][1]:
+src/clean_room_agent/execute/parsers.py,220,0,sorted_count = 0
+src/clean_room_agent/execute/parsers.py,211,0,in_degree = {item.id: 0 for item in items}
+src/clean_room_agent/execute/parsers.py,223,1,sorted_count += 1
+src/clean_room_agent/execute/parsers.py,121,-1,if search_open == -1 or search_close == -1 or search_close <= search_open:
+src/clean_room_agent/execute/parsers.py,123,-1,if repl_open == -1 or repl_close == -1 or repl_close <= repl_open:
+src/clean_room_agent/execute/parsers.py,225,1,in_degree[neighbor] -= 1
+src/clean_room_agent/execute/parsers.py,100,2,s = s[2:]
+src/clean_room_agent/execute/parsers.py,104,-2,s = s[:-2]
+src/clean_room_agent/execute/parsers.py,121,1,if search_open == -1 or search_close == -1 or search_close <= search_open:
+src/clean_room_agent/execute/parsers.py,123,1,if repl_open == -1 or repl_close == -1 or repl_close <= repl_open:
+src/clean_room_agent/execute/parsers.py,217,1,in_degree[item.id] += 1
+src/clean_room_agent/execute/parsers.py,226,0,if in_degree[neighbor] == 0:
+src/clean_room_agent/execute/parsers.py,102,1,s = s[1:]
+src/clean_room_agent/execute/parsers.py,104,2,s = s[:-2]
+src/clean_room_agent/execute/parsers.py,106,-1,s = s[:-1]
+src/clean_room_agent/execute/parsers.py,219,0,"queue: deque[str] = deque(nid for nid, deg in in_degree.items() if deg == 0)"
+src/clean_room_agent/execute/parsers.py,262,0,if idx < 0 or idx >= total_change_points:
+src/clean_room_agent/execute/parsers.py,106,1,s = s[:-1]
+src/clean_room_agent/execute/parsers.py,265,1,"f""(valid range: 0-{total_change_points - 1})"""
+src/clean_room_agent/execute/patch.py,146,0.1,_ATOMIC_RETRY_DELAY = 0.1  # seconds
+src/clean_room_agent/execute/patch.py,145,5,_ATOMIC_RETRIES = 5 if _WIN32 else 0
+src/clean_room_agent/execute/patch.py,145,0,_ATOMIC_RETRIES = 5 if _WIN32 else 0
+src/clean_room_agent/execute/patch.py,64,0,if count == 0:
+src/clean_room_agent/execute/patch.py,66,1,elif count > 1:
+src/clean_room_agent/execute/patch.py,171,1,for attempt in range(_ATOMIC_RETRIES + 1):
+src/clean_room_agent/execute/patch.py,72,1,"simulated[edit.file_path] = content.replace(edit.search, edit.replacement, 1)"
+src/clean_room_agent/execute/prompts.py,465,1,"completed_section += f""Step {i+1}: {status}"""
+src/clean_room_agent/execute/prompts.py,476,1,"test_section += f""Validation {i+1}: {status}\n"""
+src/clean_room_agent/execute/prompts.py,571,1,"patterns_section += f""--- Pattern {i+1} ---\n{pattern}\n"""
+src/clean_room_agent/execute/prompts.py,797,1,"patterns_section += f""--- Pattern {i+1} ---\n{pattern}\n"""
+src/clean_room_agent/execute/scaffold.py,232,0,if result.returncode != 0:
+src/clean_room_agent/execute/scaffold.py,364,0,"comments.insert(0, text)"
+src/clean_room_agent/execute/scaffold.py,122,0,if result.returncode != 0:
+src/clean_room_agent/execute/scaffold.py,229,30,"timeout=30,"
+src/clean_room_agent/execute/scaffold.py,119,30,"timeout=30,"
+src/clean_room_agent/execute/scaffold.py,316,-2,"header = source_file[:-2] + "".h"""
+src/clean_room_agent/execute/scaffold.py,316,2,"header = source_file[:-2] + "".h"""
+src/clean_room_agent/execute/scaffold.py,191,1,"start_line=node.start_point[0] + 1,  # 1-indexed"
+src/clean_room_agent/execute/scaffold.py,192,1,"end_line=node.end_point[0] + 1,"
+src/clean_room_agent/execute/scaffold.py,377,1,"names = [n.strip() for n in match.group(1).split("","")]"
+src/clean_room_agent/execute/scaffold.py,191,0,"start_line=node.start_point[0] + 1,  # 1-indexed"
+src/clean_room_agent/execute/scaffold.py,192,0,"end_line=node.end_point[0] + 1,"
+src/clean_room_agent/extractors/dependencies.py,88,1,for _ in range(imp.level - 1):
+src/clean_room_agent/extractors/dependencies.py,143,2,target = target[2:]
+src/clean_room_agent/extractors/dependencies.py,110,2,c = c[2:]
+src/clean_room_agent/extractors/git_extractor.py,16,50,CO_CHANGE_MAX_FILES = 50
+src/clean_room_agent/extractors/git_extractor.py,19,2,CO_CHANGE_MIN_COUNT = 2
+src/clean_room_agent/extractors/git_extractor.py,151,500,"max_commits: int = 500,"
+src/clean_room_agent/extractors/git_extractor.py,61,0,if result.returncode != 0:
+src/clean_room_agent/extractors/git_extractor.py,81,0,if result.returncode != 0:
+src/clean_room_agent/extractors/git_extractor.py,113,0,insertions = 0
+src/clean_room_agent/extractors/git_extractor.py,114,0,deletions = 0
+src/clean_room_agent/extractors/git_extractor.py,191,0,if result.returncode != 0:
+src/clean_room_agent/extractors/git_extractor.py,102,4,if len(lines) < 4:
+src/clean_room_agent/extractors/git_extractor.py,221,2,if len(tracked_files) < 2:
+src/clean_room_agent/extractors/git_extractor.py,223,2,"for a, b in combinations(tracked_files, 2):"
+src/clean_room_agent/extractors/git_extractor.py,116,4,for line in lines[4:]:
+src/clean_room_agent/extractors/git_extractor.py,121,3,if len(parts) != 3:
+src/clean_room_agent/extractors/git_extractor.py,125,0,"ins = int(ins_str) if ins_str != ""-"" else 0"
+src/clean_room_agent/extractors/git_extractor.py,126,0,"del_ = int(del_str) if del_str != ""-"" else 0"
+src/clean_room_agent/extractors/git_extractor.py,226,1,"co_change_counts[pair] = co_change_counts.get(pair, 0) + 1"
+src/clean_room_agent/extractors/git_extractor.py,106,0,commit_hash = lines[0].strip()
+src/clean_room_agent/extractors/git_extractor.py,109,3,timestamp = lines[3].strip()
+src/clean_room_agent/extractors/git_extractor.py,226,0,"co_change_counts[pair] = co_change_counts.get(pair, 0) + 1"
+src/clean_room_agent/extractors/git_extractor.py,107,1,author = lines[1].strip() or None
+src/clean_room_agent/extractors/git_extractor.py,108,2,message = lines[2].strip() or None
+src/clean_room_agent/indexer/file_scanner.py,14,1048576,MAX_FILE_SIZE = 1_048_576  # 1 MB
+src/clean_room_agent/indexer/file_scanner.py,78,65536,chunk = f.read(65536)
+src/clean_room_agent/indexer/library_scanner.py,18,524288,_DEFAULT_LIBRARY_MAX_FILE_SIZE = 524_288
+src/clean_room_agent/indexer/library_scanner.py,115,0,"top_level = imp.module.split(""."")[0]"
+src/clean_room_agent/indexer/orchestrator.py,349,0,parse_errors = 0
+src/clean_room_agent/indexer/orchestrator.py,58,1,if len(candidates) == 1:
+src/clean_room_agent/indexer/orchestrator.py,490,0,total_scanned = 0
+src/clean_room_agent/indexer/orchestrator.py,491,0,total_new = 0
+src/clean_room_agent/indexer/orchestrator.py,492,0,total_changed = 0
+src/clean_room_agent/indexer/orchestrator.py,493,0,total_unchanged = 0
+src/clean_room_agent/indexer/orchestrator.py,494,0,total_parse_errors = 0
+src/clean_room_agent/indexer/orchestrator.py,495,0,total_read_errors = 0
+src/clean_room_agent/indexer/orchestrator.py,340,0,file_id = existing_map[p][0]
+src/clean_room_agent/indexer/orchestrator.py,343,0,file_id = existing_map[p][0]
+src/clean_room_agent/indexer/orchestrator.py,353,0,file_id_map[p] = existing_map[p][0]
+src/clean_room_agent/indexer/orchestrator.py,404,1000,elapsed_ms = int((time.monotonic() - start) * 1000)
+src/clean_room_agent/indexer/orchestrator.py,59,0,"return candidates[0][""id""]"
+src/clean_room_agent/indexer/orchestrator.py,325,1,if scanned_map[p].content_hash != existing_map[p][1]:
+src/clean_room_agent/indexer/orchestrator.py,581,0,stale_id = existing_map[stale_path][0]
+src/clean_room_agent/indexer/orchestrator.py,587,1000,elapsed_ms = int((time.monotonic() - start) * 1000)
+src/clean_room_agent/indexer/orchestrator.py,546,1,total_parse_errors += 1
+src/clean_room_agent/indexer/orchestrator.py,566,1,total_changed += 1
+src/clean_room_agent/indexer/orchestrator.py,568,1,total_new += 1
+src/clean_room_agent/indexer/orchestrator.py,536,1,total_unchanged += 1
+src/clean_room_agent/indexer/orchestrator.py,535,1,if existing_map[lf.relative_path][1] == content_hash:
+src/clean_room_agent/indexer/orchestrator.py,539,0,"queries.clear_file_children(curated_conn, existing_map[lf.relative_path][0])"
+src/clean_room_agent/indexer/orchestrator.py,331,1,"detail=f""old_hash={existing_map[p][1]} new_hash={scanned_map[p].content_hash}"","
+src/clean_room_agent/knowledge_base/html_parser.py,192,0,ordering = 0
+src/clean_room_agent/knowledge_base/html_parser.py,394,0,ordering = 0
+src/clean_room_agent/knowledge_base/html_parser.py,29,0,"self._in_heading: int = 0  # 0=no, 1/2/3=h level"
+src/clean_room_agent/knowledge_base/html_parser.py,31,0,self._nav_depth = 0
+src/clean_room_agent/knowledge_base/html_parser.py,32,0,self._aside_depth = 0
+src/clean_room_agent/knowledge_base/html_parser.py,268,0,self._depth = 0
+src/clean_room_agent/knowledge_base/html_parser.py,269,0,self._heading_level: int = 0
+src/clean_room_agent/knowledge_base/html_parser.py,440,1,ordering += 1
+src/clean_room_agent/knowledge_base/html_parser.py,45,1,self._nav_depth += 1
+src/clean_room_agent/knowledge_base/html_parser.py,48,1,self._aside_depth += 1
+src/clean_room_agent/knowledge_base/html_parser.py,90,1,self._nav_depth -= 1
+src/clean_room_agent/knowledge_base/html_parser.py,93,1,self._aside_depth -= 1
+src/clean_room_agent/knowledge_base/html_parser.py,109,0,self._in_heading = 0
+src/clean_room_agent/knowledge_base/html_parser.py,235,1,ordering += 1
+src/clean_room_agent/knowledge_base/html_parser.py,248,1,ordering += 1
+src/clean_room_agent/knowledge_base/html_parser.py,278,1,self._depth = 1
+src/clean_room_agent/knowledge_base/html_parser.py,281,1,self._depth += 1
+src/clean_room_agent/knowledge_base/html_parser.py,327,1,self._depth -= 1
+src/clean_room_agent/knowledge_base/html_parser.py,344,0,self._heading_level = 0
+src/clean_room_agent/knowledge_base/html_parser.py,39,0,return self._nav_depth > 0 or self._aside_depth > 0
+src/clean_room_agent/knowledge_base/html_parser.py,89,0,"if tag == ""nav"" and self._nav_depth > 0:"
+src/clean_room_agent/knowledge_base/html_parser.py,92,0,"if tag == ""aside"" and self._aside_depth > 0:"
+src/clean_room_agent/knowledge_base/html_parser.py,111,1,if level == 1:
+src/clean_room_agent/knowledge_base/html_parser.py,221,1,"if sec[""level""] == 1:"
+src/clean_room_agent/knowledge_base/html_parser.py,328,0,if self._depth <= 0:
+src/clean_room_agent/knowledge_base/html_parser.py,68,1,level = int(tag[1])
+src/clean_room_agent/knowledge_base/html_parser.py,116,1,"""level"": 1,"
+src/clean_room_agent/knowledge_base/html_parser.py,299,1,self._heading_level = int(tag[1])
+src/clean_room_agent/knowledge_base/html_parser.py,169,16,"char = chr(int(name, 16) if name.startswith(""x"") else int(name))"
+src/clean_room_agent/knowledge_base/html_parser.py,378,16,"char = chr(int(name, 16) if name.startswith(""x"") else int(name))"
+src/clean_room_agent/knowledge_base/indexer.py,78,0,sources_indexed: int = 0
+src/clean_room_agent/knowledge_base/indexer.py,79,0,sections_total: int = 0
+src/clean_room_agent/knowledge_base/indexer.py,80,0,bridge_files_created: int = 0
+src/clean_room_agent/knowledge_base/indexer.py,82,0,duration_ms: int = 0
+src/clean_room_agent/knowledge_base/indexer.py,300,0,n_bridge = 0
+src/clean_room_agent/knowledge_base/indexer.py,356,1,n_bridge += 1
+src/clean_room_agent/knowledge_base/indexer.py,146,1,result.sources_indexed += 1
+src/clean_room_agent/knowledge_base/indexer.py,156,1000,result.duration_ms = int((time.monotonic() - start) * 1000)
+src/clean_room_agent/knowledge_base/indexer.py,303,16,content_hash = hashlib.sha256(section.content.encode()).hexdigest()[:16]
+src/clean_room_agent/knowledge_base/indexer.py,243,120,"timeout=120,"
+src/clean_room_agent/knowledge_base/indexer.py,263,0,"md_text = md_files[0].read_text(encoding=""utf-8"", errors=""replace"")"
+src/clean_room_agent/knowledge_base/indexer.py,253,500,"pdf_file.name, e.stderr.decode(errors=""replace"")[:500],"
+src/clean_room_agent/knowledge_base/markdown_parser.py,28,0,category_start: int = 0
+src/clean_room_agent/knowledge_base/markdown_parser.py,29,0,ordering = 0
+src/clean_room_agent/knowledge_base/markdown_parser.py,110,0,ordering = 0
+src/clean_room_agent/knowledge_base/markdown_parser.py,78,1,ordering += 1
+src/clean_room_agent/knowledge_base/markdown_parser.py,49,1,ordering += 1
+src/clean_room_agent/knowledge_base/markdown_parser.py,53,1,"parts = title.split("" - "", 1)"
+src/clean_room_agent/knowledge_base/markdown_parser.py,64,1,rule_id = rule_m.group(1)
+src/clean_room_agent/knowledge_base/markdown_parser.py,129,1,ordering += 1
+src/clean_room_agent/knowledge_base/markdown_parser.py,36,1,"if m and m.group(1) == ""##"":"
+src/clean_room_agent/knowledge_base/markdown_parser.py,140,1,level = len(m.group(1))
+src/clean_room_agent/knowledge_base/markdown_parser.py,148,2,parent_path = heading_stack[-1][2] if heading_stack else None
+src/clean_room_agent/knowledge_base/markdown_parser.py,153,1,"section_type = ""chapter"" if level == 1 else ""section"""
+src/clean_room_agent/knowledge_base/markdown_parser.py,160,1,"""start_line"": i + 1,"
+src/clean_room_agent/knowledge_base/markdown_parser.py,51,2,title = m.group(2).strip()
+src/clean_room_agent/knowledge_base/markdown_parser.py,65,2,description = rule_m.group(2).strip()
+src/clean_room_agent/knowledge_base/markdown_parser.py,92,1,"start_line=category_start + 1,"
+src/clean_room_agent/knowledge_base/markdown_parser.py,141,2,title = m.group(2).strip()
+src/clean_room_agent/knowledge_base/markdown_parser.py,145,0,while heading_stack and heading_stack[-1][0] >= level:
+src/clean_room_agent/knowledge_base/markdown_parser.py,148,-1,parent_path = heading_stack[-1][2] if heading_stack else None
+src/clean_room_agent/knowledge_base/markdown_parser.py,54,0,code = parts[0].strip() if parts else title
+src/clean_room_agent/knowledge_base/markdown_parser.py,75,1,"start_line=i + 1,"
+src/clean_room_agent/knowledge_base/markdown_parser.py,76,1,"end_line=i + 1,"
+src/clean_room_agent/knowledge_base/markdown_parser.py,145,-1,while heading_stack and heading_stack[-1][0] >= level:
+src/clean_room_agent/knowledge_base/markdown_parser.py,148,1,parent_path = heading_stack[-1][2] if heading_stack else None
+src/clean_room_agent/knowledge_base/markdown_parser.py,46,1,"start_line=category_start + 1,"
+src/clean_room_agent/knowledge_base/markdown_parser.py,145,1,while heading_stack and heading_stack[-1][0] >= level:
+src/clean_room_agent/knowledge_base/metadata.py,119,0,best_score = 0
+src/clean_room_agent/knowledge_base/metadata.py,148,1,name = match.group(1)
+src/clean_room_agent/knowledge_base/metadata.py,121,1,score = sum(1 for kw in keywords if kw.lower() in text)
+src/clean_room_agent/knowledge_base/metadata.py,156,2000,text = content[:2000].lower()
+src/clean_room_agent/knowledge_base/metadata.py,90,500,"search_text = (title + "" "" + content[:500]).lower()"
+src/clean_room_agent/knowledge_base/models.py,51,60,return path[:60]  # Limit length
+src/clean_room_agent/knowledge_base/text_parser.py,92,350,return 350
+src/clean_room_agent/knowledge_base/text_parser.py,224,80,if len(title) > 80:
+src/clean_room_agent/knowledge_base/text_parser.py,209,30,if len(title) > 30:
+src/clean_room_agent/knowledge_base/text_parser.py,90,50,"if _PREFACE_RE.match(line.lstrip(""\x0c"").strip()) and i > 50:"
+src/clean_room_agent/knowledge_base/text_parser.py,110,0,prev_blank = i > 0 and not lines[i - 1].strip()
+src/clean_room_agent/knowledge_base/text_parser.py,167,1,sec_num = m.group(1)
+src/clean_room_agent/knowledge_base/text_parser.py,200,2,title = m.group(2).strip()
+src/clean_room_agent/knowledge_base/text_parser.py,245,1,if idx + 1 < len(headings):
+src/clean_room_agent/knowledge_base/text_parser.py,130,1,num_raw = m.group(1)
+src/clean_room_agent/knowledge_base/text_parser.py,171,2,if not title or len(title) < 2:
+src/clean_room_agent/knowledge_base/text_parser.py,207,0,if title and title[0].islower():
+src/clean_room_agent/knowledge_base/text_parser.py,137,3,if not title or len(title) < 3 or not title[0].isupper():
+src/clean_room_agent/knowledge_base/text_parser.py,139,3,if title and len(title) >= 3:
+src/clean_room_agent/knowledge_base/text_parser.py,154,3,if title and len(title) >= 3 and title[0].isupper():
+src/clean_room_agent/knowledge_base/text_parser.py,168,2,title = m.group(2).strip()
+src/clean_room_agent/knowledge_base/text_parser.py,174,200,"if re.search(r'\d+\s*$', title) and i < body_start + 200:"
+src/clean_room_agent/knowledge_base/text_parser.py,246,1,"end_line = headings[idx + 1][""line""]"
+src/clean_room_agent/knowledge_base/text_parser.py,268,1,"start_line=start_line + 1,  # 1-indexed"
+src/clean_room_agent/knowledge_base/text_parser.py,131,2,title = m.group(2).strip()
+src/clean_room_agent/knowledge_base/text_parser.py,152,1,letter = m.group(1).upper()
+src/clean_room_agent/knowledge_base/text_parser.py,153,2,title = m.group(2).strip()
+src/clean_room_agent/knowledge_base/text_parser.py,110,1,prev_blank = i > 0 and not lines[i - 1].strip()
+src/clean_room_agent/knowledge_base/text_parser.py,154,0,if title and len(title) >= 3 and title[0].isupper():
+src/clean_room_agent/knowledge_base/text_parser.py,184,0,"parent_path = f""ch{parts[0]}"""
+src/clean_room_agent/knowledge_base/text_parser.py,137,0,if not title or len(title) < 3 or not title[0].isupper():
+src/clean_room_agent/llm/client.py,19,256,OUTPUT_MARGIN_TOKENS = 256
+src/clean_room_agent/llm/client.py,27,0.0,temperature: float = 0.0
+src/clean_room_agent/llm/client.py,34,4096,max_tokens: int = 4096
+src/clean_room_agent/llm/client.py,35,32768,context_window: int = 32768
+src/clean_room_agent/llm/client.py,64,-1,if open_idx == -1:
+src/clean_room_agent/llm/client.py,64,1,if open_idx == -1:
+src/clean_room_agent/llm/client.py,70,-1,if close_idx == -1 or close_idx < content_start:
+src/clean_room_agent/llm/client.py,129,1,"num_predict = max(1, self.config.context_window - input_tokens - OUTPUT_MARGIN_TOKENS)"
+src/clean_room_agent/llm/client.py,70,1,if close_idx == -1 or close_idx < content_start:
+src/clean_room_agent/llm/client.py,90,300.0,self._http = httpx.Client(timeout=300.0)
+src/clean_room_agent/llm/client.py,147,1000,elapsed_ms = int((time.monotonic() - start) * 1000)
+src/clean_room_agent/llm/client.py,223,1000,elapsed = int((time.monotonic() - start) * 1000)
+src/clean_room_agent/llm/client.py,116,0,input_tokens = (len(prompt) + (len(system) if system else 0)) // CHARS_PER_TOKEN_CONSERVATIVE
+src/clean_room_agent/llm/client.py,210,1000,elapsed = int((time.monotonic() - start) * 1000)
+src/clean_room_agent/llm/enrichment.py,103,0,enriched = 0
+src/clean_room_agent/llm/enrichment.py,104,0,skipped = 0
+src/clean_room_agent/llm/enrichment.py,105,0,promoted = 0
+src/clean_room_agent/llm/enrichment.py,204,1,enriched += 1
+src/clean_room_agent/llm/enrichment.py,118,1,skipped += 1
+src/clean_room_agent/llm/enrichment.py,143,1,skipped += 1
+src/clean_room_agent/llm/enrichment.py,219,1,promoted += 1
+src/clean_room_agent/llm/enrichment.py,149,1000,elapsed_ms = int((time.monotonic() - t0) * 1000)
+src/clean_room_agent/llm/router.py,8,0.0,_DEFAULT_TEMPERATURE = 0.0
+src/clean_room_agent/llm/router.py,97,8,self._max_tokens = {r: self._context_window[r] // 8 for r in self._active_roles}
+src/clean_room_agent/orchestrator/common.py,15,0,total = 0
+src/clean_room_agent/orchestrator/common.py,38,0,total_latency = 0
+src/clean_room_agent/orchestrator/common.py,100,0,in_degree = {get_id(item): 0 for item in items}
+src/clean_room_agent/orchestrator/common.py,122,1,in_degree[neighbor] -= 1
+src/clean_room_agent/orchestrator/common.py,114,1,in_degree[get_id(item)] += 1
+src/clean_room_agent/orchestrator/common.py,123,0,if in_degree[neighbor] == 0:
+src/clean_room_agent/orchestrator/common.py,116,0,"queue = deque(node_id for node_id, degree in in_degree.items() if degree == 0)"
+src/clean_room_agent/orchestrator/common.py,72,8,"tmp_file = tmp_dir / f""plan_{uuid.uuid4().hex[:8]}.json"""
+src/clean_room_agent/orchestrator/git_ops.py,225,0,if result.returncode != 0:
+src/clean_room_agent/orchestrator/git_ops.py,184,0,if merge_result.returncode == 0:
+src/clean_room_agent/orchestrator/git_ops.py,207,0,if result.returncode != 0:
+src/clean_room_agent/orchestrator/git_ops.py,236,0,"current_branch = current.stdout.strip() if current.returncode == 0 else """""
+src/clean_room_agent/orchestrator/lifecycle.py,284,0,"parts_completed: int = 0,"
+src/clean_room_agent/orchestrator/lifecycle.py,285,0,"steps_completed: int = 0,"
+src/clean_room_agent/orchestrator/lifecycle.py,287,0,"total_steps: int = 0,"
+src/clean_room_agent/orchestrator/lifecycle.py,290,1,primary_exc = sys.exc_info()[1]
+src/clean_room_agent/orchestrator/lifecycle.py,193,0,"if not isinstance(max_diff_chars, int) or max_diff_chars <= 0:"
+src/clean_room_agent/orchestrator/lifecycle.py,257,0,"sequence_order=0,"
+src/clean_room_agent/orchestrator/lifecycle.py,359,0,) from cleanup_errors[0]
+src/clean_room_agent/orchestrator/recovery.py,20,50000,MAX_CUMULATIVE_DIFF_CHARS = 50_000
+src/clean_room_agent/orchestrator/runner.py,155,0,"parts_completed: int = 0,"
+src/clean_room_agent/orchestrator/runner.py,156,0,"steps_completed: int = 0,"
+src/clean_room_agent/orchestrator/runner.py,158,0,"total_steps: int = 0,"
+src/clean_room_agent/orchestrator/runner.py,300,0,parts_completed = 0
+src/clean_room_agent/orchestrator/runner.py,301,0,steps_completed = 0
+src/clean_room_agent/orchestrator/runner.py,302,0,all_steps_count = 0
+src/clean_room_agent/orchestrator/runner.py,303,0,sequence_order = 0
+src/clean_room_agent/orchestrator/runner.py,1280,0,steps_completed = 0
+src/clean_room_agent/orchestrator/runner.py,1281,0,sequence_order = 0
+src/clean_room_agent/orchestrator/runner.py,340,1,sequence_order += 1
+src/clean_room_agent/orchestrator/runner.py,1200,1,parts_completed += 1
+src/clean_room_agent/orchestrator/runner.py,1329,1,sequence_order += 1
+src/clean_room_agent/orchestrator/runner.py,402,1,sequence_order += 1
+src/clean_room_agent/orchestrator/runner.py,519,1,sequence_order += 1
+src/clean_room_agent/orchestrator/runner.py,743,0,step_idx = 0
+src/clean_room_agent/orchestrator/runner.py,1284,1,for attempt in range(max_retries + 1):
+src/clean_room_agent/orchestrator/runner.py,1361,1,steps_completed = 1
+src/clean_room_agent/orchestrator/runner.py,1388,1,"total_parts=1,"
+src/clean_room_agent/orchestrator/runner.py,1389,1,"total_steps=1,"
+src/clean_room_agent/orchestrator/runner.py,1395,1,"parts_completed=1 if steps_completed else 0,"
+src/clean_room_agent/orchestrator/runner.py,1395,0,"parts_completed=1 if steps_completed else 0,"
+src/clean_room_agent/orchestrator/runner.py,418,1,sequence_order += 1
+src/clean_room_agent/orchestrator/runner.py,748,0,attempt_num = 0
+src/clean_room_agent/orchestrator/runner.py,929,1,step_idx += 1
+src/clean_room_agent/orchestrator/runner.py,980,1,sequence_order += 1
+src/clean_room_agent/orchestrator/runner.py,1043,1,sequence_order += 1
+src/clean_room_agent/orchestrator/runner.py,1285,0,"suffix = f"":retry_{attempt}"" if attempt > 0 else """""
+src/clean_room_agent/orchestrator/runner.py,1316,1,"raw_conn, impl_task_run_id, attempt + 1,"
+src/clean_room_agent/orchestrator/runner.py,1386,1,"parts_completed=1 if steps_completed else 0,"
+src/clean_room_agent/orchestrator/runner.py,1386,0,"parts_completed=1 if steps_completed else 0,"
+src/clean_room_agent/orchestrator/runner.py,852,1,steps_completed += 1
+src/clean_room_agent/orchestrator/runner.py,1059,1,sequence_order += 1
+src/clean_room_agent/orchestrator/runner.py,1181,0,"validation = run_validation(repo_path, config, raw_conn, 0)"
+src/clean_room_agent/orchestrator/runner.py,572,1,for attempt in range(max_retries + 1):
+src/clean_room_agent/orchestrator/runner.py,700,1,steps_completed += 1
+src/clean_room_agent/orchestrator/runner.py,750,1,for attempt in range(max_retries + 1):
+src/clean_room_agent/orchestrator/runner.py,751,1,attempt_num = attempt + 1
+src/clean_room_agent/orchestrator/runner.py,800,1,sequence_order += 1
+src/clean_room_agent/orchestrator/runner.py,903,1,sequence_order += 1
+src/clean_room_agent/orchestrator/runner.py,1075,1,for test_attempt in range(max_test_retries + 1):
+src/clean_room_agent/orchestrator/runner.py,1121,1,sequence_order += 1
+src/clean_room_agent/orchestrator/runner.py,573,0,"suffix = f"":retry_{attempt}"" if attempt > 0 else """""
+src/clean_room_agent/orchestrator/runner.py,578,0,if attempt == 0:
+src/clean_room_agent/orchestrator/runner.py,754,0,"suffix = f"":retry_{attempt}"" if attempt > 0 else """""
+src/clean_room_agent/orchestrator/runner.py,826,1,sequence_order += 1
+src/clean_room_agent/orchestrator/runner.py,917,1,adjustment_counts[part.id] = adj_count + 1
+src/clean_room_agent/orchestrator/runner.py,1076,0,"suffix = f"":retry_{test_attempt}"" if test_attempt > 0 else """""
+src/clean_room_agent/orchestrator/runner.py,1146,1,sequence_order += 1
+src/clean_room_agent/orchestrator/runner.py,1198,1,steps_completed -= 1
+src/clean_room_agent/orchestrator/runner.py,1109,1,"raw_conn, ti_task_run_id, test_attempt + 1,"
+src/clean_room_agent/orchestrator/runner.py,713,1,"stub.name, attempt + 1, e,"
+src/clean_room_agent/orchestrator/runner.py,618,1,"stub.name, attempt + 1, max_retries + 1,"
+src/clean_room_agent/orchestrator/runner.py,693,1,"stub.name, max_retries + 1,"
+src/clean_room_agent/orchestrator/runner.py,910,1,sorted_steps[step_idx + 1:] = adjustment.revised_steps
+src/clean_room_agent/orchestrator/runner.py,587,0,"kb_patterns=kb_patterns if attempt == 0 else None,"
+src/clean_room_agent/orchestrator/runner.py,655,1,steps_completed += 1
+src/clean_room_agent/orchestrator/runner.py,880,1,remaining = sorted_steps[step_idx + 1:]
+src/clean_room_agent/orchestrator/validator.py,19,4000,_MAX_VALIDATION_OUTPUT_CHARS = 4000
+src/clean_room_agent/orchestrator/validator.py,88,0,"test_success = test_output[""returncode""] == 0"
+src/clean_room_agent/orchestrator/validator.py,80,0,"if not isinstance(timeout, int) or timeout <= 0:"
+src/clean_room_agent/orchestrator/validator.py,156,-1,"""returncode"": -1,"
+src/clean_room_agent/orchestrator/validator.py,166,1,failing.append(match.group(1))
+src/clean_room_agent/orchestrator/validator.py,156,1,"""returncode"": -1,"
+src/clean_room_agent/orchestrator/validator.py,170,1,failing.append(match.group(1))
+src/clean_room_agent/parsers/base.py,44,0,level: int = 0  # for relative imports (number of dots)
+src/clean_room_agent/parsers/python_parser.py,65,1,line = node.start_point[0] + 1  # tree-sitter uses 0-based lines
+src/clean_room_agent/parsers/python_parser.py,371,0,level = 0
+src/clean_room_agent/parsers/python_parser.py,65,0,line = node.start_point[0] + 1  # tree-sitter uses 0-based lines
+src/clean_room_agent/parsers/python_parser.py,149,1,start_line = outer.start_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,150,1,end_line = outer.end_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,183,1,start_line = outer.start_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,184,1,end_line = outer.end_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,149,0,start_line = outer.start_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,150,0,end_line = outer.end_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,183,0,start_line = outer.start_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,184,0,end_line = outer.end_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,441,1,line = node.start_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,441,0,line = node.start_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,210,1,start_line = node.start_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,211,1,end_line = node.end_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,418,0,"is_relative=level > 0,"
+src/clean_room_agent/parsers/python_parser.py,210,0,start_line = node.start_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,211,0,end_line = node.end_point[0] + 1
+src/clean_room_agent/parsers/python_parser.py,302,1,"return _node_text(string_node, source), string_node.start_point[0] + 1"
+src/clean_room_agent/parsers/python_parser.py,350,0,"level=0,"
+src/clean_room_agent/parsers/python_parser.py,302,0,"return _node_text(string_node, source), string_node.start_point[0] + 1"
+src/clean_room_agent/parsers/python_parser.py,245,1,"line=string_node.start_point[0] + 1,"
+src/clean_room_agent/parsers/python_parser.py,360,0,"level=0,"
+src/clean_room_agent/parsers/python_parser.py,245,0,"line=string_node.start_point[0] + 1,"
+src/clean_room_agent/parsers/ts_js_parser.py,208,1,comment_end = comment_node.end_point[0] + 1
+src/clean_room_agent/parsers/ts_js_parser.py,187,0,cleaned.pop(0)
+src/clean_room_agent/parsers/ts_js_parser.py,208,0,comment_end = comment_node.end_point[0] + 1
+src/clean_room_agent/parsers/ts_js_parser.py,277,0,"level=0,"
+src/clean_room_agent/parsers/ts_js_parser.py,186,0,while cleaned and not cleaned[0]:
+src/clean_room_agent/parsers/ts_js_parser.py,188,-1,while cleaned and not cleaned[-1]:
+src/clean_room_agent/parsers/ts_js_parser.py,196,1,"tag, value = match.group(1), match.group(2).strip()"
+src/clean_room_agent/parsers/ts_js_parser.py,222,1,line = node.start_point[0] + 1
+src/clean_room_agent/parsers/ts_js_parser.py,325,0,"level=0,"
+src/clean_room_agent/parsers/ts_js_parser.py,188,1,while cleaned and not cleaned[-1]:
+src/clean_room_agent/parsers/ts_js_parser.py,210,1,if sym.start_line == comment_end + 1 or sym.start_line == comment_end:
+src/clean_room_agent/parsers/ts_js_parser.py,222,0,line = node.start_point[0] + 1
+src/clean_room_agent/parsers/ts_js_parser.py,196,2,"tag, value = match.group(1), match.group(2).strip()"
+src/clean_room_agent/parsers/ts_js_parser.py,79,1,"start_line=child.start_point[0] + 1,"
+src/clean_room_agent/parsers/ts_js_parser.py,80,1,"end_line=child.end_point[0] + 1,"
+src/clean_room_agent/parsers/ts_js_parser.py,143,1,"start_line=child.start_point[0] + 1,"
+src/clean_room_agent/parsers/ts_js_parser.py,144,1,"end_line=child.end_point[0] + 1,"
+src/clean_room_agent/parsers/ts_js_parser.py,177,3,line = line[3:].strip()
+src/clean_room_agent/parsers/ts_js_parser.py,79,0,"start_line=child.start_point[0] + 1,"
+src/clean_room_agent/parsers/ts_js_parser.py,80,0,"end_line=child.end_point[0] + 1,"
+src/clean_room_agent/parsers/ts_js_parser.py,143,0,"start_line=child.start_point[0] + 1,"
+src/clean_room_agent/parsers/ts_js_parser.py,144,0,"end_line=child.end_point[0] + 1,"
+src/clean_room_agent/parsers/ts_js_parser.py,166,1,"line=node.start_point[0] + 1,"
+src/clean_room_agent/parsers/ts_js_parser.py,179,-2,line = line[:-2].strip()
+src/clean_room_agent/parsers/ts_js_parser.py,225,2,content = text[2:].strip()
+src/clean_room_agent/parsers/ts_js_parser.py,166,0,"line=node.start_point[0] + 1,"
+src/clean_room_agent/parsers/ts_js_parser.py,179,2,line = line[:-2].strip()
+src/clean_room_agent/parsers/ts_js_parser.py,183,1,line = line[1:].strip()
+src/clean_room_agent/parsers/ts_js_parser.py,227,2,content = text[2:-2].strip()
+src/clean_room_agent/parsers/ts_js_parser.py,227,-2,content = text[2:-2].strip()
+src/clean_room_agent/query/api.py,44,900,_IN_CHUNK_SIZE = 900
+src/clean_room_agent/query/api.py,276,10,"def get_recent_commits_for_file(self, file_id: int, limit: int = 10) -> list[Commit]:"
+src/clean_room_agent/query/api.py,134,0,"for i in range(0, len(file_ids), _IN_CHUNK_SIZE):"
+src/clean_room_agent/query/api.py,306,0,).fetchone()[0]
+src/clean_room_agent/query/api.py,451,0,"for i in range(0, len(file_ids), _IN_CHUNK_SIZE):"
+src/clean_room_agent/query/api.py,298,2,"co_changes=self.get_co_change_neighbors(file_id, min_count=2),"
+src/clean_room_agent/report/citations.py,111,0,i = 0
+src/clean_room_agent/report/citations.py,112,1,line = 1
+src/clean_room_agent/report/citations.py,113,1,col = 1
+src/clean_room_agent/report/citations.py,229,0,offset = 0
+src/clean_room_agent/report/citations.py,245,4,i += 4
+src/clean_room_agent/report/citations.py,255,1,i += 1
+src/clean_room_agent/report/citations.py,282,1,i += 1
+src/clean_room_agent/report/citations.py,131,1,i += 1
+src/clean_room_agent/report/citations.py,132,1,col += 1
+src/clean_room_agent/report/citations.py,174,0,count = 0
+src/clean_room_agent/report/citations.py,241,2,i = start + 2  # after [@
+src/clean_room_agent/report/citations.py,249,1,i += 1
+src/clean_room_agent/report/citations.py,259,1,i += 1
+src/clean_room_agent/report/citations.py,263,0,if first_id <= 0:
+src/clean_room_agent/report/citations.py,268,2,i += 2
+src/clean_room_agent/report/citations.py,126,1,line += 1
+src/clean_room_agent/report/citations.py,127,1,col = 1
+src/clean_room_agent/report/citations.py,128,1,i += 1
+src/clean_room_agent/report/citations.py,146,1,if len(matches) > 1:
+src/clean_room_agent/report/citations.py,148,0,required_positions[required] = matches[0]
+src/clean_room_agent/report/citations.py,178,0,if count == 0:
+src/clean_room_agent/report/citations.py,271,1,i += 1
+src/clean_room_agent/report/citations.py,275,0,if last_id <= 0:
+src/clean_room_agent/report/citations.py,83,0,if self.start_id <= 0 or self.end_id <= 0:
+src/clean_room_agent/report/citations.py,162,1,"for j in range(idx + 1, len(headings)):"
+src/clean_room_agent/report/citations.py,163,1,end = headings[j][1]
+src/clean_room_agent/report/citations.py,177,1,count += 1
+src/clean_room_agent/report/citations.py,267,1,"if i + 1 < n and text[i:i + 2] == "".."":"
+src/clean_room_agent/report/citations.py,93,1,"return list(range(self.start_id, self.end_id + 1))"
+src/clean_room_agent/report/citations.py,118,1,"if ch == ""["" and i + 1 < n and text[i + 1] == ""@"":"
+src/clean_room_agent/report/citations.py,267,2,"if i + 1 < n and text[i:i + 2] == "".."":"
+src/clean_room_agent/report/citations.py,232,2,"name = line[2:].rstrip(""\r\n"")"
+src/clean_room_agent/report/common_stages.py,35,1,if len(calls) != 1:
+src/clean_room_agent/report/common_stages.py,37,0,call = calls[0]
+src/clean_room_agent/report/common_stages.py,61,-1,if start == -1 or end == -1 or end < start:
+src/clean_room_agent/report/common_stages.py,61,1,if start == -1 or end == -1 or end < start:
+src/clean_room_agent/report/common_stages.py,63,1,raw = text[start:end + 1]
+src/clean_room_agent/report/dataclasses.py,15,0,retries: int = 0
+src/clean_room_agent/report/orchestrator.py,38,1,_CONTEXT_PACKAGE_SCHEMA_VERSION = 1
+src/clean_room_agent/report/orchestrator.py,39,2,_DEFAULT_MAX_SECTION_REVISION_ROUNDS = 2
+src/clean_room_agent/report/orchestrator.py,40,1,_DEFAULT_MAX_COHERENCE_REVISION_ROUNDS = 1
+src/clean_room_agent/report/orchestrator.py,138,0,if max_section_retries < 0:
+src/clean_room_agent/report/orchestrator.py,140,0,if max_coherence_retries < 0:
+src/clean_room_agent/report/orchestrator.py,324,0,if len(names) == 0:
+src/clean_room_agent/report/orchestrator.py,348,0,retries = 0
+src/clean_room_agent/report/orchestrator.py,160,0,coherence_round = 0
+src/clean_room_agent/report/orchestrator.py,187,1,coherence_round += 1
+src/clean_room_agent/report/orchestrator.py,127,8,"report_task_id = f""report:{target_task_id}:{uuid.uuid4().hex[:8]}"""
+src/clean_room_agent/report/orchestrator.py,470,1,retries += 1
+src/clean_room_agent/report/orchestrator.py,477,1,"retries=retries - 1,"
+src/clean_room_agent/report/preflight.py,45,0,).fetchone()[0]
+src/clean_room_agent/report/preflight.py,46,0,if task_count == 0:
+src/clean_room_agent/report/preflight.py,54,0,).fetchone()[0]
+src/clean_room_agent/report/preflight.py,55,0,if cp_count == 0:
+src/clean_room_agent/report/review_orchestrator.py,40,1,_CONTEXT_PACKAGE_SCHEMA_VERSION = 1
+src/clean_room_agent/report/review_orchestrator.py,41,3000,_EVIDENCE_CHUNK_CHARS = 3000
+src/clean_room_agent/report/review_orchestrator.py,305,0,verified = 0
+src/clean_room_agent/report/review_orchestrator.py,486,0,if len(candidates) == 0:
+src/clean_room_agent/report/review_orchestrator.py,546,0,chunk_index = 0
+src/clean_room_agent/report/review_orchestrator.py,547,0,start = 0
+src/clean_room_agent/report/review_orchestrator.py,499,1,"for idx, batch in enumerate(batches, start=1):"
+src/clean_room_agent/report/review_orchestrator.py,542,0,if len(text) == 0:
+src/clean_room_agent/report/review_orchestrator.py,552,1,chunk_index += 1
+src/clean_room_agent/report/review_orchestrator.py,560,1,"counts[unit.field] = counts.get(unit.field, 0) + 1"
+src/clean_room_agent/report/review_orchestrator.py,247,0.0,if score < 0.0 or score > 1.0:
+src/clean_room_agent/report/review_orchestrator.py,247,1.0,if score < 0.0 or score > 1.0:
+src/clean_room_agent/report/review_orchestrator.py,443,1,verified += 1
+src/clean_room_agent/report/review_orchestrator.py,560,0,"counts[unit.field] = counts.get(unit.field, 0) + 1"
+src/clean_room_agent/report/review_orchestrator.py,832,0,author_files = sorted({op[0] for op in author_ops})
+src/clean_room_agent/report/review_orchestrator.py,833,0,reviewer_files = sorted({op[0] for op in reviewer_ops})
+src/clean_room_agent/report/review_orchestrator.py,863,-1,"ops.append((edit.file_path, -1, -1, digest))"
+src/clean_room_agent/report/review_orchestrator.py,155,8,"review_task_id = f""review:{report_id}:{uuid.uuid4().hex[:8]}"""
+src/clean_room_agent/report/review_orchestrator.py,347,1,"for batch_idx, batch in enumerate(batches, start=1):"
+src/clean_room_agent/report/review_orchestrator.py,544,0,"units.append(_EvidenceUnit(unit_id, field, 0, 0, 0, text))"
+src/clean_room_agent/report/review_orchestrator.py,578,0,"""chunk_count"": counts.get(field, 0),"
+src/clean_room_agent/report/review_orchestrator.py,863,1,"ops.append((edit.file_path, -1, -1, digest))"
+src/clean_room_agent/report/review_orchestrator.py,912,1,"matches.append(f""[occurrence {idx + 1}]\n{part.strip()}"")"
+src/clean_room_agent/retrieval/budget.py,9,0.9,SAFETY_MARGIN = 0.9
+src/clean_room_agent/retrieval/budget.py,14,1,"return max(1, len(text) // CHARS_PER_TOKEN)"
+src/clean_room_agent/retrieval/budget.py,24,1,"return max(1, len(text) // CHARS_PER_TOKEN_CONSERVATIVE)"
+src/clean_room_agent/retrieval/budget.py,48,0,self._used = 0
+src/clean_room_agent/retrieval/budget.py,52,0,"return max(0, self._effective - self._used)"
+src/clean_room_agent/retrieval/budget.py,66,0,if tokens < 0:
+src/clean_room_agent/retrieval/context_assembly.py,31,0,"_DETAIL_PRIORITY = {""primary"": 0, ""supporting"": 1, ""type_context"": 2}"
+src/clean_room_agent/retrieval/context_assembly.py,31,1,"_DETAIL_PRIORITY = {""primary"": 0, ""supporting"": 1, ""type_context"": 2}"
+src/clean_room_agent/retrieval/context_assembly.py,31,2,"_DETAIL_PRIORITY = {""primary"": 0, ""supporting"": 1, ""type_context"": 2}"
+src/clean_room_agent/retrieval/context_assembly.py,588,0,prev_end = 0
+src/clean_room_agent/retrieval/context_assembly.py,147,5,if abs(estimated - actual_framing) > 5:
+src/clean_room_agent/retrieval/context_assembly.py,267,0,meta_tokens = estimate_tokens(metadata_summary) if metadata_summary else 0
+src/clean_room_agent/retrieval/context_assembly.py,594,0,"doc_lines = docstring_lines_by_symbol.get(cs.symbol_id, 0)  # 0 = no docstring found"
+src/clean_room_agent/retrieval/context_assembly.py,595,0,if doc_lines > 0:
+src/clean_room_agent/retrieval/context_assembly.py,590,0,if prev_end > 0 and cs.start_line > prev_end + 1:
+src/clean_room_agent/retrieval/context_assembly.py,584,1,"doc_line_count = doc.content.count(""\n"") + 1"
+src/clean_room_agent/retrieval/context_assembly.py,590,1,if prev_end > 0 and cs.start_line > prev_end + 1:
+src/clean_room_agent/retrieval/context_assembly.py,549,1,idx = cs.start_line - 1
+src/clean_room_agent/retrieval/context_assembly.py,550,0,if 0 <= idx < len(lines):
+src/clean_room_agent/retrieval/context_assembly.py,597,1,"sig_end = min(cs.start_line + 1 + doc_lines, cs.end_line, len(lines))"
+src/clean_room_agent/retrieval/context_assembly.py,602,0,"chunk = ""\n"".join(lines[max(0, cs.start_line - 1):sig_end])"
+src/clean_room_agent/retrieval/context_assembly.py,602,1,"chunk = ""\n"".join(lines[max(0, cs.start_line - 1):sig_end])"
+src/clean_room_agent/retrieval/dataclasses.py,196,0,total_token_estimate: int = 0
+src/clean_room_agent/retrieval/dataclasses.py,20,0,if self.context_window <= 0:
+src/clean_room_agent/retrieval/dataclasses.py,22,0,if self.reserved_tokens < 0:
+src/clean_room_agent/retrieval/kb_stage.py,19,30,MAX_KB_CANDIDATES = 30
+src/clean_room_agent/retrieval/kb_stage.py,20,4,MAX_KB_DOMAINS = 4
+src/clean_room_agent/retrieval/kb_stage.py,21,8,MAX_KB_FUNCTIONS = 8
+src/clean_room_agent/retrieval/kb_stage.py,22,4,MAX_KB_HEADERS = 4
+src/clean_room_agent/retrieval/kb_stage.py,23,8,MAX_KB_KEYWORDS = 8
+src/clean_room_agent/retrieval/kb_stage.py,55,0,return 0
+src/clean_room_agent/retrieval/kb_stage.py,47,0,return 0
+src/clean_room_agent/retrieval/kb_stage.py,54,8,return 8
+src/clean_room_agent/retrieval/kb_stage.py,50,20,return 20
+src/clean_room_agent/retrieval/kb_stage.py,52,10,return 10
+src/clean_room_agent/retrieval/kb_stage.py,72,0,if score > 0:
+src/clean_room_agent/retrieval/kb_stage.py,71,1,score = sum(1 for kw in kws if kw.lower() in text)
+src/clean_room_agent/retrieval/kb_stage.py,80,1,called = {m.group(1).lower() for m in _FUNC_CALL_RE.finditer(text)}
+src/clean_room_agent/retrieval/kb_stage.py,81,0,words = {w.group(0).lower() for w in _WORD_RE.finditer(text)}
+src/clean_room_agent/retrieval/kb_stage.py,115,80,"candidates.append(KBCandidate(f.id, f.path, f.language, 80, f""domain={domain}""))"
+src/clean_room_agent/retrieval/kb_stage.py,119,75,"candidates.append(KBCandidate(f.id, f.path, f.language, 75, f""related_function={fn}""))"
+src/clean_room_agent/retrieval/kb_stage.py,123,70,"candidates.append(KBCandidate(f.id, f.path, f.language, 70, f""header={hdr}""))"
+src/clean_room_agent/retrieval/kb_stage.py,127,50,"candidates.append(KBCandidate(f.id, f.path, f.language, 50, f""concept={kw}""))"
+src/clean_room_agent/retrieval/kb_stage.py,74,0,"scored.sort(key=lambda x: (-x[1], x[0]))"
+src/clean_room_agent/retrieval/kb_stage.py,87,1,"headers = sorted({f""<{m.group(1)}>"" for m in _HEADER_RE.finditer(task.raw_task)})"
+src/clean_room_agent/retrieval/kb_stage.py,268,4,"tier=4,"
+src/clean_room_agent/retrieval/kb_stage.py,289,4,"tier=4,"
+src/clean_room_agent/retrieval/kb_stage.py,74,1,"scored.sort(key=lambda x: (-x[1], x[0]))"
+src/clean_room_agent/retrieval/pipeline.py,47,1,_CONTEXT_PACKAGE_SCHEMA_VERSION = 1
+src/clean_room_agent/retrieval/pipeline.py,445,1,primary_exc = sys.exc_info()[1]
+src/clean_room_agent/retrieval/pipeline.py,413,1000,total_elapsed = int((time.monotonic() - total_start) * 1000)
+src/clean_room_agent/retrieval/pipeline.py,469,1000,total_elapsed = int((time.monotonic() - total_start) * 1000)
+src/clean_room_agent/retrieval/pipeline.py,166,0,"latency_ms=0,"
+src/clean_room_agent/retrieval/pipeline.py,192,1000,elapsed = int((time.monotonic() - start) * 1000)
+src/clean_room_agent/retrieval/pipeline.py,312,1000,elapsed = int((time.monotonic() - start) * 1000)
+src/clean_room_agent/retrieval/pipeline.py,179,0,"""elapsed_ms"": 0,"
+src/clean_room_agent/retrieval/pipeline.py,293,0,"tier=0, relevance=""relevant"", reason=""plan artifact"","
+src/clean_room_agent/retrieval/pipeline.py,355,1,"""completed"": stage_names[:stage_names.index(stage_name) + 1],"
+src/clean_room_agent/retrieval/pipeline.py,356,1,"""remaining"": stage_names[stage_names.index(stage_name) + 1:],"
+src/clean_room_agent/retrieval/precision_stage.py,23,5,MAX_CALLEES = 5
+src/clean_room_agent/retrieval/precision_stage.py,24,5,MAX_CALLERS = 5
+src/clean_room_agent/retrieval/precision_stage.py,176,0,"first_line = doc.content.split(""\n"", 1)[0].strip()"
+src/clean_room_agent/retrieval/precision_stage.py,176,1,"first_line = doc.content.split(""\n"", 1)[0].strip()"
+src/clean_room_agent/retrieval/preflight.py,37,0,"count = conn.execute(""SELECT COUNT(*) FROM files"").fetchone()[0]"
+src/clean_room_agent/retrieval/preflight.py,38,0,if count == 0:
+src/clean_room_agent/retrieval/preflight.py,44,0,"meta_count = conn.execute(""SELECT COUNT(*) FROM file_metadata"").fetchone()[0]"
+src/clean_room_agent/retrieval/preflight.py,45,0,if meta_count == 0:
+src/clean_room_agent/retrieval/preflight.py,63,0,"count = conn.execute(""SELECT COUNT(*) FROM task_runs"").fetchone()[0]"
+src/clean_room_agent/retrieval/preflight.py,64,0,if count == 0:
+src/clean_room_agent/retrieval/routing.py,50,0,"item_key=lambda item: item[0],"
+src/clean_room_agent/retrieval/routing.py,48,0,"format_item=lambda item: f""Stage: {item[0]}\nDescription: {item[1]}"","
+src/clean_room_agent/retrieval/routing.py,48,1,"format_item=lambda item: f""Stage: {item[0]}\nDescription: {item[1]}"","
+src/clean_room_agent/retrieval/scope_stage.py,15,30,MAX_DEPS = 30
+src/clean_room_agent/retrieval/scope_stage.py,16,20,MAX_CO_CHANGES = 20
+src/clean_room_agent/retrieval/scope_stage.py,130,2,"_add(c.file_id, c.path, c.language, 2, c.reason)"
+src/clean_room_agent/retrieval/scope_stage.py,155,3,"_add(c.file_id, c.path, c.language, 3, c.reason)"
+src/clean_room_agent/retrieval/scope_stage.py,79,0,"_add(info[""id""], info[""path""], info[""language""], 0, ""plan artifact"")"
+src/clean_room_agent/retrieval/scope_stage.py,85,1,"_add(info[""id""], info[""path""], info[""language""], 1, ""seed file"")"
+src/clean_room_agent/retrieval/scope_stage.py,96,1,"base_fids = [fid for fid, sf in seen.items() if sf.tier <= 1]"
+src/clean_room_agent/retrieval/scope_stage.py,140,2,"neighbors = kb.get_co_change_neighbors(fid, min_count=2)"
+src/clean_room_agent/retrieval/scope_stage.py,180,1,seeds = [sf for sf in candidates if sf.tier <= 1]
+src/clean_room_agent/retrieval/scope_stage.py,181,1,non_seeds = [sf for sf in candidates if sf.tier > 1]
+src/clean_room_agent/retrieval/scope_stage.py,93,1,"_add(info[""id""], info[""path""], info[""language""], 1, ""contains seed symbol"")"
+src/clean_room_agent/retrieval/scope_stage.py,113,1,"seed_conns = sum(1 for sf in base_fids if target_fid in seed_imports.get(sf, set()))"
+src/clean_room_agent/retrieval/scope_stage.py,120,1,"seed_conns = sum(1 for sf in base_fids if source_fid in seed_imported_by.get(sf, set()))"
+src/clean_room_agent/retrieval/scope_stage.py,265,0,sf.file_id for sf in context.scoped_files if sf.tier == 0
+src/clean_room_agent/retrieval/similarity_stage.py,19,50,MAX_CANDIDATE_PAIRS = 50
+src/clean_room_agent/retrieval/similarity_stage.py,20,0.3,MIN_COMPOSITE_SCORE = 0.3
+src/clean_room_agent/retrieval/similarity_stage.py,21,8,MAX_GROUP_SIZE = 8
+src/clean_room_agent/retrieval/similarity_stage.py,81,0,pair_id = 0
+src/clean_room_agent/retrieval/similarity_stage.py,33,0.0,return 0.0
+src/clean_room_agent/retrieval/similarity_stage.py,37,1,"for i in range(1, m + 1):"
+src/clean_room_agent/retrieval/similarity_stage.py,68,2,if len(candidates) < 2:
+src/clean_room_agent/retrieval/similarity_stage.py,36,0,prev = [0] * (n + 1)
+src/clean_room_agent/retrieval/similarity_stage.py,36,1,prev = [0] * (n + 1)
+src/clean_room_agent/retrieval/similarity_stage.py,39,1,"for j in range(1, n + 1):"
+src/clean_room_agent/retrieval/similarity_stage.py,38,0,curr = [0] * (n + 1)
+src/clean_room_agent/retrieval/similarity_stage.py,38,1,curr = [0] * (n + 1)
+src/clean_room_agent/retrieval/similarity_stage.py,83,1,"for j in range(i + 1, len(candidates)):"
+src/clean_room_agent/retrieval/similarity_stage.py,90,1,lines_a = a.end_line - a.start_line + 1
+src/clean_room_agent/retrieval/similarity_stage.py,91,1,lines_b = b.end_line - b.start_line + 1
+src/clean_room_agent/retrieval/similarity_stage.py,92,0.0,"line_ratio = min(lines_a, lines_b) / max(lines_a, lines_b) if max(lines_a, lines_b) > 0 else 0.0"
+src/clean_room_agent/retrieval/similarity_stage.py,100,0.0,jaccard = 0.0
+src/clean_room_agent/retrieval/similarity_stage.py,108,1.0,same_parent = 1.0 if (parent_a is not None and parent_a == parent_b) else 0.0
+src/clean_room_agent/retrieval/similarity_stage.py,108,0.0,same_parent = 1.0 if (parent_a is not None and parent_a == parent_b) else 0.0
+src/clean_room_agent/retrieval/similarity_stage.py,131,1,pair_id += 1
+src/clean_room_agent/retrieval/similarity_stage.py,41,1,curr[j] = prev[j - 1] + 1
+src/clean_room_agent/retrieval/similarity_stage.py,92,0,"line_ratio = min(lines_a, lines_b) / max(lines_a, lines_b) if max(lines_a, lines_b) > 0 else 0.0"
+src/clean_room_agent/retrieval/similarity_stage.py,115,0.15,+ 0.15 * same_parent
+src/clean_room_agent/retrieval/similarity_stage.py,172,1,"f""Function A: {a.name} ({a.kind}, {a.end_line - a.start_line + 1} lines)\n"""
+src/clean_room_agent/retrieval/similarity_stage.py,173,1,"f""Function B: {b.name} ({b.kind}, {b.end_line - b.start_line + 1} lines)\n"""
+src/clean_room_agent/retrieval/similarity_stage.py,40,1,if a[i - 1] == b[j - 1]:
+src/clean_room_agent/retrieval/similarity_stage.py,114,0.2,+ 0.2 * name_lcs
+src/clean_room_agent/retrieval/similarity_stage.py,145,3,"round(p[""score""], 3),"
+src/clean_room_agent/retrieval/similarity_stage.py,43,1,"curr[j] = max(prev[j], curr[j - 1])"
+src/clean_room_agent/retrieval/similarity_stage.py,112,0.3,0.3 * line_ratio
+src/clean_room_agent/retrieval/similarity_stage.py,113,0.35,+ 0.35 * jaccard
+src/clean_room_agent/retrieval/similarity_stage.py,125,3,"""line_ratio"": round(line_ratio, 3),"
+src/clean_room_agent/retrieval/similarity_stage.py,126,3,"""callee_jaccard"": round(jaccard, 3),"
+src/clean_room_agent/retrieval/similarity_stage.py,127,3,"""name_lcs"": round(name_lcs, 3),"
+src/clean_room_agent/retrieval/stage.py,24,0,tokens_used: int = 0
+src/clean_room_agent/retrieval/stage.py,167,30,"""max_deps"": 30,"
+src/clean_room_agent/retrieval/stage.py,168,20,"""max_co_changes"": 20,"
+src/clean_room_agent/retrieval/stage.py,169,20,"""max_metadata"": 20,"
+src/clean_room_agent/retrieval/stage.py,170,5,"""max_keywords"": 5,"
+src/clean_room_agent/retrieval/stage.py,171,10,"""max_symbol_matches"": 10,"
+src/clean_room_agent/retrieval/stage.py,172,5,"""max_callees"": 5,"
+src/clean_room_agent/retrieval/stage.py,173,5,"""max_callers"": 5,"
+src/clean_room_agent/retrieval/stage.py,174,50,"""max_candidate_pairs"": 50,"
+src/clean_room_agent/retrieval/stage.py,175,0.3,"""min_composite_score"": 0.3,"
+src/clean_room_agent/retrieval/stage.py,176,8,"""max_group_size"": 8,"
+src/clean_room_agent/retrieval/stage.py,177,30,"""max_kb_candidates"": 30,"
+src/clean_room_agent/retrieval/stage.py,178,4,"""max_kb_domains"": 4,"
+src/clean_room_agent/retrieval/stage.py,179,8,"""max_kb_functions"": 8,"
+src/clean_room_agent/retrieval/stage.py,180,4,"""max_kb_headers"": 4,"
+src/clean_room_agent/retrieval/stage.py,181,8,"""max_kb_keywords"": 8,"
+src/clean_room_agent/retrieval/task_analysis.py,15,10,MAX_SYMBOL_MATCHES = 10
+src/clean_room_agent/retrieval/task_analysis.py,85,2,if w not in STOP_WORDS and w not in extracted_lower and len(w) > 2

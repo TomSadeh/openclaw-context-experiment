@@ -12,3 +12,4 @@ __pycache__/
 .ck/
 knowledge_base/
 .pytest_temp*/
+.pytest_tmp/

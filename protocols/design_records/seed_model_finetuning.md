@@ -1,23 +1,44 @@
-# Seed Model Fine-Tuning — Design Record
+# Seed Model Strategy — Design Record
 
-**Date:** 2026-03-01
+**Date:** 2026-03-02
 **Status:** Proposed (pending Qwen 3.5 small dense release)
 **Depends on:** `pretraining_data_strategy.md`, `reasoning_engine_thesis.md`
+**Supersedes:** Earlier draft (2026-03-01) that proposed pre-deployment teacher-student LoRA training.
 
 ## Problem Statement
 
-The air-gapped machine needs a starting model that already knows the reasoning form — report structure, citation patterns, structured argumentation over code. A raw generalist base model can reason but doesn't know Jane's specific patterns. Pre-training from scratch requires the air-gapped hardware. Fine-tuning a base model on curated examples of the target reasoning form is cheap, fast, and can be done now on cloud compute. The result is a better seed model that gives Jane a head start.
+The air-gapped machine needs a starting model that can do useful work from day one. The question is what "starting" means — does the model need specialized fine-tuning before deployment, or is the raw base model sufficient given the pipeline architecture?
 
 ## Decision
 
-Train several specialized LoRA adapters on a small dense base model (Qwen 3.5 small, when released, or Qwen 3 1.7B as fallback) using cloud GPU compute. Each LoRA teaches a specific reasoning pattern — coding, report writing, planning. These are the **seed LoRAs** that ship to the air-gapped machine. Not pre-training (that comes later, from Jane's own data). Just teaching the forms.
+Ship raw base models. The pipeline is the teacher.
 
-## Why Fine-Tune Before the Hardware Arrives
+The N-prompt pipeline architecture — system prompts, binary decomposition, KB retrieval, compilation feedback, retry loops, adjustment rounds — already provides at runtime everything that seed LoRAs would bake into weights. Instead of training LoRAs on synthetic teacher-generated examples before deployment, validate the pipeline on Layer 0 tasks using the development PC, iterate until it works, then ship.
 
-1. **No reason to wait.** Cloud GPU time for fine-tuning a 1-2B model costs $20-50 and takes hours. The air-gapped hardware isn't built yet.
-2. **Better starting point.** A model that already knows the report format, citation conventions, and C code analysis patterns will produce useful work (and therefore useful training data) from day one.
-3. **The teacher is available now.** Large models (Qwen 3.5 large, Claude) can generate thousands of high-quality training examples in the target form. This teacher capacity won't be available on the air-gapped machine.
-4. **Iteration is cheap.** If the first fine-tune doesn't work well, try different data mixes, different base models, different hyperparameters — all on cloud compute before committing to hardware.
+LoRAs are trained post-deployment on real failure data from real tasks, targeting empirically observed failure modes — not speculative ones.
+
+## Why the Pipeline Replaces Seed LoRAs
+
+The original seed LoRA strategy assumed the base model needs to learn output patterns (report structure, JSON format, citation conventions, C code idioms) before deployment. But the pipeline already handles all of these:
+
+| What LoRAs would teach | What the pipeline already does |
+|---|---|
+| Report structure | System prompt defines the format per stage |
+| JSON output format | Schema validation + retry on parse failure |
+| Citation conventions | System prompt + default-deny on missing citations |
+| C code patterns | KB retrieval puts K&R, CERT C, reference code in context |
+| Planning decomposition | Binary decomposition reduces each call to atomic judgments |
+| Error recovery | Compilation feedback + adjustment loops + deterministic recovery |
+
+**The key insight: each task Jane does is small by design.** Binary decomposition reduces every LLM call to either:
+- A binary classification (0.6B): "Does B depend on A?" — trivially simple
+- A focused generation (1.7B): "Implement this function given this stub and contract" — non-trivial but scoped
+
+For focused generation, the model gets curated context (the retrieval pipeline's job), an explicit output format (the system prompt's job), and deterministic feedback (compilation, test results). The model's weights just need basic language competence and reasoning — the pipeline handles everything else.
+
+**What about retry cost?** If the base model produces bad JSON 30% of the time, the retry loop catches it at the cost of 1.4x the calls. On local GPUs, calls are free — the cost is latency, not money. And the retry rate is logged, providing the exact signal needed to decide whether a LoRA would help.
+
+**What about C code quality?** If the model writes syntactically incorrect C, the compilation loop catches it and provides the error message for the next attempt. If it writes semantically wrong C, the test suite catches it and the adjustment round fixes the plan. The pipeline is designed to be robust to model failures.
 
 ## Base Model Selection
 
@@ -27,162 +48,146 @@ Qwen 3.5 small dense models are expected imminently (HuggingFace collection upda
 
 **Target size: 1.5-2B** (or whatever falls in that range). Rationale:
 - Large enough for structured reasoning
-- Small enough for 8-12 concurrent instances on 2x RTX 5090
+- Small enough for 8-12 concurrent instances across inference GPUs (see `hardware_split_inference_training.md`)
 - Qwen 3.5 base should be stronger than Qwen 3 at the same parameter count
-- Dense (not MoE) — simpler for LoRA training and from-scratch retraining later
+- Dense (not MoE) — simpler for from-scratch retraining later
 
 **Evaluate when released:**
 - Benchmark against Qwen 3 1.7B on structured reasoning tasks
-- Check base model (not instruct) availability — we want the base for fine-tuning
+- Check base model (not instruct) availability
 - Check tokenizer compatibility with existing pipeline
 - Check context window size (32K minimum for the pipeline architecture)
 
 ### Fallback: Qwen 3 1.7B
 
-If Qwen 3.5 small dense is delayed or doesn't include a model in the 1-2B range, use Qwen 3 1.7B base. Already assessed in `research/qwen3_small_models.md`. The fine-tuning strategy is identical regardless of base model.
+If Qwen 3.5 small dense is delayed or doesn't include a model in the 1-2B range, use Qwen 3 1.7B base. Already assessed in `research/qwen3_small_models.md`.
 
 ### Classifier Model
 
-The 0.6B classifier also benefits from fine-tuning on the target classification patterns (scope judgment, relevance filtering). If Qwen 3.5 releases a 0.5B, evaluate as a replacement for Qwen 3 0.6B. Fine-tune separately on binary classification examples from the pipeline.
+The 0.6B classifier handles binary classification tasks (scope judgment, relevance filtering, dependency judgment). If Qwen 3.5 releases a 0.5B, evaluate as a replacement for Qwen 3 0.6B. No pre-deployment fine-tuning needed — the system prompts and binary decomposition make each classification call trivially scoped.
 
-## Seed LoRAs
+## Pre-Deployment Validation: Layer 0
 
-Three specialized LoRAs, each teaching a different reasoning pattern. All trained on the same base model. Each gets its own training dataset generated by a teacher model (Qwen 3.5 large, Claude) over real code from the reference repos in `research/c_repos.md`.
+Instead of training seed LoRAs on synthetic data, validate the pipeline end-to-end on Layer 0 tasks using the development PC with Ollama.
 
-### 1. Coding LoRA
+### Why Layer 0
 
-**Purpose:** Generate correct C code from structured specifications. Read existing code, understand it, modify it.
+Layer 0 is the actual first work Jane will do on the air-gapped machine — basic C infrastructure (data structures, memory management, string handling). It's genuinely easy compared to later layers, which makes it the right difficulty level for validation:
+- If Jane can't do Layer 0 with the pipeline supporting her, LoRAs won't save her — the problem is deeper (model capacity, decomposition strategy, or pipeline bugs).
+- If Jane can do Layer 0, we have empirical evidence the architecture works plus real logged data from real tasks.
 
-**Training examples:**
-- Given a function specification (signature, contract, edge cases) → produce C implementation
-- Given a C function with a bug + symptoms → produce a fix with explanation
-- Given a function and a change request → produce modified code preserving interface contract
-- Given two implementations → identify which is better and why (speed, memory, correctness)
+### Iteration Loop
 
-**Format:** Input is specification or existing code + task. Output is code + structured rationale (what approach, why, what tradeoffs).
+1. Run `cra solve` on a Layer 0 task with the base model
+2. Observe where it fails (the raw DB logs everything)
+3. Fix the pipeline — further decomposition, better system prompts, KB content gaps, retrieval tuning
+4. Repeat until Layer 0 tasks succeed reliably
+5. Ship to the air-gapped machine
 
-### 2. Report Writing LoRA
+This is cheaper, faster, and more informative than training LoRAs:
+- **Cheaper:** No cloud GPU, no teacher API costs. Runs on the development PC.
+- **Faster:** Each iteration is a pipeline run (minutes), not a training run (hours).
+- **More informative:** Failures reveal pipeline bugs and decomposition gaps, which LoRAs wouldn't fix anyway.
 
-**Purpose:** Write structured reports in Jane's format — problem statement, methodology, results, discussion, limitations. Cite specific artifacts.
+### What "Succeeds Reliably" Means
 
-**Training examples:**
-- Given a completed coding task + its artifacts (code, test results, compiler output) → write a structured report
-- Given a commit diff → write a bug analysis report (root cause, methodology, fix, limitations)
-- Given a module → write an architecture analysis (dependencies, contracts, tradeoffs, improvements)
-- Given two competing proposals → write a comparative review with evidence
+- The model produces correct C code that compiles (possibly after retry)
+- Test suite passes (possibly after adjustment rounds)
+- The retry/adjustment rate is logged — a baseline for post-deployment comparison
+- The pipeline doesn't hit unrecoverable failures (parse failures that exhaust retries, adjustment loops that diverge)
 
-**Format:** Every output follows:
-```
-Problem statement: [what and why]
-Methodology: [approach chosen, alternatives considered]
-Results: [what happened, with evidence]
-Discussion: [what it means, what went wrong]
-Limitations: [what remains unknown or untested]
-```
-
-Citations to specific line numbers, function names, and code artifacts are required in every example.
-
-### 3. Planning LoRA
-
-**Purpose:** Decompose tasks into structured plans. Identify dependencies, order work, allocate effort.
-
-**Training examples:**
-- Given a feature request → produce a decomposed plan (parts, grouping, dependency ordering)
-- Given a bug report → produce an investigation plan (what to check, in what order, what each finding implies)
-- Given a multi-file change → produce a sequenced implementation plan (what to change first, why, what depends on what)
-- Given a plan and unexpected results → produce an adjustment plan (what changed, what to do differently)
-
-**Format:** Output is structured plan with explicit dependency ordering (what blocks what), rationale for grouping, and identification of risks/unknowns.
-
-### Classifier LoRA (0.6B, separate)
-
-The 0.6B classifier also gets seed LoRAs for binary classification tasks: scope judgment (is this file relevant?), relevance filtering (does this match the task?), precision classification (what detail level?). Generated from the pipeline's existing prompt templates with teacher-labeled examples.
-
-### Volume Per LoRA
-
-Target: **10K-20K examples per LoRA**. Each example: ~500-2000 tokens.
-
-The base model already has language competence and general reasoning. We're teaching specific output patterns, not building capability from scratch. 10K high-quality examples per specialization is likely sufficient; 20K provides margin.
-
-Total across all LoRAs: ~30-60K examples, ~15-120M tokens. A few hours of teacher generation.
-
-### Data Generation
-
-Use a large teacher model to generate all training examples:
-- **Input:** Real code from the 23 reference repos in `c_repos.md` (functions, modules, commit diffs)
-- **Output:** Teacher generates the target-format response (code + rationale, report, or plan)
-- **Quality control:** Sample-review generated examples — reject where teacher hallucinated code, cited non-existent lines, or produced generic boilerplate without engaging with the specific code
-- **Teacher options:** Claude for highest quality; Qwen 3.5 large for volume; a mix may work
-
-## Fine-Tuning Procedure
-
-### Cloud Compute
-
-**Service options** (evaluate pricing at time of execution):
-- RunPod: spot instances, cheap for short runs
-- Lambda: reserved GPU time
-- Together AI: fine-tuning API (managed, less control)
-- Modal: serverless GPU, pay per second
-
-**GPU requirement:** One A100 80GB or equivalent. LoRA on a 1-2B model fits on much less, but A100 is the cheapest readily available cloud GPU. Three LoRAs can train sequentially on the same instance or in parallel on separate spot instances.
-
-**Estimated cost:** $5-15 per LoRA (QLoRA, a few hours each). Three reasoning LoRAs + classifier LoRA ≈ $20-60 total. Multiple iterations at different hyperparameters: $100-200 total budget is generous.
-
-### Training Configuration
-
-- **Method:** Start with LoRA. Cheaper, faster to iterate, and may be sufficient — the base model already has language competence and general reasoning; we're only teaching a specific output pattern. If LoRA doesn't produce strong enough structure compliance and citation quality, escalate to full fine-tune.
-- **LoRA config:** Rank 16-64, alpha = 2x rank, target all attention + MLP layers. Standard for pattern-teaching fine-tunes on small models.
-- **Learning rate:** ~2e-4 for LoRA (higher than full fine-tune), with warmup.
-- **Epochs:** 2-3 over the dataset. Watch for overfitting on the specific examples vs. learning the general pattern.
-- **Evaluation:** Hold out 10% of examples. Evaluate on: does the model produce the correct report structure on unseen code? Are citations present? Are limitations sections non-empty?
-- **Escalation to full fine-tune:** Only if LoRA evaluation shows the reasoning form isn't sticking — the model reverts to base behavior on unseen code, or citations are absent/hallucinated despite training examples. Full fine-tune is the fallback, not the default.
-
-### Evaluation Before Deployment
-
-Before shipping the fine-tuned model to the air-gapped machine:
-
-1. **Structure compliance:** Give the model unseen C code and a task. Does it produce a report with all required sections?
-2. **Citation quality:** Does the model cite specific line numbers, function names, or code artifacts? Are citations accurate?
-3. **Reasoning depth:** Does the model engage with the specific code or produce generic boilerplate?
-4. **Limitation honesty:** Does the model identify real limitations or produce performative hedging?
-5. **C code comprehension:** Can the model read C code and reason about it correctly (not just summarize)?
-6. **Comparison with base model:** Does the fine-tuned model outperform the raw base on all five criteria above?
-
-If the fine-tuned model doesn't clearly outperform the base on structure compliance and citation quality, the fine-tune failed — iterate on data quality or hyperparameters before shipping.
+Perfection isn't required. Layer 0 tasks should succeed eventually, with the pipeline's recovery mechanisms doing their job. The retry rate and adjustment count are the metrics — not first-attempt success rate.
 
 ## What Ships to the Air-Gapped Machine
 
 1. **Reasoning base model** — Qwen 3.5 small dense (or Qwen 3 1.7B fallback), unmodified base weights
-2. **Seed reasoning LoRAs** — coding, report writing, planning adapters for the reasoning model
-3. **Classifier base model** — Qwen 3.5 0.5B (or Qwen 3 0.6B fallback), unmodified base weights
-4. **Seed classifier LoRAs** — scope, precision, relevance adapters for the classifier
-3. **Seed corpus** — the pre-training data from `pretraining_data_strategy.md` (for future from-scratch training)
-4. **Fine-tuning dataset** — the 20-50K examples used for the seed fine-tune (for reproduction and iteration)
+2. **Classifier base model** — Qwen 3.5 0.5B (or Qwen 3 0.6B fallback), unmodified base weights
+3. **Pipeline** — the clean-room agent runtime, validated on Layer 0
+4. **Seed corpus** — the pre-training data from `pretraining_data_strategy.md` (for future from-scratch training)
 5. **Reference repos** — full clones from `c_repos.md`
 6. **Knowledge base sources** — textbooks, standards documents, reference material
 
-The seed model is the starting point, not the destination. Jane's own output will eventually provide the data for from-scratch pre-training. The seed just needs to be good enough that Jane produces useful work from day one.
+No LoRAs. No synthetic training data. No teacher-generated examples. The pipeline is the seed.
+
+## Post-Deployment LoRA Training
+
+LoRAs are trained after deployment, on real data from real tasks, targeting empirically observed failure modes.
+
+### When to Train a LoRA
+
+A LoRA is justified when the logs show a **systematic failure pattern** that:
+1. Occurs repeatedly across different tasks (not a one-off)
+2. Cannot be fixed by further decomposition or prompt engineering
+3. Has a clear training signal (the raw DB contains both the failures and the eventual correct outputs)
+
+Examples of patterns that might warrant a LoRA:
+- Base model consistently produces invalid JSON despite explicit format instructions → train a format-compliance LoRA
+- Base model generates Python-style C (no explicit memory management, missing includes) → train a C-idiom LoRA
+- Base model fails at dependency reasoning even with binary decomposition → train a dependency-judgment LoRA for the 0.6B
+
+Examples of patterns that don't warrant a LoRA:
+- Base model struggles with a specific type of C construct → add it to the KB
+- Base model misunderstands task intent → improve the task analysis prompt
+- Base model includes irrelevant files → tune the retrieval stages
+
+### Training Data Source
+
+The raw DB logs every LLM call with full I/O, tagged by task outcome. For any systematic failure:
+- **Negative examples:** Calls where the model produced bad output (wrong format, incorrect code, failed compilation)
+- **Positive examples:** Calls where the model (possibly after retries) produced correct output, or where the adjustment round produced the correct fix
+- **Volume:** Jane generates ~0.5-1B tokens/day of logged activity. A few days of operation provides enough examples for targeted LoRA training.
+
+### Training Infrastructure
+
+LoRA training happens on the air-gapped machine's dedicated training GPU (1× RTX 5090 32GB, see `hardware_split_inference_training.md`). QLoRA on a 1.7B model uses ~4-6 GB VRAM and trains in 0.5-1.5 hours per 10K examples. No cloud compute needed. Inference continues uninterrupted on the separate inference GPUs during training.
+
+## Deferred: Teacher-Student Distillation
+
+The original strategy of generating synthetic training data from a large teacher model (Qwen 3.5 Plus API) is preserved as an escalation path, not the default.
+
+### When to Escalate
+
+If Layer 0 validation fails — the base model cannot do useful work even with the full pipeline supporting it — and the failures are not fixable by pipeline iteration (decomposition, prompts, KB), then teacher-student distillation becomes relevant.
+
+### Preserved Cost Estimates (for reference)
+
+**Teacher model pricing (March 2026):**
+
+| Model | Input | Output | Provider |
+|---|---|---|---|
+| Qwen 3.5 Plus | $0.10/M tokens | $0.40/M tokens | OpenRouter |
+| Qwen 3.5 Dense | $0.25/M tokens | $2.00/M tokens | OpenRouter |
+| Qwen-Plus (Alibaba direct) | ~$0.11/M tokens | ~$0.44/M tokens | Alibaba Cloud |
+
+For 60K examples: ~$27-130 for teacher generation + $20-60 for cloud GPU training. Total $70-240 including iteration. Trivial cost, but unnecessary if the pipeline handles the bootstrap.
 
 ## Relationship to Pre-Training Strategy
 
-This design record and `pretraining_data_strategy.md` address different time horizons:
-
-| | Seed Fine-Tune (this doc) | From-Scratch Pre-Training |
+| | Seed Strategy (this doc) | From-Scratch Pre-Training |
 |---|---|---|
-| **When** | Before air-gap, on cloud compute | After months of Jane's operation, on local hardware |
-| **Base** | Existing Qwen 3.5 base model | From initial weights |
-| **Data** | 10-20K examples per LoRA (~30-60K total) | Seed corpus + Jane's output (~10B+ tokens) |
-| **Goal** | Teach specific reasoning patterns to existing model | Build a purpose-trained reasoning engine |
-| **Method** | LoRA adapters (coding, reports, planning) | Full pre-training from initial weights |
-| **Cost** | $20-60 cloud GPU | Days of local GPU time |
-| **Result** | Base model + seed LoRAs for air-gapped machine | Next-generation model, potentially smaller |
+| **When** | Before air-gap, on development PC | After months of Jane's operation, on local hardware |
+| **What** | Pipeline validation on Layer 0 tasks | Full pre-training from initial weights |
+| **Data** | None (pipeline is the seed) | Seed corpus + Jane's output (~10B+ tokens) |
+| **Goal** | Verify pipeline + base model can do Layer 0 | Build a purpose-trained reasoning engine |
+| **Cost** | $0 (runs locally) | Days of local GPU time |
+| **Result** | Validated pipeline + raw base models | Next-generation model, potentially smaller |
 
-The seed fine-tune is a bridge — gets Jane started producing useful work (and training data) immediately. The from-scratch pre-training is the destination — a purpose-built reasoning engine trained on Jane's own structured output.
+The pipeline is the bridge — gets Jane started producing useful work (and training data) immediately. The from-scratch pre-training is the destination — a purpose-built reasoning engine trained on Jane's own structured output.
+
+## Relationship to Further Decomposition
+
+The pipeline's binary decomposition is not finished. Current calls that still require the 1.7B model to read large context and enumerate results (change point enumeration, symbol targeting) can be further decomposed — just as planning was decomposed into binary dependency judgments, and scaffolding was decomposed into per-function implementation.
+
+Each round of decomposition reduces the cognitive demand on the model, which:
+- Makes the base model more likely to succeed without LoRAs
+- Makes any eventual LoRA more targeted (less to teach per adapter)
+- Increases the number of calls but decreases per-call complexity (favorable tradeoff on local GPUs)
+
+Further decomposition is a pipeline improvement, not a model improvement. It happens during pre-deployment validation on Layer 0.
 
 ## Open Questions
 
 - **Qwen 3.5 small dense model sizes and capabilities.** Update this document when released.
-- **Optimal teacher model for synthetic data generation.** Claude produces high-quality structured text but is expensive at scale. Qwen 3.5 large (if available) may be more cost-effective for generating 50K examples. A mix may work — Claude for the highest-quality seed examples, Qwen for volume.
-- **LoRA sufficiency.** LoRA is the default. Full fine-tune is the escalation path if LoRA doesn't embed the reasoning form deeply enough. Empirical — evaluate on structure compliance and citation quality.
-- **Classifier fine-tuning data.** The classifier's binary judgment examples can likely be generated synthetically from the pipeline's existing prompt templates. Lower effort than the reasoning model fine-tune.
-- **How much iteration is needed.** The first fine-tune may work well or may need significant data/hyperparameter iteration. Budget for 3-5 iterations before settling on the final seed model.
+- **Layer 0 task definitions.** Need concrete Layer 0 task specifications to run pre-deployment validation. These are the actual tasks Jane will start with on the air-gapped machine.
+- **Base model threshold.** How bad can the base model be before LoRAs become necessary? The retry/adjustment loops provide significant tolerance, but there's some floor below which the model can't produce useful output at any retry count. Empirical — Layer 0 validation answers this.
+- **Decomposition ceiling.** How far can binary decomposition go? At some point, further decomposition produces more calls than the quality improvement justifies. The tradeoff is latency (more calls, each fast) vs. quality (fewer calls, each harder). On local GPUs with fast inference, latency is cheap.

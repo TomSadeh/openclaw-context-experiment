@@ -1,6 +1,6 @@
 [task]
 id = "RT-015"
-description = "Optimize scope expansion for large repositories: the current expand_scope function loads all dependencies and co-changes into memory before filtering, which is slow for repos with >1000 files. Add pagination to DB queries and early termination when the scope cap is reached"
+description = "Optimize scope expansion for large repositories: the current expand_scope function loads dependency neighborhoods into memory before filtering, which is slow for repos with >1000 files. Add pagination to DB queries and early termination when the scope cap is reached"
 task_type = "performance"
 
 [context_requirements]
@@ -24,10 +24,9 @@ must_not_contain = [
 must_contain_information = [
   "Full source of expand_scope / ScopeStage.run (the hot path)",
   "KnowledgeBase dependency query methods (what SQL they run)",
-  "KnowledgeBase co-change query methods",
-  "resolve_retrieval_param for max_deps, max_co_changes caps",
+  "resolve_retrieval_param for max_deps cap",
   "How batched judgment processes candidates (batch sizes)",
-  "DB query patterns in queries.py for deps and co_changes",
+  "DB query patterns in queries.py for dependencies",
 ]
 
 budget_range = [35, 75]
