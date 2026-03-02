@@ -1,6 +1,6 @@
 # Clean Room Agent
 
-**Status**: Phase 3 MVP implemented (`plan` + `solve` + retrieval pipeline + audits).
+**Status**: Phase 3 MVP implemented (`run` end-to-end workflow + retrieval pipeline + audits).
 
 Core thesis: model quality matters, but context curation is the primary bottleneck for coding-agent performance.
 
@@ -16,7 +16,9 @@ Core thesis: model quality matters, but context curation is the primary bottlene
 5. (Optional) Index dependencies and C reference KB:
    - `python -m clean_room_agent index-libraries .`
    - `python -m clean_room_agent index-kb .`
-6. Run planning or solving:
+6. Run the end-to-end workflow:
+   - `python -m clean_room_agent run "your task" --repo .`
+7. Optional manual stages:
    - `python -m clean_room_agent plan "your task" --repo .`
    - `python -m clean_room_agent solve "your task" --repo .`
 
@@ -30,6 +32,7 @@ Core thesis: model quality matters, but context curation is the primary bottlene
 - `retrieve`
 - `plan`
 - `solve`
+- `run`
 - `report`
 - `review`
 - `audit`
@@ -41,6 +44,11 @@ Core thesis: model quality matters, but context curation is the primary bottlene
   - CLI -> config -> hard error.
 - `plan` resolves stages and budget from config by default.
 - `solve` requires `[models]` and `[testing]` config.
+- `run` requires `[models]`, `[testing]`, and `[report]` config.
+- `run` enforces workflow artifacts:
+  - code outcome
+  - working document (`working_doc.md`)
+  - report paper (`paper.md`, with deterministic fallback paper when synthesis fails)
 - `enrich` requires indexed curated DB (`cra index` first).
 
 ## Testing Notes

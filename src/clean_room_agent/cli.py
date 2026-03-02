@@ -231,7 +231,7 @@ def solve(task, repo_path, plan_path, trace_flag, trace_output, verbose):
 @click.option("--trace-output", type=click.Path(), default=None, help="Custom trace output path (implies --trace).")
 @click.option("-v", "--verbose", is_flag=True, help="Verbose output.")
 def run(task, repo_path, plan_path, output, trace_flag, trace_output, verbose):
-    """Solve a task and generate a report in one command."""
+    """Run task->plan->code->document->report in one command."""
     from clean_room_agent.commands.run import run_run
 
     run_run(task, repo_path, plan_path, output, trace_flag, trace_output, verbose)
