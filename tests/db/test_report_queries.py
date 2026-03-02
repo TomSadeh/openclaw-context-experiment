@@ -111,8 +111,11 @@ def test_report_review_insert_and_read(raw_conn):
         raw_review="Looks good",
         citations_checked=4,
         citations_verified=3,
-        citation_details_json='[{"verified":true}]',
-        omissions='["Row [@raw:run_attempts:16] missing"]',
+        citation_reviews_json='[{"verified":true}]',
+        omissions_json='["Row [@raw:run_attempts:16] missing"]',
+        replication_json='{"ops_equal":true}',
+        methodology_review="Methodology looks sound.",
+        synthesis_json='{"recommendation":"accept","score":0.9,"summary":"ok"}',
         recommendation="accept",
         score=0.9,
     )
@@ -123,6 +126,7 @@ def test_report_review_insert_and_read(raw_conn):
     assert rec.task_id == "task-report-3"
     assert rec.citations_checked == 4
     assert rec.citations_verified == 3
+    assert rec.replication_json == '{"ops_equal":true}'
+    assert rec.methodology_review == "Methodology looks sound."
     assert rec.recommendation == "accept"
     assert rec.score == 0.9
-

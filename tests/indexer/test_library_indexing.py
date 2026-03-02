@@ -104,37 +104,6 @@ class TestLibraryIndexing:
         finally:
             conn.close()
 
-    def test_library_no_git_history(self, repo_with_library):
-        """Library indexing does not extract git history (no commits for library files)."""
-        repo_path, lib_dir = repo_with_library
-
-        index_repository(repo_path)
-
-        config = {
-            "library_sources": [],
-            "library_paths": [
-                {"name": "fake_lib", "path": str(lib_dir)},
-            ],
-        }
-        index_libraries(repo_path, indexer_config=config)
-
-        conn = get_connection("curated", repo_path=repo_path, read_only=True)
-        try:
-            # Get library file IDs
-            lib_files = conn.execute(
-                "SELECT id FROM files WHERE file_source = 'library'"
-            ).fetchall()
-            lib_file_ids = {r["id"] for r in lib_files}
-
-            # Check no file_commits rows for library files
-            for fid in lib_file_ids:
-                fc = conn.execute(
-                    "SELECT * FROM file_commits WHERE file_id = ?", (fid,)
-                ).fetchall()
-                assert len(fc) == 0, f"Library file {fid} should have no commit history"
-        finally:
-            conn.close()
-
     def test_library_symbols_extracted(self, repo_with_library):
         """Symbols and docstrings are extracted for library files."""
         repo_path, lib_dir = repo_with_library

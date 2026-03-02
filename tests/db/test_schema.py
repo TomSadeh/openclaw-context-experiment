@@ -16,8 +16,7 @@ class TestCuratedSchema:
     def test_tables_created(self, curated_conn):
         tables = _table_names(curated_conn)
         expected = [
-            "adapter_metadata", "co_changes", "commits", "dependencies",
-            "docstrings", "file_commits", "file_metadata", "files",
+            "adapter_metadata", "dependencies", "docstrings", "file_metadata", "files",
             "inline_comments", "repos", "symbol_references", "symbols",
         ]
         for t in expected:

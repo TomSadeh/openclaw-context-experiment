@@ -14,7 +14,7 @@ def test_report_command_invokes_orchestrator(monkeypatch, tmp_path):
         'base_url = "http://x"\ncontext_window = 32768\n'
         '[models.overrides]\n'
         '[models.temperature]\ncoding = 0.0\nreasoning = 0.0\nclassifier = 0.0\n'
-        '[report]\nmax_sections = 8\nmax_section_revision_rounds = 1\nmax_coherence_revision_rounds = 1\n'
+        '[report]\nmax_section_revision_rounds = 1\nmax_coherence_revision_rounds = 1\n'
     )
 
     def _fake_generate(repo_path, target_task_id, config, trace_logger=None):
@@ -36,4 +36,3 @@ def test_report_command_invokes_orchestrator(monkeypatch, tmp_path):
     assert result.exit_code == 0
     assert "Report ID: 7" in result.output
     assert "Task ID: TASK-7" in result.output
-

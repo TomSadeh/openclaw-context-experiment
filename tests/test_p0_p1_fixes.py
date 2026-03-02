@@ -16,7 +16,7 @@ from clean_room_agent.execute.dataclasses import (
 )
 from clean_room_agent.orchestrator.validator import (
     _MAX_VALIDATION_OUTPUT_CHARS,
-    _cap_output,
+    _validate_output_size,
 )
 from clean_room_agent.retrieval.dataclasses import (
     ClassifiedSymbol,
@@ -380,35 +380,23 @@ class TestT61ListTypeValidation:
 
 
 class TestT75ValidationOutputCap:
-    """T75: validation output is capped before entering LLM prompts."""
+    """T75: validation output now fails fast instead of truncating."""
 
-    def test_short_output_unchanged(self):
+    def test_short_output_allowed(self):
         output = "All 10 tests passed"
-        result = _cap_output(output, "test output")
-        assert result == output
+        _validate_output_size(output, "test output")
 
-    def test_long_output_truncated(self):
-        output = "x" * (_MAX_VALIDATION_OUTPUT_CHARS + 5000)
-        result = _cap_output(output, "test output")
-        assert len(result) < len(output)
-        assert result.startswith("[test output truncated")
-        assert f"showing last {_MAX_VALIDATION_OUTPUT_CHARS} chars]" in result
-
-    def test_tail_preserved(self):
-        """Error summaries (at the end) should be preserved."""
-        prefix = "x" * 10000
-        suffix = "FAILED tests/test_foo.py::test_bar - AssertionError"
-        output = prefix + suffix
-        result = _cap_output(output, "test output")
-        assert suffix in result
-
-    def test_cap_at_exact_boundary(self):
+    def test_output_at_limit_allowed(self):
         output = "x" * _MAX_VALIDATION_OUTPUT_CHARS
-        result = _cap_output(output, "test output")
-        assert result == output  # exactly at limit, no truncation
+        _validate_output_size(output, "test output")
 
-    def test_run_validation_caps_output(self, tmp_path, raw_conn):
-        """Integration: run_validation returns capped output in ValidationResult."""
+    def test_output_over_limit_raises(self):
+        output = "x" * (_MAX_VALIDATION_OUTPUT_CHARS + 1)
+        with pytest.raises(RuntimeError, match="exceeds max size for validation context"):
+            _validate_output_size(output, "test output")
+
+    def test_run_validation_rejects_oversized_output_but_logs_full_raw_output(self, tmp_path, raw_conn):
+        """Integration: run_validation raises, and raw DB still keeps full test output."""
         from clean_room_agent.db.raw_queries import insert_run_attempt, insert_task_run
 
         task_run_id = insert_task_run(
@@ -430,10 +418,8 @@ class TestT75ValidationOutputCap:
         ):
             from clean_room_agent.orchestrator.validator import run_validation
 
-            result = run_validation(tmp_path, config, raw_conn, attempt_id)
-            # ValidationResult output is capped
-            assert len(result.test_output) < len(big_output)
-            assert "truncated" in result.test_output
+            with pytest.raises(RuntimeError, match="exceeds max size for validation context"):
+                run_validation(tmp_path, config, raw_conn, attempt_id)
 
             # Raw DB has full output (verify via direct query)
             row = raw_conn.execute(

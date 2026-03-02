@@ -223,6 +223,7 @@ class TestA1EnrichmentLoggedClient:
             "reasoning": "qwen3:4b",
             "base_url": "http://localhost:11434",
             "context_window": 32768,
+            "max_tokens": 4096,
             "overrides": {},
             "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
         }
@@ -266,6 +267,7 @@ class TestA1EnrichmentLoggedClient:
             "reasoning": "qwen3:4b",
             "base_url": "http://localhost:11434",
             "context_window": 32768,
+            "max_tokens": 4096,
             "overrides": {},
             "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
         }
@@ -279,5 +281,4 @@ class TestA1EnrichmentLoggedClient:
         # T2-5: with raw_conn available, unflushed records are written to retrieval_llm_calls
         assert mock_insert.call_count == 1
         assert mock_insert.call_args.kwargs["call_type"] == "enrichment"
-
 

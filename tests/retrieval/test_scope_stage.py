@@ -9,7 +9,6 @@ from clean_room_agent.db.connection import get_connection
 from clean_room_agent.db.queries import (
     insert_dependency,
     insert_symbol,
-    upsert_co_change,
     upsert_file,
     upsert_repo,
 )
@@ -25,7 +24,7 @@ from clean_room_agent.retrieval.utils import parse_json_response
 
 @pytest.fixture
 def populated_kb(tmp_repo):
-    """Create a curated DB with files, deps, co-changes for testing."""
+    """Create a curated DB with files and dependencies for testing."""
     conn = get_connection("curated", repo_path=tmp_repo)
     repo_id = upsert_repo(conn, str(tmp_repo), None)
 
@@ -40,9 +39,6 @@ def populated_kb(tmp_repo):
     insert_dependency(conn, fid3, fid4, "imports")
     # test_auth imports auth
     insert_dependency(conn, fid5, fid1, "imports")
-
-    # Co-changes: auth <-> test_auth frequently co-change
-    upsert_co_change(conn, fid1, fid5, "abc123", count=5)
 
     conn.commit()
 
@@ -74,23 +70,6 @@ class TestExpandScope:
         # auth imports models, test_auth imports auth (imported_by)
         tier2_ids = {sf.file_id for sf in tier2}
         assert fids["models"] in tier2_ids
-
-    def test_tier_3_co_changes(self, populated_kb):
-        kb, repo_id, fids = populated_kb
-        # Add a co-change between auth and config (no dependency edge between them)
-        # so config can only appear as tier 3, not deduped by tier 2.
-        upsert_co_change(kb._conn, fids["auth"], fids["config"], "def456", count=3)
-        kb._conn.commit()
-
-        task = TaskQuery(
-            raw_task="fix auth", task_id="t1", mode="plan", repo_id=repo_id,
-            seed_file_ids=[fids["auth"]], keywords=[],
-        )
-        results = expand_scope(task, kb, repo_id)
-        tier3 = [sf for sf in results if sf.tier == 3]
-        tier3_ids = {sf.file_id for sf in tier3}
-        # config co-changes with auth (count=3 >= min 2) and has no dep edge -> tier 3
-        assert fids["config"] in tier3_ids
 
     def test_dedup_lower_tier_wins(self, populated_kb):
         kb, repo_id, fids = populated_kb
@@ -291,7 +270,7 @@ class TestR6OrderedCaps:
             seed_file_ids=[fids["auth"]], keywords=["authentication_handler"],
         )
         results = expand_scope(task, kb, repo_id)
-        assert all(sf.tier in (1, 2, 3) for sf in results)
+        assert all(sf.tier in (1, 2) for sf in results)
 
 
 class TestParseJsonResponse:

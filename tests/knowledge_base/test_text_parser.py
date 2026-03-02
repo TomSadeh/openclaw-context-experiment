@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from clean_room_agent.knowledge_base.text_parser import parse_knr2, _clean_content
+from clean_room_agent.knowledge_base.text_parser import _clean_content, _find_body_start, parse_knr2
 
 # Path to real K&R data (skip if not available)
 _KNR2_PATH = Path(__file__).resolve().parents[2] / "knowledge_base" / "c_references" / "knr2" / "knr2_clean.txt"
@@ -73,6 +73,18 @@ class TestParseKnr2Synthetic:
         assert len(app) == 1
         assert app[0].title == "Reference Manual"
         assert app[0].section_path == "appA"
+
+    def test_raises_when_preface_marker_missing(self):
+        text = "\n" * 400 + "\x0cchapter 1: A Tutorial Introduction\nBody.\n"
+        with pytest.raises(RuntimeError, match="Could not find Preface marker"):
+            parse_knr2(text)
+
+
+class TestBodyStart:
+    def test_finds_preface_after_toc_cutoff(self):
+        lines = [""] * 100
+        lines[60] = "\x0cPreface"
+        assert _find_body_start(lines) == 60
 
 
 @pytest.mark.skipif(not _KNR2_PATH.exists(), reason="K&R source not available")

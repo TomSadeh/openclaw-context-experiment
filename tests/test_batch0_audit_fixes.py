@@ -222,6 +222,8 @@ class TestFlushSitesPassThinking:
 
         mock_llm = MagicMock()
         mock_llm.config.model = "test-model"
+        mock_llm.config.model_version = None
+        mock_llm.config.adapter = None
         mock_llm.flush.return_value = [{
             "prompt": "test prompt",
             "system": "test system",
@@ -245,6 +247,8 @@ class TestFlushSitesPassThinking:
 
         mock_llm = MagicMock()
         mock_llm.config.model = "test-model"
+        mock_llm.config.model_version = None
+        mock_llm.config.adapter = None
         mock_llm.flush.return_value = [{
             "prompt": "test prompt",
             "system": "test system",

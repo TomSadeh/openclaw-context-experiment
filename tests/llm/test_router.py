@@ -15,6 +15,7 @@ class TestModelRouter:
             "provider": "ollama",
             "base_url": "http://localhost:11434",
             "context_window": 32768,
+            "max_tokens": 4096,
             "overrides": {
                 "scope": "qwen3:4b-scope-v1",
             },
@@ -50,57 +51,36 @@ class TestModelRouter:
 
     def test_missing_base_url(self):
         with pytest.raises(RuntimeError, match="base_url"):
-            ModelRouter({"coding": "x", "reasoning": "y", "provider": "ollama", "context_window": 32768, "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0}})
+            ModelRouter({"coding": "x", "reasoning": "y", "provider": "ollama", "context_window": 32768, "max_tokens": 4096, "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0}})
 
     def test_missing_coding_model(self):
-        router = ModelRouter({"reasoning": "y", "provider": "ollama", "base_url": "http://localhost:11434", "context_window": 32768, "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0}})
+        router = ModelRouter({"reasoning": "y", "provider": "ollama", "base_url": "http://localhost:11434", "context_window": 32768, "max_tokens": 4096, "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0}})
         with pytest.raises(RuntimeError, match="coding"):
             router.resolve("coding")
 
     def test_resolve_reasoning_not_configured(self):
         """resolve('reasoning') when reasoning key is missing from config should raise RuntimeError."""
-        router = ModelRouter({"coding": "x", "provider": "ollama", "base_url": "http://localhost:11434", "context_window": 32768, "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0}})
+        router = ModelRouter({"coding": "x", "provider": "ollama", "base_url": "http://localhost:11434", "context_window": 32768, "max_tokens": 4096, "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0}})
         with pytest.raises(RuntimeError, match="reasoning"):
             router.resolve("reasoning")
 
-    def test_max_tokens_derived_from_context_window(self):
-        """H3: max_tokens defaults to context_window // 8 when omitted."""
-        router = ModelRouter({
-            "coding": "x", "reasoning": "y", "provider": "ollama",
-            "base_url": "http://localhost:11434", "context_window": 32768,
-            "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
-        })
-        assert router.resolve("coding").max_tokens == 4096
-        assert router.resolve("reasoning").max_tokens == 4096
-
-    def test_max_tokens_derivation_logs(self, caplog):
+    def test_missing_max_tokens_raises(self):
+        """max_tokens omission is a config error."""
         config = {
             "coding": "x", "reasoning": "y", "provider": "ollama",
             "base_url": "http://localhost:11434", "context_window": 32768,
             "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
         }
-        with caplog.at_level(logging.INFO, logger="clean_room_agent.llm.router"):
+        with pytest.raises(RuntimeError, match="Missing 'max_tokens'"):
             ModelRouter(config)
-        assert any("max_tokens omitted; derived per role" in r.message for r in caplog.records)
-
-    def test_max_tokens_derived_per_role(self):
-        """H3: derivation respects per-role context_window."""
-        router = ModelRouter({
-            "coding": "x", "reasoning": "y", "provider": "ollama",
-            "base_url": "http://localhost:11434",
-            "context_window": {"coding": 16384, "reasoning": 32768},
-            "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
-        })
-        assert router.resolve("coding").max_tokens == 2048
-        assert router.resolve("reasoning").max_tokens == 4096
 
     def test_missing_context_window(self):
         with pytest.raises(RuntimeError, match="context_window"):
-            ModelRouter({"coding": "x", "reasoning": "y", "provider": "ollama", "base_url": "http://localhost:11434", "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0}})
+            ModelRouter({"coding": "x", "reasoning": "y", "provider": "ollama", "base_url": "http://localhost:11434", "max_tokens": 4096, "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0}})
 
     def test_missing_provider(self):
         with pytest.raises(RuntimeError, match="provider"):
-            ModelRouter({"coding": "x", "reasoning": "y", "base_url": "http://localhost:11434", "context_window": 32768, "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0}})
+            ModelRouter({"coding": "x", "reasoning": "y", "base_url": "http://localhost:11434", "context_window": 32768, "max_tokens": 4096, "overrides": {}, "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0}})
 
     def test_provider_passthrough(self):
         router = ModelRouter(
@@ -110,6 +90,7 @@ class TestModelRouter:
                 "base_url": "http://localhost:11434",
                 "provider": "openai_compat",
                 "context_window": 32768,
+                "max_tokens": 4096,
                 "overrides": {},
                 "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
             }
@@ -226,6 +207,7 @@ class TestContextWindowPerRole:
             "reasoning": "qwen3:4b",
             "provider": "ollama",
             "base_url": "http://localhost:11434",
+            "max_tokens": 4096,
             "overrides": {},
             "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
         }
@@ -317,7 +299,7 @@ class TestContextWindowPerRole:
         }
         router = ModelRouter(config)
         mc = router.resolve("reasoning", stage_name="scope")
-        assert mc.max_tokens == 32768 // 8  # derived from role's context_window
+        assert mc.max_tokens == 4096
 
     def test_override_string_inherits_max_tokens(self):
         """String override inherits max_tokens from role."""
@@ -328,7 +310,7 @@ class TestContextWindowPerRole:
         }
         router = ModelRouter(config)
         mc = router.resolve("reasoning", stage_name="scope")
-        assert mc.max_tokens == 32768 // 8
+        assert mc.max_tokens == 4096
 
     def test_override_dict_missing_model_raises(self):
         config = {

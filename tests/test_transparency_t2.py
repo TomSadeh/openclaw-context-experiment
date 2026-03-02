@@ -7,6 +7,7 @@ back through every decision that produced it using only the logs.
 import json
 import logging
 import os
+import importlib.util
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -382,6 +383,10 @@ class TestPrecisionEmptyListLogging:
 class TestScaffoldRawResponseContainsLLMOutput:
     """T2-4: scaffold raw_response includes actual LLM output text."""
 
+    @pytest.mark.skipif(
+        importlib.util.find_spec("tree_sitter_c") is None,
+        reason="tree_sitter_c not installed",
+    )
     def test_raw_response_includes_enum_and_header_text(self, tmp_path):
         from clean_room_agent.execute.decomposed_scaffold import decomposed_scaffold
         from clean_room_agent.execute.dataclasses import PartPlan
@@ -459,6 +464,8 @@ class TestEnrichmentWritesToRetrievalLLMCalls:
         from clean_room_agent.llm.enrichment import _flush_to_retrieval_llm_calls
 
         mock_client = MagicMock()
+        mock_client.config.model_version = None
+        mock_client.config.adapter = None
         mock_client.flush.return_value = [{
             "prompt": "Summarize this file",
             "response": '{"purpose": "test"}',

@@ -134,8 +134,17 @@ class TestAssembleContext:
                              detail_level="supporting"),
         ]
 
-        pkg = assemble_context(ctx, budget, source_files)
-        # Budget is very tight, should limit what gets included
+        mock_llm = MagicMock()
+        mock_llm.flush = MagicMock()  # F14: explicit _require_logged_client contract
+        mock_llm.config.context_window = 32768
+        mock_llm.config.max_tokens = 4096
+        mock_response = MagicMock()
+        mock_response.text = json.dumps(["src/auth.py"])
+        mock_llm.complete.return_value = mock_response
+
+        pkg = assemble_context(ctx, budget, source_files, llm=mock_llm)
+        # Budget is tight; refilter should keep only a subset.
+        assert len(pkg.files) <= 1
         assert pkg.total_token_estimate <= int(budget.effective_budget * 0.9) + 10  # some tolerance
 
     def test_empty_context(self, task, source_files):
@@ -534,14 +543,14 @@ class TestRefilterAssembly:
             if f.path == "src/auth.py":
                 assert f.detail_level == "primary"  # not downgraded
 
-    def test_no_llm_fallback_drops_by_priority(self, task, source_files):
-        """Without LLM, files are dropped by priority (type_context first, etc.)."""
+    def test_no_llm_over_budget_raises(self, task, source_files):
+        """Without LLM, over-budget assembly fails fast instead of dropping files."""
         # Make files large enough to trigger budget exceeded
         (source_files / "src" / "auth.py").write_text("x = 1\n" * 200)
         (source_files / "src" / "models.py").write_text("y = 2\n" * 200)
         (source_files / "src" / "types.py").write_text("z = 3\n" * 200)
 
-        budget = BudgetConfig(context_window=800, reserved_tokens=10)
+        budget = BudgetConfig(context_window=250, reserved_tokens=10)
         ctx = StageContext(task=task, repo_id=1, repo_path=str(source_files))
         ctx.scoped_files = [
             ScopedFile(file_id=1, path="src/auth.py", language="python",
@@ -564,14 +573,8 @@ class TestRefilterAssembly:
                              detail_level="type_context"),
         ]
 
-        # No LLM
-        pkg = assemble_context(ctx, budget, source_files, llm=None)
-
-        # type_context should be dropped first
-        detail_levels = [f.detail_level for f in pkg.files]
-        if "type_context" in detail_levels:
-            # If type_context made it in, primary and supporting should also be in
-            assert "primary" in detail_levels
+        with pytest.raises(RuntimeError, match="budget exceeded during context assembly"):
+            assemble_context(ctx, budget, source_files, llm=None)
 
 
 class TestAssemblyDecisions:
@@ -712,12 +715,12 @@ class TestAssemblyDecisions:
         assert len(refilter_drops) == 1
         assert refilter_drops[0]["file_id"] == 2
 
-    def test_priority_drop_recorded(self, task, source_files):
-        """Priority drops (no LLM) are recorded as decisions."""
+    def test_no_llm_priority_drop_path_removed(self, task, source_files):
+        """No-LLM over-budget path is fail-fast; no priority-drop fallback."""
         (source_files / "src" / "auth.py").write_text("x = 1\n" * 200)
         (source_files / "src" / "types.py").write_text("z = 3\n" * 200)
 
-        budget = BudgetConfig(context_window=600, reserved_tokens=10)
+        budget = BudgetConfig(context_window=250, reserved_tokens=10)
         ctx = StageContext(task=task, repo_id=1, repo_path=str(source_files))
         ctx.scoped_files = [
             ScopedFile(file_id=1, path="src/auth.py", language="python",
@@ -735,12 +738,8 @@ class TestAssemblyDecisions:
                              detail_level="type_context"),
         ]
 
-        pkg = assemble_context(ctx, budget, source_files, llm=None)
-        decisions = pkg.metadata["assembly_decisions"]
-        priority_drops = [d for d in decisions if not d["included"] and "priority_drop" in d["reason"]]
-        # type_context should be dropped before primary
-        if priority_drops:
-            assert priority_drops[0]["file_id"] == 3
+        with pytest.raises(RuntimeError, match="budget exceeded during context assembly"):
+            assemble_context(ctx, budget, source_files, llm=None)
 
 
 class TestRefilterFailFast:

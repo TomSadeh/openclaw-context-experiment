@@ -1,6 +1,7 @@
 """Tests for decomposed scaffold (multi-stage scaffold generation)."""
 
 import json
+import importlib.util
 from unittest.mock import MagicMock
 
 import pytest
@@ -31,6 +32,7 @@ from clean_room_agent.retrieval.dataclasses import (
     TaskQuery,
 )
 
+_HAS_TREE_SITTER_C = importlib.util.find_spec("tree_sitter_c") is not None
 
 @pytest.fixture
 def model_config():
@@ -256,6 +258,7 @@ class TestHeaderGeneration:
 
 # -- Deterministic stub generation tests --
 
+@pytest.mark.skipif(not _HAS_TREE_SITTER_C, reason="tree_sitter_c not installed")
 class TestDeterministicStubs:
     def test_basic_stub_gen(self):
         header = (
@@ -379,6 +382,7 @@ class TestAssembleScaffoldResult:
 
 # -- End-to-end decomposed scaffold test --
 
+@pytest.mark.skipif(not _HAS_TREE_SITTER_C, reason="tree_sitter_c not installed")
 class TestDecomposedScaffoldEndToEnd:
     def test_full_pipeline(self, context_package, part_plan, model_config, tmp_path):
         # Response 1: interface enumeration

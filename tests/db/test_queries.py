@@ -52,19 +52,6 @@ class TestCuratedQueries:
         curated_conn.commit()
         assert did is not None
 
-    def test_upsert_co_change(self, curated_conn):
-        rid = queries.upsert_repo(curated_conn, "/tmp/repo", None)
-        f1 = queries.upsert_file(curated_conn, rid, "a.py", "python", "aaa", 10)
-        f2 = queries.upsert_file(curated_conn, rid, "b.py", "python", "bbb", 20)
-        queries.upsert_co_change(curated_conn, f1, f2, "abc")
-        queries.upsert_co_change(curated_conn, f2, f1, "def")  # reversed order
-        curated_conn.commit()
-        row = curated_conn.execute(
-            "SELECT count FROM co_changes WHERE file_a_id = ? AND file_b_id = ?",
-            (min(f1, f2), max(f1, f2)),
-        ).fetchone()
-        assert row["count"] == 2
-
     def test_insert_symbol_reference(self, curated_conn):
         rid = queries.upsert_repo(curated_conn, "/tmp/repo", None)
         fid = queries.upsert_file(curated_conn, rid, "main.py", "python", "abc", 50)
@@ -79,28 +66,6 @@ class TestCuratedQueries:
         assert row["caller_symbol_id"] == caller
         assert row["callee_symbol_id"] == callee
         assert row["reference_kind"] == "call"
-
-    def test_insert_file_commit(self, curated_conn):
-        rid = queries.upsert_repo(curated_conn, "/tmp/repo", None)
-        fid = queries.upsert_file(curated_conn, rid, "main.py", "python", "abc", 50)
-        cid = queries.insert_commit(curated_conn, rid, "aaa111", "2024-01-01T00:00:00Z")
-        queries.insert_file_commit(curated_conn, fid, cid)
-        curated_conn.commit()
-        row = curated_conn.execute(
-            "SELECT * FROM file_commits WHERE file_id = ? AND commit_id = ?",
-            (fid, cid),
-        ).fetchone()
-        assert row is not None
-
-    def test_insert_file_commit_ignores_duplicate(self, curated_conn):
-        rid = queries.upsert_repo(curated_conn, "/tmp/repo", None)
-        fid = queries.upsert_file(curated_conn, rid, "main.py", "python", "abc", 50)
-        cid = queries.insert_commit(curated_conn, rid, "aaa111", "2024-01-01T00:00:00Z")
-        queries.insert_file_commit(curated_conn, fid, cid)
-        queries.insert_file_commit(curated_conn, fid, cid)  # no error
-        curated_conn.commit()
-        count = curated_conn.execute("SELECT COUNT(*) FROM file_commits").fetchone()[0]
-        assert count == 1
 
     def test_upsert_file_metadata_insert_and_update(self, curated_conn):
         rid = queries.upsert_repo(curated_conn, "/tmp/repo", None)
@@ -125,28 +90,6 @@ class TestCuratedQueries:
         # Only one row, not two
         count = curated_conn.execute("SELECT COUNT(*) FROM file_metadata").fetchone()[0]
         assert count == 1
-
-    def test_upsert_co_change_explicit_count(self, curated_conn):
-        rid = queries.upsert_repo(curated_conn, "/tmp/repo", None)
-        f1 = queries.upsert_file(curated_conn, rid, "a.py", "python", "aaa", 10)
-        f2 = queries.upsert_file(curated_conn, rid, "b.py", "python", "bbb", 20)
-        queries.upsert_co_change(curated_conn, f1, f2, "abc", count=5)
-        curated_conn.commit()
-        row = curated_conn.execute(
-            "SELECT count FROM co_changes WHERE file_a_id = ? AND file_b_id = ?",
-            (min(f1, f2), max(f1, f2)),
-        ).fetchone()
-        assert row["count"] == 5
-
-        # Overwrite with explicit count
-        queries.upsert_co_change(curated_conn, f1, f2, "def", count=10)
-        curated_conn.commit()
-        row = curated_conn.execute(
-            "SELECT count, last_commit_hash FROM co_changes WHERE file_a_id = ? AND file_b_id = ?",
-            (min(f1, f2), max(f1, f2)),
-        ).fetchone()
-        assert row["count"] == 10
-        assert row["last_commit_hash"] == "def"
 
     def test_clear_file_children_preserves_file_row(self, curated_conn):
         rid = queries.upsert_repo(curated_conn, "/tmp/repo", None)
@@ -215,37 +158,6 @@ class TestCuratedQueries:
             "SELECT COUNT(*) FROM symbols WHERE file_id = ?", (fb,)
         ).fetchone()[0] == 0
 
-    def test_clear_file_children_cleans_co_changes(self, curated_conn):
-        """clear_file_children should delete co_changes involving the file."""
-        rid = queries.upsert_repo(curated_conn, "/tmp/repo", None)
-        fa = queries.upsert_file(curated_conn, rid, "a.py", "python", "aaa", 10)
-        fb = queries.upsert_file(curated_conn, rid, "b.py", "python", "bbb", 20)
-        queries.upsert_co_change(curated_conn, fa, fb, "abc123")
-        queries.upsert_co_change(curated_conn, fa, fb, "def456")
-        curated_conn.commit()
-
-        assert curated_conn.execute("SELECT COUNT(*) FROM co_changes").fetchone()[0] == 1
-
-        queries.clear_file_children(curated_conn, fa)
-        curated_conn.commit()
-
-        assert curated_conn.execute("SELECT COUNT(*) FROM co_changes").fetchone()[0] == 0
-
-    def test_clear_file_children_cleans_file_commits(self, curated_conn):
-        """clear_file_children should delete file_commits for the file."""
-        rid = queries.upsert_repo(curated_conn, "/tmp/repo", None)
-        fid = queries.upsert_file(curated_conn, rid, "main.py", "python", "abc", 50)
-        cid = queries.insert_commit(curated_conn, rid, "abc123", "2024-01-01T00:00:00Z", "author", "msg")
-        queries.insert_file_commit(curated_conn, fid, cid)
-        curated_conn.commit()
-
-        assert curated_conn.execute("SELECT COUNT(*) FROM file_commits").fetchone()[0] == 1
-
-        queries.clear_file_children(curated_conn, fid)
-        curated_conn.commit()
-
-        assert curated_conn.execute("SELECT COUNT(*) FROM file_commits").fetchone()[0] == 0
-
     def test_delete_file_data(self, curated_conn):
         rid = queries.upsert_repo(curated_conn, "/tmp/repo", None)
         fid = queries.upsert_file(curated_conn, rid, "main.py", "python", "abc", 50)
@@ -275,23 +187,6 @@ class TestCuratedQueries:
         assert curated_conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 1
         # The A -> B dep is also gone
         assert curated_conn.execute("SELECT COUNT(*) FROM dependencies").fetchone()[0] == 0
-
-    def test_insert_commit_deduplicates_by_repo_and_hash(self, curated_conn):
-        rid = queries.upsert_repo(curated_conn, "/tmp/repo", None)
-        cid1 = queries.insert_commit(
-            curated_conn, rid, "abc123", "2024-01-01T00:00:00Z", "alice", "first"
-        )
-        cid2 = queries.insert_commit(
-            curated_conn, rid, "abc123", "2024-01-02T00:00:00Z", "bob", "updated"
-        )
-        curated_conn.commit()
-
-        assert cid2 == cid1
-        row = curated_conn.execute(
-            "SELECT author, message, timestamp FROM commits WHERE id = ?", (cid1,)
-        ).fetchone()
-        assert row["author"] == "bob"
-        assert row["message"] == "updated"
 
 
 class TestRawQueries:

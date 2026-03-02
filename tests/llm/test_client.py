@@ -13,7 +13,7 @@ from clean_room_agent.llm.client import (
 
 class TestModelConfig:
     def test_defaults(self):
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         assert config.temperature == 0.0
         assert config.max_tokens == 4096
         assert config.provider == "ollama"
@@ -68,7 +68,7 @@ class TestStripThinking:
 
 class TestLLMClient:
     def test_instantiation(self):
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         client = LLMClient(config)
         assert client.config.model == "qwen3:4b"
         client.close()
@@ -77,6 +77,7 @@ class TestLLMClient:
         config = ModelConfig(
             model="qwen3:4b",
             base_url="http://localhost:11434",
+            max_tokens=4096,
             provider="openai_compat",
         )
         with pytest.raises(RuntimeError, match="not implemented"):
@@ -122,7 +123,7 @@ class TestLLMClient:
         client.close()
 
     def test_complete_strips_thinking_from_response(self):
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         client = LLMClient(config)
 
         mock_response = MagicMock()
@@ -141,7 +142,7 @@ class TestLLMClient:
         client.close()
 
     def test_complete_without_system_omits_key(self):
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         client = LLMClient(config)
 
         mock_response = MagicMock()
@@ -160,7 +161,7 @@ class TestLLMClient:
         client.close()
 
     def test_complete_missing_response_field_raises(self):
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         client = LLMClient(config)
 
         mock_response = MagicMock()
@@ -173,7 +174,7 @@ class TestLLMClient:
         client.close()
 
     def test_complete_missing_token_counts_raises(self):
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         client = LLMClient(config)
 
         mock_response = MagicMock()
@@ -186,7 +187,7 @@ class TestLLMClient:
         client.close()
 
     def test_complete_non_integer_token_counts_raises(self):
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         client = LLMClient(config)
 
         mock_response = MagicMock()
@@ -203,14 +204,14 @@ class TestLLMClient:
         client.close()
 
     def test_context_manager(self):
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         with LLMClient(config) as client:
             assert client.config.model == "qwen3:4b"
         # After exiting, the underlying httpx client should be closed
         assert client._http.is_closed
 
     def test_close_idempotent(self):
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         client = LLMClient(config)
         client.close()
         client.close()  # should not raise
@@ -250,7 +251,7 @@ class TestLLMClient:
 
     def test_http_status_error_propagates(self):
         """HTTP 500 error propagates as httpx.HTTPStatusError."""
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         client = LLMClient(config)
 
         mock_response = MagicMock()
@@ -265,7 +266,7 @@ class TestLLMClient:
 
     def test_connect_error_propagates(self):
         """Connection refused propagates as httpx.ConnectError."""
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         client = LLMClient(config)
 
         with patch.object(client._http, "post", side_effect=httpx.ConnectError("Connection refused")):
@@ -275,7 +276,7 @@ class TestLLMClient:
 
     def test_timeout_error_propagates(self):
         """Timeout propagates as httpx.TimeoutException."""
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         client = LLMClient(config)
 
         with patch.object(client._http, "post", side_effect=httpx.TimeoutException("Timed out")):
@@ -309,7 +310,7 @@ class TestLoggedLLMClient:
     """T20: LoggedLLMClient records all calls for the traceability chain."""
 
     def _make_logged_client(self):
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         return LoggedLLMClient(config)
 
     def _mock_http_response(self, client, text="ok", prompt_tokens=10, completion_tokens=5):
@@ -367,7 +368,7 @@ class TestLoggedLLMClient:
         client.close()
 
     def test_context_manager(self):
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         with LoggedLLMClient(config) as client:
             assert client.config.model == "qwen3:4b"
         assert client._client._http.is_closed
@@ -419,7 +420,7 @@ class TestEnvironmentLLMClient:
     """Tests for EnvironmentLLMClient wrapper that auto-prepends environment brief."""
 
     def _make_inner(self):
-        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434")
+        config = ModelConfig(model="qwen3:4b", base_url="http://localhost:11434", max_tokens=4096)
         return LoggedLLMClient(config)
 
     def _mock_http(self, inner, text="ok"):
@@ -482,3 +483,4 @@ class TestEnvironmentLLMClient:
         with EnvironmentLLMClient(inner, "brief") as env_client:
             assert env_client.config.model == "qwen3:4b"
         assert inner._client._http.is_closed
+

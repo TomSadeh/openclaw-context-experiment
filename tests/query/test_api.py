@@ -31,12 +31,6 @@ def kb(curated_conn):
 
     queries.insert_symbol_reference(curated_conn, s1, s3, "call")
 
-    c1 = queries.insert_commit(curated_conn, rid, "abc123", "2024-01-01T00:00:00Z", "author", "fix bug")
-    queries.insert_file_commit(curated_conn, f1, c1)
-
-    queries.upsert_co_change(curated_conn, f1, f2, "abc123")
-    queries.upsert_co_change(curated_conn, f1, f2, "def456")
-
     queries.upsert_file_metadata(
         curated_conn, f1, purpose="entry point", module="core",
         domain="application", concepts='["cli"]', public_api_surface='["main"]',
@@ -123,14 +117,6 @@ class TestDependencyQueries:
         assert len(deps) >= 1
 
 
-class TestCoChangeQueries:
-    def test_get_co_change_neighbors(self, kb):
-        api, rid, f1, *_ = kb
-        co = api.get_co_change_neighbors(f1, min_count=2)
-        assert len(co) == 1
-        assert co[0].count == 2
-
-
 class TestDocstringCommentQueries:
     def test_get_docstrings(self, kb):
         api, rid, f1, *_ = kb
@@ -144,14 +130,6 @@ class TestDocstringCommentQueries:
         assert "thread safety" in comments[0].content
 
 
-class TestCommitQueries:
-    def test_get_recent_commits(self, kb):
-        api, rid, f1, *_ = kb
-        commits = api.get_recent_commits_for_file(f1)
-        assert len(commits) == 1
-        assert commits[0].hash == "abc123"
-
-
 class TestCompositeQueries:
     def test_get_file_context(self, kb):
         api, rid, f1, *_ = kb
@@ -162,7 +140,6 @@ class TestCompositeQueries:
         assert len(ctx.docstrings) == 2
         assert len(ctx.rationale_comments) == 1
         assert len(ctx.dependencies) == 1
-        assert len(ctx.recent_commits) == 1
 
     def test_get_repo_overview(self, kb):
         api, rid, *_ = kb

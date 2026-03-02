@@ -199,15 +199,6 @@ class TestIndexRepository:
         finally:
             conn.close()
 
-    def test_git_history_extracted(self, sample_repo):
-        index_repository(sample_repo)
-        conn = get_connection("curated", repo_path=sample_repo, read_only=True)
-        try:
-            commits = conn.execute("SELECT * FROM commits").fetchall()
-            assert len(commits) >= 1
-        finally:
-            conn.close()
-
     def test_index_no_continue_on_error(self, tmp_path):
         """Verify index_repository no longer accepts continue_on_error (removed)."""
         _init_git(tmp_path)

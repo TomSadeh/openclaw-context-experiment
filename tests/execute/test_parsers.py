@@ -38,8 +38,8 @@ class TestParsePlanResponseMetaPlan:
 
     def test_with_markdown_fencing(self):
         text = '```json\n{"task_summary": "t", "parts": [{"id": "p1", "description": "d"}], "rationale": "r"}\n```'
-        result = parse_plan_response(text, "meta_plan")
-        assert isinstance(result, MetaPlan)
+        with pytest.raises(ValueError, match="markdown code fences are not allowed"):
+            parse_plan_response(text, "meta_plan")
 
     def test_invalid_json_raises(self):
         with pytest.raises(ValueError, match="Failed to parse"):

@@ -38,6 +38,30 @@ def test_report_preflight_passes_with_required_data(raw_conn, tmp_repo):
     run_report_preflight(tmp_repo, "TASK-1")
 
 
+def test_report_preflight_accepts_scoped_context_package(raw_conn, tmp_repo):
+    task_run_id = insert_task_run(
+        raw_conn,
+        "TASK-3:meta_plan",
+        str(tmp_repo),
+        "plan",
+        "model",
+        32768,
+        4096,
+        "kb_retrieval,scope,precision",
+    )
+    payload = '{"task":{"task_id":"TASK-3:meta_plan"},"files":[]}'
+    insert_context_package(
+        raw_conn,
+        "TASK-3:meta_plan",
+        task_run_id,
+        1,
+        payload,
+        hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+    )
+    raw_conn.commit()
+    run_report_preflight(tmp_repo, "TASK-3")
+
+
 def test_review_preflight_passes(raw_conn, tmp_repo):
     task_run_id = insert_task_run(
         raw_conn,

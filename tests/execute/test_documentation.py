@@ -13,6 +13,7 @@ from clean_room_agent.execute.documentation import (
     run_documentation_pass,
     verify_doc_only_edits,
 )
+from clean_room_agent.execute.prompts import build_documentation_prompt
 from clean_room_agent.llm.client import LLMResponse, ModelConfig
 
 
@@ -111,6 +112,43 @@ class TestVerifyDocOnlyEdits:
         )
         assert verify_doc_only_edits(original, edited, "python") is True
 
+    def test_c_block_comment_addition(self):
+        original = "int add(int a, int b) {\n    return a + b;\n}\n"
+        edited = "/** Add two integers. */\nint add(int a, int b) {\n    return a + b;\n}\n"
+        assert verify_doc_only_edits(original, edited, "c") is True
+
+    def test_c_doxygen_comment_addition(self):
+        original = "int sub(int a, int b) {\n    return a - b;\n}\n"
+        edited = (
+            "/**\n"
+            " * Subtract b from a.\n"
+            " */\n"
+            "int sub(int a, int b) {\n"
+            "    return a - b;\n"
+            "}\n"
+        )
+        assert verify_doc_only_edits(original, edited, "c") is True
+
+    def test_c_rejects_code_change(self):
+        original = "int add(int a, int b) {\n    return a + b;\n}\n"
+        edited = "int add(int a, int b) {\n    return a - b;\n}\n"
+        assert verify_doc_only_edits(original, edited, "c") is False
+
+    def test_c_rejects_signature_change(self):
+        original = "int add(int a, int b) {\n    return a + b;\n}\n"
+        edited = "/** Add two integers. */\nint add(int a, int b, int c) {\n    return a + b + c;\n}\n"
+        assert verify_doc_only_edits(original, edited, "c") is False
+
+    def test_c_rejects_function_body_comment_change(self):
+        original = "int add(int a, int b) {\n    // internal note\n    return a + b;\n}\n"
+        edited = "int add(int a, int b) {\n    // changed internal note\n    return a + b;\n}\n"
+        assert verify_doc_only_edits(original, edited, "c") is False
+
+    def test_missing_tree_sitter_c_raises(self, monkeypatch):
+        monkeypatch.setattr("clean_room_agent.execute.documentation.importlib.util.find_spec", lambda name: None)
+        with pytest.raises(RuntimeError, match="tree-sitter-c is required"):
+            verify_doc_only_edits("int f(){return 0;}\n", "int f(){return 0;}\n", "c")
+
 
 # -- _language_from_extension tests --
 
@@ -121,6 +159,12 @@ class TestLanguageFromExtension:
 
     def test_unsupported_js(self):
         assert _language_from_extension("foo.js") is None
+
+    def test_c_source(self):
+        assert _language_from_extension("foo.c") == "c"
+
+    def test_c_header(self):
+        assert _language_from_extension("foo.h") == "c"
 
     def test_unsupported_ts(self):
         assert _language_from_extension("foo.ts") is None
@@ -272,6 +316,17 @@ class TestExecuteDocumentationFile:
         llm.config = _make_model_config()
         with pytest.raises(TypeError, match="logging-capable"):
             execute_documentation_file("a.py", tmp_path, "task", "part", llm, _make_model_config())
+
+    def test_build_prompt_routes_to_c_system_prompt(self):
+        system, user = build_documentation_prompt(
+            "int add(int a, int b) { return a + b; }\n",
+            "src/math.c",
+            "task",
+            "part",
+            _make_model_config(),
+        )
+        assert "for C code" in system
+        assert 'lang="c"' in user
 
 
 # -- run_documentation_pass tests --

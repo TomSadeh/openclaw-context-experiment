@@ -1,22 +1,19 @@
 """Tests for magic numbers → config plumbing (Part 1)."""
 
-import json
 from unittest.mock import MagicMock
 
 import pytest
 
-from clean_room_agent.config import create_default_config, load_config
+from clean_room_agent.config import create_default_config
 from clean_room_agent.db.connection import get_connection
 from clean_room_agent.db.queries import (
     insert_dependency,
     insert_symbol,
     insert_symbol_reference,
-    upsert_co_change,
     upsert_file,
     upsert_file_metadata,
     upsert_repo,
 )
-from clean_room_agent.extractors.git_extractor import extract_git_history
 from clean_room_agent.indexer.file_scanner import scan_repo
 from clean_room_agent.orchestrator.runner import _cap_cumulative_diff
 from clean_room_agent.query.api import KnowledgeBase
@@ -93,21 +90,15 @@ def scope_kb_with_metadata(tmp_path):
 
 
 class TestExpandScopeMaxKeywords:
-    def test_max_keywords_caps_search(self, scope_kb_with_metadata):
+    def test_scope_signature_no_longer_accepts_max_keywords(self, scope_kb_with_metadata):
         kb, repo_id, seed = scope_kb_with_metadata
         keywords = [f"keyword{i}" for i in range(8)]
         task = TaskQuery(
             raw_task="test", task_id="t1", mode="plan", repo_id=repo_id,
             seed_file_ids=[seed], keywords=keywords,
         )
-        # With max_keywords=2, only 2 keywords searched → fewer tier-4 results
-        results_2 = expand_scope(task, kb, repo_id, max_keywords=2)
-        tier4_2 = [sf for sf in results_2 if sf.tier == 4]
-
-        results_all = expand_scope(task, kb, repo_id, max_keywords=8)
-        tier4_all = [sf for sf in results_all if sf.tier == 4]
-
-        assert len(tier4_2) <= len(tier4_all)
+        with pytest.raises(TypeError, match="unexpected keyword argument 'max_keywords'"):
+            expand_scope(task, kb, repo_id, max_keywords=2)
 
 
 # ---------- precision stage: extract_precision_symbols with max_callees ----------
@@ -202,16 +193,15 @@ class TestCapCumulativeDiff:
         result = _cap_cumulative_diff(diff, max_chars=200)
         assert result == diff
 
-    def test_truncates_at_max_chars(self):
+    def test_raises_over_limit(self):
         diff = "a" * 100
-        result = _cap_cumulative_diff(diff, max_chars=20)
-        assert len(result) <= 100  # truncated
-        assert "[earlier changes truncated]" in result or len(result) <= 20
+        with pytest.raises(RuntimeError, match="Cumulative diff exceeds configured max"):
+            _cap_cumulative_diff(diff, max_chars=20)
 
-    def test_aligns_to_block_boundary(self):
+    def test_raises_over_limit_with_multi_block_diff(self):
         diff = "--- file1.py\n-old\n+new\n--- file2.py\n-old2\n+new2\n"
-        result = _cap_cumulative_diff(diff, max_chars=30)
-        assert "[earlier changes truncated]" in result
+        with pytest.raises(RuntimeError, match="Cumulative diff exceeds configured max"):
+            _cap_cumulative_diff(diff, max_chars=30)
 
 
 # ---------- file scanner: scan_repo with max_file_size ----------
@@ -226,18 +216,6 @@ class TestScanRepoMaxFileSize:
         paths = {fi.path for fi in results}
         assert "small.py" in paths
         assert "big.py" not in paths
-
-
-# ---------- git extractor: extract_git_history with co_change_max_files ----------
-
-class TestExtractGitHistoryConfig:
-    def test_co_change_max_files_filters(self, tmp_path):
-        """co_change_max_files=2 skips commits touching >2 files."""
-        # We can't easily test this without a real git repo, so test the function signature
-        # and that the parameter is accepted
-        from clean_room_agent.extractors.git_extractor import CO_CHANGE_MAX_FILES, CO_CHANGE_MIN_COUNT
-        assert CO_CHANGE_MAX_FILES == 50
-        assert CO_CHANGE_MIN_COUNT == 2
 
 
 # ---------- config template includes new sections ----------
@@ -255,7 +233,6 @@ class TestConfigTemplateNewSections:
         content = (tmp_path / ".clean_room" / "config.toml").read_text()
         assert "# [indexer]" in content
         assert "# max_file_size = 1048576" in content
-        assert "# co_change_max_files = 50" in content
 
     def test_template_has_orchestrator_diff_chars(self, tmp_path):
         create_default_config(tmp_path)
@@ -297,3 +274,4 @@ class TestStageContextRetrievalParams:
         }
         ctx = StageContext.from_dict(data, task)
         assert ctx.retrieval_params == {}
+

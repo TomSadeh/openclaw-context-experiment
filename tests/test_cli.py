@@ -108,6 +108,7 @@ class TestCLI:
         assert "retrieve" in result.output
         assert "plan" in result.output
         assert "solve" in result.output
+        assert "run" in result.output
         assert "report" in result.output
         assert "review" in result.output
 
