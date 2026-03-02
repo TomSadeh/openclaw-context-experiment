@@ -121,6 +121,118 @@ def _make_config():
 
 
 class TestRunOrchestrator:
+    @patch("clean_room_agent.orchestrator.runner.capture_note")
+    @patch("clean_room_agent.orchestrator.runner.run_documentation_pass")
+    @patch("clean_room_agent.orchestrator.runner.execute_test_implement")
+    @patch("clean_room_agent.orchestrator.runner.run_validation")
+    @patch("clean_room_agent.orchestrator.runner.apply_edits")
+    @patch("clean_room_agent.orchestrator.runner.execute_implement")
+    @patch("clean_room_agent.orchestrator.runner.execute_plan")
+    @patch("clean_room_agent.orchestrator.runner.run_pipeline")
+    @patch("clean_room_agent.orchestrator.runner.get_connection")
+    def test_capture_notes_include_part_doc_and_testing_success(
+        self,
+        mock_get_conn,
+        mock_pipeline,
+        mock_exec_plan,
+        mock_exec_impl,
+        mock_apply,
+        mock_validate,
+        mock_exec_test_impl,
+        mock_run_doc_pass,
+        mock_capture_note,
+        tmp_path,
+    ):
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.execute.return_value.lastrowid = 1
+        mock_raw_conn.execute.return_value.fetchone.return_value = {"id": 1}
+        mock_session_conn = MagicMock()
+        mock_get_conn.side_effect = lambda role, **kw: (
+            mock_raw_conn if role == "raw" else mock_session_conn
+        )
+
+        mock_pipeline.return_value = _make_context()
+        mock_exec_plan.side_effect = [
+            _make_meta_plan(),
+            _make_part_plan(),
+            _make_adjustment(),
+            _make_test_plan(),
+        ]
+        mock_exec_impl.return_value = _make_step_result()
+        mock_exec_test_impl.return_value = _make_step_result()
+        from clean_room_agent.execute.dataclasses import PatchResult
+        mock_apply.return_value = PatchResult(success=True, files_modified=["a.py"])
+        mock_validate.return_value = _make_validation(True)
+        mock_run_doc_pass.return_value = []
+
+        (tmp_path / ".clean_room" / "tmp").mkdir(parents=True)
+        cfg = _make_config()
+        cfg["orchestrator"]["documentation_pass"] = True
+
+        from clean_room_agent.orchestrator.runner import run_orchestrator
+        result = run_orchestrator("Test task", tmp_path, cfg)
+        assert result.status == "complete"
+
+        titles = [c.kwargs.get("title", "") for c in mock_capture_note.call_args_list]
+        assert any(t.startswith("Part-plan complete:") for t in titles)
+        assert any(t.startswith("Documentation pass complete:") for t in titles)
+        assert any(t.startswith("Test plan complete:") for t in titles)
+        assert any(t.startswith("Test step applied:") for t in titles)
+
+    @patch("clean_room_agent.orchestrator.runner.capture_note")
+    @patch("clean_room_agent.orchestrator.runner.execute_test_implement")
+    @patch("clean_room_agent.orchestrator.runner.run_validation")
+    @patch("clean_room_agent.orchestrator.runner.apply_edits")
+    @patch("clean_room_agent.orchestrator.runner.execute_implement")
+    @patch("clean_room_agent.orchestrator.runner.execute_plan")
+    @patch("clean_room_agent.orchestrator.runner.run_pipeline")
+    @patch("clean_room_agent.orchestrator.runner.get_connection")
+    def test_adjustment_failure_captures_note(
+        self,
+        mock_get_conn,
+        mock_pipeline,
+        mock_exec_plan,
+        mock_exec_impl,
+        mock_apply,
+        mock_validate,
+        mock_exec_test_impl,
+        mock_capture_note,
+        tmp_path,
+    ):
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.execute.return_value.lastrowid = 1
+        mock_raw_conn.execute.return_value.fetchone.return_value = {"id": 1}
+        mock_session_conn = MagicMock()
+        mock_get_conn.side_effect = lambda role, **kw: (
+            mock_raw_conn if role == "raw" else mock_session_conn
+        )
+
+        mock_pipeline.return_value = _make_context()
+        mock_exec_plan.side_effect = [
+            _make_meta_plan(),
+            _make_part_plan(),
+            RuntimeError("adjustment blew up"),
+            _make_test_plan(),
+        ]
+        mock_exec_impl.return_value = _make_step_result()
+        mock_exec_test_impl.return_value = _make_step_result()
+        from clean_room_agent.execute.dataclasses import PatchResult
+        mock_apply.return_value = PatchResult(success=True, files_modified=["a.py"])
+        mock_validate.return_value = _make_validation(True)
+
+        (tmp_path / ".clean_room" / "tmp").mkdir(parents=True)
+
+        from clean_room_agent.orchestrator.runner import run_orchestrator
+        result = run_orchestrator("Test task", tmp_path, _make_config())
+        assert result.status == "complete"
+
+        failure_adjustment_calls = [
+            c for c in mock_capture_note.call_args_list
+            if c.kwargs.get("module") == "adjustment" and c.kwargs.get("category") == "failure"
+        ]
+        assert failure_adjustment_calls
+
+    @patch("clean_room_agent.orchestrator.runner.capture_note")
     @patch("clean_room_agent.orchestrator.runner.execute_test_implement")
     @patch("clean_room_agent.orchestrator.runner.run_validation")
     @patch("clean_room_agent.orchestrator.runner.apply_edits")
@@ -131,7 +243,7 @@ class TestRunOrchestrator:
     def test_successful_run(
         self, mock_get_conn, mock_pipeline, mock_exec_plan,
         mock_exec_impl, mock_apply, mock_validate,
-        mock_exec_test_impl, tmp_path,
+        mock_exec_test_impl, mock_capture_note, tmp_path,
     ):
         # Setup mock DB connections
         mock_raw_conn = MagicMock()
@@ -174,6 +286,7 @@ class TestRunOrchestrator:
         assert "test_plan" in pass_types
         assert "test_implement" in pass_types
 
+    @patch("clean_room_agent.orchestrator.runner.capture_note")
     @patch("clean_room_agent.orchestrator.runner.execute_test_implement")
     @patch("clean_room_agent.orchestrator.runner.run_validation")
     @patch("clean_room_agent.orchestrator.runner.apply_edits")
@@ -184,7 +297,7 @@ class TestRunOrchestrator:
     def test_failed_implementation(
         self, mock_get_conn, mock_pipeline, mock_exec_plan,
         mock_exec_impl, mock_apply, mock_validate,
-        mock_exec_test_impl, tmp_path,
+        mock_exec_test_impl, mock_capture_note, tmp_path,
     ):
         mock_raw_conn = MagicMock()
         mock_raw_conn.execute.return_value.lastrowid = 1
@@ -212,6 +325,8 @@ class TestRunOrchestrator:
         assert result.status == "failed"
         # Test phase should be skipped when code steps fail
         mock_exec_test_impl.assert_not_called()
+        titles = [c.kwargs.get("title", "") for c in mock_capture_note.call_args_list]
+        assert any(t.startswith("Testing phase skipped:") for t in titles)
 
     @patch("clean_room_agent.orchestrator.runner.execute_test_implement")
     @patch("clean_room_agent.orchestrator.runner.run_validation")

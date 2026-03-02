@@ -455,6 +455,13 @@ def run_orchestrator(
                 ))
 
                 set_state(session_conn, f"part_plan:{part.id}", part_plan.to_dict())
+                _record_note(
+                    category="status",
+                    module="part_plan",
+                    title=f"Part-plan complete: {part.id}",
+                    content=f"Part-plan produced {len(part_plan.steps)} steps.",
+                    related_files=part.affected_files,
+                )
 
             except (ValueError, RuntimeError, OSError) as e:
                 logger.error("Part plan failed for %s: %s", part.id, e)
@@ -1045,6 +1052,13 @@ def run_orchestrator(
 
                         except (ValueError, RuntimeError, OSError) as e:
                             logger.warning("Adjustment pass failed for %s:after_%s: %s", part.id, step.id, e)
+                            _record_note(
+                                category="failure",
+                                module="adjustment",
+                                title=f"Adjustment failed after step {step.id}: {part.id}",
+                                content=str(e),
+                                related_files=part.affected_files,
+                            )
                             # T66: Record adjustment failure in session state
                             set_state(session_conn, f"adjustment:{part.id}:after_{step.id}", {
                                 "success": False, "error": str(e),
@@ -1114,6 +1128,16 @@ def run_orchestrator(
                         "files_processed": len(doc_modified_files),
                         "files_patched": len(doc_patch_results),
                     })
+                    _record_note(
+                        category="status",
+                        module="documentation",
+                        title=f"Documentation pass complete: {part.id}",
+                        content=(
+                            f"Processed {len(doc_modified_files)} files; "
+                            f"patched {len(doc_patch_results)} files."
+                        ),
+                        related_files=doc_modified_files,
+                    )
 
                 except (ValueError, RuntimeError, OSError) as e:
                     logger.warning("Documentation pass failed for %s: %s", part.id, e)
@@ -1187,9 +1211,23 @@ def run_orchestrator(
                     ))
 
                     set_state(session_conn, f"test_plan:{part.id}", test_plan.to_dict())
+                    _record_note(
+                        category="status",
+                        module="test_plan",
+                        title=f"Test plan complete: {part.id}",
+                        content=f"Generated {len(test_plan.steps)} test steps.",
+                        related_files=test_affected,
+                    )
 
                 except (ValueError, RuntimeError, OSError) as e:
                     logger.error("Test plan failed for %s: %s", part.id, e)
+                    _record_note(
+                        category="failure",
+                        module="test_plan",
+                        title=f"Test plan failed: {part.id}",
+                        content=str(e),
+                        related_files=part.affected_files,
+                    )
                     insert_orchestrator_pass(
                         raw_conn, orch_run_id, None, "test_plan", sequence_order,
                         part_id=part.id,
@@ -1273,10 +1311,24 @@ def run_orchestrator(
                                 pass_type="test_implement", task_run_id=ti_task_run_id,
                                 success=True, artifact=test_step_result,
                             ))
+                            _record_note(
+                                category="status",
+                                module="test_implement",
+                                title=f"Test step applied: {part.id}:{test_step.id}",
+                                content="Test implementation patch applied successfully.",
+                                related_files=test_step.target_files or test_affected,
+                            )
                             break
 
                         except (ValueError, RuntimeError, OSError) as e:
                             logger.error("Test step implement failed for %s:%s: %s", part.id, test_step.id, e)
+                            _record_note(
+                                category="failure",
+                                module="test_implement",
+                                title=f"Test step failed: {part.id}:{test_step.id}",
+                                content=f"Attempt {test_attempt + 1}/{max_test_retries + 1}: {e}",
+                                related_files=test_step.target_files or test_affected,
+                            )
                             insert_orchestrator_pass(
                                 raw_conn, orch_run_id, None, "test_implement", sequence_order,
                                 part_id=part.id, step_id=test_step.id,
@@ -1303,6 +1355,19 @@ def run_orchestrator(
                         set_state(session_conn, f"test_step_result:{part.id}:{test_step.id}", {
                             "success": True, "edits_count": len(test_step_result.edits),
                         })
+            else:
+                reasons: list[str] = []
+                if not all_code_steps_ok:
+                    reasons.append("code steps not all successful")
+                if not cumulative_diff:
+                    reasons.append("no cumulative diff")
+                _record_note(
+                    category="status",
+                    module="test_plan",
+                    title=f"Testing phase skipped: {part.id}",
+                    content=f"Skipped because {', '.join(reasons)}.",
+                    related_files=part.affected_files,
+                )
 
             # --- VALIDATION (code + doc + tests together) ---
             validation = None
