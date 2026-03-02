@@ -38,6 +38,7 @@ from clean_room_agent.execute.dataclasses import (
     PlanStep,
     StepResult,
 )
+from clean_room_agent.execute.working_doc import assemble_working_doc, capture_note
 from clean_room_agent.execute.documentation import run_documentation_pass
 from clean_room_agent.execute.compiler_error_classifier import (
     ERROR_CAT_MISSING_INCLUDE,
@@ -66,14 +67,17 @@ from clean_room_agent.orchestrator import recovery as _recovery
 from clean_room_agent.orchestrator.settings import (
     resolve_budget,
     resolve_stages,
+    report_on_completion_enabled,
     resolve_budget as _resolve_budget,
     resolve_stages as _resolve_stages,
+    working_doc_enabled,
     use_decomposed_adjustment as _use_decomposed_adjustment,
     use_decomposed_error_classification as _use_decomposed_error_classification,
     use_decomposed_part_grouping as _use_decomposed_part_grouping,
     use_decomposed_planning as _use_decomposed_planning,
     use_decomposed_scaffold as _use_decomposed_scaffold,
 )
+from clean_room_agent.report.orchestrator import generate_report
 from clean_room_agent.orchestrator.validator import require_testing_config, run_validation
 from clean_room_agent.retrieval.dataclasses import BudgetConfig
 from clean_room_agent.retrieval.pipeline import run_pipeline
@@ -174,7 +178,7 @@ def _cleanup_orchestrator(
     )
 
 def _cap_cumulative_diff(
-    diff: str, *, max_chars: int = _recovery.MAX_CUMULATIVE_DIFF_CHARS
+    diff: str, *, max_chars: int
 ) -> str:
     _recovery.logger = logger
     return _RECOVERY_CAP_DIFF(diff, max_chars=max_chars)
@@ -293,6 +297,8 @@ def run_orchestrator(
     scaffold_compiler_flags = ctx.scaffold_compiler_flags
     tmp_dir = ctx.tmp_dir
     pass_results = ctx.pass_results
+    working_doc_is_enabled = working_doc_enabled(config)
+    report_on_complete = report_on_completion_enabled(config)
 
     step_final_outcomes: dict[str, bool] = {}  # step_key -> final success
     adjustment_counts: dict[str, int] = defaultdict(int)  # part_id -> adjustment count
@@ -303,6 +309,29 @@ def run_orchestrator(
     sequence_order = 0
     status = "failed"
     error_msg: str | None = None
+    total_parts = 0
+    working_doc_path: str | None = None
+    report_id: int | None = None
+
+    def _record_note(
+        *,
+        category: str,
+        module: str,
+        title: str,
+        content: str,
+        related_files: list[str] | None = None,
+    ) -> None:
+        try:
+            capture_note(
+                session_conn,
+                category=category,
+                module=module,
+                title=title,
+                content=content,
+                related_files=related_files or [],
+            )
+        except Exception as note_exc:
+            logger.warning("Failed to capture working-doc note: %s", note_exc)
 
     try:
         # === META-PLAN PASS ===
@@ -320,11 +349,23 @@ def run_orchestrator(
 
         with LoggedLLMClient(reasoning_config) as llm:
             if _use_decomposed_planning(config):
+                _record_note(
+                    category="decision",
+                    module="planner",
+                    title="Planning mode selected",
+                    content="Using decomposed planning for meta-plan and part-plan passes.",
+                )
                 meta_plan = decomposed_meta_plan(
                     context, task, llm,
                     use_binary_grouping=_use_decomposed_part_grouping(config),
                 )
             else:
+                _record_note(
+                    category="decision",
+                    module="planner",
+                    title="Planning mode selected",
+                    content="Using monolithic planning for meta-plan and part-plan passes.",
+                )
                 meta_plan = execute_plan(
                     context, task, llm,
                     pass_type="meta_plan",
@@ -345,6 +386,12 @@ def run_orchestrator(
         ))
 
         set_state(session_conn, "meta_plan", meta_plan.to_dict())
+        _record_note(
+            category="status",
+            module="planner",
+            title="Meta-plan complete",
+            content=f"Meta-plan identified {len(meta_plan.parts)} parts.",
+        )
 
         update_orchestrator_run(
             raw_conn, orch_run_id,
@@ -357,6 +404,7 @@ def run_orchestrator(
         sorted_parts = _topological_sort(
             meta_plan.parts, lambda p: p.id, lambda p: p.depends_on,
         )
+        total_parts = len(sorted_parts)
 
         for part in sorted_parts:
             part_start_sha = git.get_head_sha() if git else None
@@ -410,6 +458,13 @@ def run_orchestrator(
 
             except (ValueError, RuntimeError, OSError) as e:
                 logger.error("Part plan failed for %s: %s", part.id, e)
+                _record_note(
+                    category="failure",
+                    module="part_plan",
+                    title=f"Part planning failed: {part.id}",
+                    content=str(e),
+                    related_files=part.affected_files,
+                )
                 insert_orchestrator_pass(
                     raw_conn, orch_run_id, None, "part_plan", sequence_order,
                     part_id=part.id,
@@ -423,7 +478,18 @@ def run_orchestrator(
 
             # --- SCAFFOLD PASS (C projects only) ---
             scaffold_active = False
-            if scaffold_enabled and is_c_part(part_plan):
+            c_eligible = scaffold_enabled and is_c_part(part_plan)
+            _record_note(
+                category="decision",
+                module="scaffold",
+                title=f"Scaffold eligibility for {part.id}",
+                content=(
+                    "Scaffold pass enabled for C part."
+                    if c_eligible else "Scaffold pass skipped for non-C part or disabled setting."
+                ),
+                related_files=part.affected_files,
+            )
+            if c_eligible:
                 logger.info("Scaffold pass: C part detected for %s", part.id)
                 sub_task_id = f"{task_id}:scaffold:{part.id}"
 
@@ -488,6 +554,13 @@ def run_orchestrator(
 
                 if not compiled:
                     rollback_edits(scaffold_patch, repo_path)
+                    _record_note(
+                        category="failure",
+                        module="scaffold",
+                        title=f"Scaffold compilation failed: {part.id}",
+                        content=comp_output,
+                        related_files=all_scaffold_files,
+                    )
                     raise RuntimeError(
                         f"Scaffold compilation failed for part {part.id}:\n{comp_output}"
                     )
@@ -631,6 +704,14 @@ def run_orchestrator(
                                                 "classify_compiler_error", "classify_compiler_error",
                                                 trace_logger,
                                             )
+                                        if classification is not None:
+                                            _record_note(
+                                                category="failure",
+                                                module="compiler",
+                                                title=f"Compiler error classified: {stub.name}",
+                                                content=f"Classification category: {classification.category}.",
+                                                related_files=[stub.file_path],
+                                            )
 
                                         if classification is not None and classification.category == ERROR_CAT_MISSING_INCLUDE and classification.suggested_include:
                                             # Deterministic fix: insert include and re-compile
@@ -649,6 +730,15 @@ def run_orchestrator(
                                                 logger.info(
                                                     "Function %s: deterministic include fix succeeded (%s)",
                                                     stub.name, classification.suggested_include,
+                                                )
+                                                _record_note(
+                                                    category="gotcha",
+                                                    module="compiler",
+                                                    title=f"Deterministic include fix applied: {stub.name}",
+                                                    content=(
+                                                        f"Added include {classification.suggested_include} and recompilation succeeded."
+                                                    ),
+                                                    related_files=[stub.file_path],
                                                 )
                                                 # Don't consume a retry attempt — jump to success path
                                                 code_patch_results.append(patch_result)
@@ -692,6 +782,15 @@ def run_orchestrator(
                                         "Function %s failed compilation after %d attempts, rolled back",
                                         stub.name, max_retries + 1,
                                     )
+                                    _record_note(
+                                        category="failure",
+                                        module="function_implement",
+                                        title=f"Function retries exhausted: {stub.name}",
+                                        content=(
+                                            f"Compilation still failed after {max_retries + 1} attempts; rolled back to scaffold."
+                                        ),
+                                        related_files=[stub.file_path],
+                                    )
                                     func_success = False
                                     break
 
@@ -713,6 +812,13 @@ def run_orchestrator(
                                 stub.name, attempt + 1, e,
                             )
                             if attempt >= max_retries:
+                                _record_note(
+                                    category="failure",
+                                    module="function_implement",
+                                    title=f"Function implementation failed: {stub.name}",
+                                    content=str(e),
+                                    related_files=[stub.file_path],
+                                )
                                 func_success = False
                                 break
 
@@ -818,6 +924,13 @@ def run_orchestrator(
 
                         except (ValueError, RuntimeError, OSError) as e:
                             logger.error("Step implement failed for %s:%s: %s", part.id, step.id, e)
+                            _record_note(
+                                category="failure",
+                                module="step_implement",
+                                title=f"Code step failed: {part.id}:{step.id}",
+                                content=str(e),
+                                related_files=step.target_files,
+                            )
                             insert_orchestrator_pass(
                                 raw_conn, orch_run_id, None, "step_implement", sequence_order,
                                 part_id=part.id, step_id=step.id,
@@ -859,6 +972,12 @@ def run_orchestrator(
                         logger.info(
                             "Adjustment limit reached for part %s (%d/%d)",
                             part.id, adj_count, max_adj_rounds,
+                        )
+                        _record_note(
+                            category="limitation",
+                            module="adjustment",
+                            title=f"Adjustment limit reached: {part.id}",
+                            content=f"Reached {adj_count}/{max_adj_rounds} adjustment rounds.",
                         )
                     else:
                         try:
@@ -908,6 +1027,14 @@ def run_orchestrator(
                             # Safe because we use index-based iteration.
                             if adjustment.revised_steps:
                                 sorted_steps[step_idx + 1:] = adjustment.revised_steps
+                                _record_note(
+                                    category="decision",
+                                    module="adjustment",
+                                    title=f"Adjustment revised plan: {part.id}",
+                                    content=(
+                                        f"Replaced remaining steps with {len(adjustment.revised_steps)} revised steps."
+                                    ),
+                                )
 
                             pass_results.append(PassResult(
                                 pass_type="adjustment", task_run_id=adj_task_run_id,
@@ -993,6 +1120,18 @@ def run_orchestrator(
                     pass_results.append(PassResult(
                         pass_type="documentation", success=False,
                     ))
+            elif doc_pass_enabled:
+                reasons: list[str] = []
+                if not all_code_steps_ok:
+                    reasons.append("code steps not all successful")
+                if not cumulative_diff:
+                    reasons.append("no cumulative diff")
+                _record_note(
+                    category="status",
+                    module="documentation",
+                    title=f"Documentation pass skipped: {part.id}",
+                    content=f"Skipped because {', '.join(reasons)}.",
+                )
 
             # --- TESTING PHASE (after all code steps for this part) ---
             test_plan = None
@@ -1181,6 +1320,12 @@ def run_orchestrator(
                     validation = run_validation(repo_path, config, raw_conn, 0)
 
                 if not validation.success:
+                    _record_note(
+                        category="failure",
+                        module="validation",
+                        title=f"Validation failed, rollback triggered: {part.id}",
+                        content=validation.test_output or "Validation failed; part rolled back.",
+                    )
                     _rollback_part(
                         git=git, repo_path=repo_path,
                         part_id=part.id, part_start_sha=part_start_sha,
@@ -1196,8 +1341,22 @@ def run_orchestrator(
                             if step_final_outcomes[key]:
                                 step_final_outcomes[key] = False
                                 steps_completed -= 1
+                else:
+                    _record_note(
+                        category="status",
+                        module="validation",
+                        title=f"Validation succeeded: {part.id}",
+                        content="Validation passed for code, docs, and tests in this part.",
+                    )
 
             parts_completed += 1
+            _record_note(
+                category="status",
+                module="orchestrator",
+                title=f"Part completed: {part.id}",
+                content="Part execution reached completion checkpoint.",
+                related_files=part.affected_files,
+            )
 
         # Determine final status from per-step final outcomes (not individual attempts)
         if not step_final_outcomes:
@@ -1208,6 +1367,77 @@ def run_orchestrator(
             status = "partial"
         else:
             status = "failed"
+
+        if working_doc_is_enabled:
+            try:
+                working_doc_result = assemble_working_doc(
+                    session_conn,
+                    task_id,
+                    task,
+                    repo_path,
+                    status=status,
+                )
+                set_state(session_conn, "working_doc", working_doc_result.to_dict())
+                working_doc_path = working_doc_result.output_path
+            except Exception as working_doc_exc:
+                raise RuntimeError(
+                    f"Working doc assembly failed for task {task_id}: {working_doc_exc}"
+                ) from working_doc_exc
+
+        _finalize_orchestrator_run(
+            raw_conn,
+            orch_run_id,
+            status,
+            error_message=error_msg,
+            total_parts=total_parts or None,
+            total_steps=all_steps_count,
+            parts_completed=parts_completed,
+            steps_completed=steps_completed,
+        )
+        ctx.finalized = True
+
+        if report_on_complete and status in ("complete", "partial"):
+            try:
+                insert_audit_event(
+                    raw_conn,
+                    component="report",
+                    event_type="generation_started",
+                    task_id=task_id,
+                )
+                raw_conn.commit()
+                report_result = generate_report(
+                    repo_path=repo_path,
+                    target_task_id=task_id,
+                    config=config,
+                    trace_logger=trace_logger,
+                )
+                report_dir = repo_path / ".clean_room" / "reports" / task_id
+                report_dir.mkdir(parents=True, exist_ok=True)
+                report_path = report_dir / "paper.md"
+                report_path.write_text(report_result.content, encoding="utf-8")
+                report_id = report_result.report_id
+                insert_audit_event(
+                    raw_conn,
+                    component="report",
+                    event_type="generation_succeeded",
+                    task_id=task_id,
+                    item_path=str(report_path),
+                    detail=f"report_id={report_id}",
+                )
+                raw_conn.commit()
+            except Exception as report_exc:
+                try:
+                    insert_audit_event(
+                        raw_conn,
+                        component="report",
+                        event_type="generation_failed",
+                        task_id=task_id,
+                        detail=str(report_exc),
+                    )
+                    raw_conn.commit()
+                except Exception as audit_exc:
+                    logger.warning("Failed to write report failure audit event: %s", audit_exc)
+                logger.warning("Report generation failed: %s", report_exc)
 
     except (ValueError, RuntimeError, OSError) as e:
         logger.error("Orchestrator failed: %s", e)
@@ -1231,6 +1461,8 @@ def run_orchestrator(
         steps_completed=steps_completed,
         cumulative_diff=cumulative_diff,
         pass_results=pass_results,
+        working_doc_path=working_doc_path,
+        report_id=report_id,
     )
 
 
@@ -1252,6 +1484,7 @@ def run_single_pass(
     # Unpack context
     task_id = ctx.task_id
     raw_conn = ctx.raw_conn
+    session_conn = ctx.session_conn
     git = ctx.git
     orch_run_id = ctx.orch_run_id
     stage_names = ctx.stage_names
@@ -1260,6 +1493,8 @@ def run_single_pass(
     max_retries = ctx.max_retries
     max_diff_chars = ctx.max_diff_chars
     pass_results = ctx.pass_results
+    working_doc_is_enabled = working_doc_enabled(config)
+    report_on_complete = report_on_completion_enabled(config)
 
     # Load plan artifact
     plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
@@ -1279,6 +1514,28 @@ def run_single_pass(
     error_msg: str | None = None
     steps_completed = 0
     sequence_order = 0
+    working_doc_path: str | None = None
+    report_id: int | None = None
+
+    def _record_note(
+        *,
+        category: str,
+        module: str,
+        title: str,
+        content: str,
+        related_files: list[str] | None = None,
+    ) -> None:
+        try:
+            capture_note(
+                session_conn,
+                category=category,
+                module=module,
+                title=title,
+                content=content,
+                related_files=related_files or [],
+            )
+        except Exception as note_exc:
+            logger.warning("Failed to capture working-doc note: %s", note_exc)
 
     try:
         for attempt in range(max_retries + 1):
@@ -1333,6 +1590,13 @@ def run_single_pass(
 
             patch_result = apply_edits(step_result.edits, repo_path)
             if not patch_result.success:
+                _record_note(
+                    category="failure",
+                    module="single_pass",
+                    title="Single-pass patch application failed",
+                    content=patch_result.error_info or "Patch validation failed.",
+                    related_files=step.target_files,
+                )
                 pass_results.append(PassResult(
                     pass_type="step_implement", task_run_id=impl_task_run_id,
                     success=False, artifact=step_result,
@@ -1357,6 +1621,13 @@ def run_single_pass(
                     pass_type="step_implement", task_run_id=impl_task_run_id,
                     success=True, artifact=step_result,
                 ))
+                _record_note(
+                    category="status",
+                    module="single_pass",
+                    title="Single-pass validation succeeded",
+                    content="Implementation patch applied and validation passed.",
+                    related_files=step.target_files,
+                )
                 status = "complete"
                 steps_completed = 1
                 break
@@ -1372,6 +1643,84 @@ def run_single_pass(
                     pass_type="step_implement", task_run_id=impl_task_run_id,
                     success=False, artifact=step_result,
                 ))
+                _record_note(
+                    category="failure",
+                    module="single_pass",
+                    title="Single-pass validation failed",
+                    content=last_validation.test_output or "Validation failed; patch rolled back.",
+                    related_files=step.target_files,
+                )
+
+        if working_doc_is_enabled:
+            try:
+                working_doc_result = assemble_working_doc(
+                    session_conn,
+                    task_id,
+                    task,
+                    repo_path,
+                    status=status,
+                )
+                set_state(session_conn, "working_doc", working_doc_result.to_dict())
+                working_doc_path = working_doc_result.output_path
+            except Exception as working_doc_exc:
+                raise RuntimeError(
+                    f"Working doc assembly failed for task {task_id}: {working_doc_exc}"
+                ) from working_doc_exc
+
+        _finalize_orchestrator_run(
+            raw_conn,
+            orch_run_id,
+            status,
+            error_message=error_msg,
+            total_parts=1,
+            total_steps=1,
+            parts_completed=1 if steps_completed else 0,
+            steps_completed=steps_completed,
+        )
+        ctx.finalized = True
+
+        if report_on_complete and status in ("complete", "partial"):
+            try:
+                insert_audit_event(
+                    raw_conn,
+                    component="report",
+                    event_type="generation_started",
+                    task_id=task_id,
+                )
+                raw_conn.commit()
+                report_result = generate_report(
+                    repo_path=repo_path,
+                    target_task_id=task_id,
+                    config=config,
+                    trace_logger=trace_logger,
+                )
+                report_dir = repo_path / ".clean_room" / "reports" / task_id
+                report_dir.mkdir(parents=True, exist_ok=True)
+                report_path = report_dir / "paper.md"
+                report_path.write_text(report_result.content, encoding="utf-8")
+                report_id = report_result.report_id
+                insert_audit_event(
+                    raw_conn,
+                    component="report",
+                    event_type="generation_succeeded",
+                    task_id=task_id,
+                    item_path=str(report_path),
+                    detail=f"report_id={report_id}",
+                )
+                raw_conn.commit()
+            except Exception as report_exc:
+                try:
+                    insert_audit_event(
+                        raw_conn,
+                        component="report",
+                        event_type="generation_failed",
+                        task_id=task_id,
+                        detail=str(report_exc),
+                    )
+                    raw_conn.commit()
+                except Exception as audit_exc:
+                    logger.warning("Failed to write report failure audit event: %s", audit_exc)
+                logger.warning("Report generation failed: %s", report_exc)
 
     except (ValueError, RuntimeError, OSError) as e:
         logger.error("Single pass failed: %s", e)
@@ -1396,5 +1745,7 @@ def run_single_pass(
         steps_completed=steps_completed,
         cumulative_diff=cumulative_diff,
         pass_results=pass_results,
+        working_doc_path=working_doc_path,
+        report_id=report_id,
     )
 

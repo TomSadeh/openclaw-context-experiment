@@ -1,4 +1,4 @@
-"""Orchestrator lifecycle helpers: init/finalize/cleanup/session archival."""
+﻿"""Orchestrator lifecycle helpers: init/finalize/cleanup/session archival."""
 
 from __future__ import annotations
 
@@ -137,6 +137,7 @@ class _OrchestratorContext:
     scaffold_enabled: bool
     scaffold_compiler: str
     scaffold_compiler_flags: str
+    finalized: bool = False
 
 
 def _init_orchestrator(
@@ -195,7 +196,7 @@ def _init_orchestrator(
             f"max_cumulative_diff_chars must be a positive integer, got {max_diff_chars!r}"
         )
 
-    # documentation_pass: intentional default True - cosmetic feature, not behavioral
+    # documentation_pass is required in [orchestrator]; no runtime default.
     doc_pass_enabled = orch_config["documentation_pass"]
 
     # scaffold: Optional, default false. When true and target is C, scaffold pass runs.
@@ -302,14 +303,15 @@ def _cleanup_orchestrator(
             )
 
     try:
-        _finalize_orchestrator_run(
-            ctx.raw_conn, ctx.orch_run_id, status,
-            error_message=error_message,
-            total_parts=total_parts,
-            total_steps=total_steps,
-            parts_completed=parts_completed,
-            steps_completed=steps_completed,
-        )
+        if not ctx.finalized:
+            _finalize_orchestrator_run(
+                ctx.raw_conn, ctx.orch_run_id, status,
+                error_message=error_message,
+                total_parts=total_parts,
+                total_steps=total_steps,
+                parts_completed=parts_completed,
+                steps_completed=steps_completed,
+            )
     except Exception as e:
         _record_cleanup_error("finalize_orchestrator_run", e)
 
@@ -357,3 +359,4 @@ def _cleanup_orchestrator(
         raise RuntimeError(
             f"Orchestrator cleanup failed in {len(cleanup_errors)} step(s); see logs for details."
         ) from cleanup_errors[0]
+
