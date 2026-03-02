@@ -231,6 +231,7 @@ def run_run(
 
         if output:
             out_path = Path(output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(report_content, encoding="utf-8")
             click.echo(f"Report written to {out_path}")
 

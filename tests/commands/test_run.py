@@ -15,7 +15,7 @@ def _write_min_config(tmp_path: Path) -> None:
     clean_room.mkdir()
     (clean_room / "config.toml").write_text(
         '[models]\nprovider = "ollama"\ncoding = "m"\nreasoning = "m"\n'
-        'base_url = "http://x"\ncontext_window = 32768\n'
+        'base_url = "http://x"\ncontext_window = 32768\nmax_tokens = 4096\n'
         '[models.overrides]\n'
         '[models.temperature]\ncoding = 0.0\nreasoning = 0.0\nclassifier = 0.0\n'
         '[testing]\ntest_command = "pytest tests/"\ntimeout = 120\n'
@@ -28,10 +28,24 @@ def _write_config_without_report(tmp_path: Path) -> None:
     clean_room.mkdir()
     (clean_room / "config.toml").write_text(
         '[models]\nprovider = "ollama"\ncoding = "m"\nreasoning = "m"\n'
-        'base_url = "http://x"\ncontext_window = 32768\n'
+        'base_url = "http://x"\ncontext_window = 32768\nmax_tokens = 4096\n'
         '[models.overrides]\n'
         '[models.temperature]\ncoding = 0.0\nreasoning = 0.0\nclassifier = 0.0\n'
         '[testing]\ntest_command = "pytest tests/"\ntimeout = 120\n'
+    )
+
+
+def _write_config_working_doc_disabled(tmp_path: Path) -> None:
+    clean_room = tmp_path / ".clean_room"
+    clean_room.mkdir()
+    (clean_room / "config.toml").write_text(
+        '[models]\nprovider = "ollama"\ncoding = "m"\nreasoning = "m"\n'
+        'base_url = "http://x"\ncontext_window = 32768\nmax_tokens = 4096\n'
+        '[models.overrides]\n'
+        '[models.temperature]\ncoding = 0.0\nreasoning = 0.0\nclassifier = 0.0\n'
+        '[testing]\ntest_command = "pytest tests/"\ntimeout = 120\n'
+        '[report]\nmax_section_revision_rounds = 1\nmax_coherence_revision_rounds = 1\n'
+        '[orchestrator]\nworking_doc = false\n'
     )
 
 
@@ -245,3 +259,39 @@ def test_run_requires_report_config(tmp_path):
     result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path)])
     assert result.exit_code != 0
     assert "missing [report] section" in result.output.lower()
+
+
+def test_run_requires_working_doc_enabled(tmp_path):
+    _write_config_working_doc_disabled(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path)])
+    assert result.exit_code != 0
+    assert "working_doc=true" in result.output.lower()
+
+
+def test_run_with_plan_uses_single_pass(monkeypatch, tmp_path):
+    _write_min_config(tmp_path)
+    wd_path = _ensure_working_doc(tmp_path, "TASK-PLAN")
+    plan_file = tmp_path / "plan.json"
+    plan_file.write_text('{"task_summary":"x","affected_files":[{"path":"a.py"}],"execution_order":["p1"],"rationale":"r"}')
+
+    monkeypatch.setattr(
+        "clean_room_agent.commands.run.run_single_pass",
+        lambda *args, **kwargs: OrchestratorResult(
+            task_id="TASK-PLAN",
+            status="complete",
+            report_id=200,
+            working_doc_path=wd_path,
+        ),
+    )
+    monkeypatch.setattr(
+        "clean_room_agent.commands.run.run_orchestrator",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("should not run orchestrator")),
+    )
+    monkeypatch.setattr("clean_room_agent.commands.run._load_existing_report", lambda *a, **k: "# Abstract\nreused\n")
+    monkeypatch.setattr("clean_room_agent.commands.run._log_report_reuse", lambda *a, **k: None)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path), "--plan", str(plan_file)])
+    assert result.exit_code == 0
+    assert "Report ID: 200" in result.output
