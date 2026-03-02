@@ -1492,6 +1492,7 @@ def run_single_pass(
     coding_config = ctx.coding_config
     max_retries = ctx.max_retries
     max_diff_chars = ctx.max_diff_chars
+    doc_pass_enabled = ctx.doc_pass_enabled
     pass_results = ctx.pass_results
     working_doc_is_enabled = working_doc_enabled(config)
     report_on_complete = report_on_completion_enabled(config)
@@ -1607,6 +1608,36 @@ def run_single_pass(
             update_run_attempt_patch(raw_conn, attempt_id, True)
             raw_conn.commit()
 
+            doc_patch_results: list[PatchResult] = []
+            if doc_pass_enabled and patch_result.files_modified:
+                try:
+                    doc_model_config = ctx.router.resolve("reasoning", stage_name="documentation")
+                    with LoggedLLMClient(doc_model_config) as doc_llm:
+                        doc_patch_results = run_documentation_pass(
+                            patch_result.files_modified,
+                            repo_path,
+                            task,
+                            "Single-pass documentation refinement",
+                            doc_llm,
+                            doc_model_config,
+                            context.environment_brief or None,
+                        )
+                        _flush_llm_calls(
+                            doc_llm, raw_conn, f"{task_id}:doc:single_pass:{attempt}",
+                            "documentation", "documentation",
+                            trace_logger,
+                        )
+                    pass_results.append(PassResult(
+                        pass_type="documentation",
+                        success=True,
+                    ))
+                except (ValueError, RuntimeError, OSError) as e:
+                    logger.warning("Documentation pass failed for single pass: %s", e)
+                    pass_results.append(PassResult(
+                        pass_type="documentation",
+                        success=False,
+                    ))
+
             last_validation = run_validation(repo_path, config, raw_conn, attempt_id)
 
             if last_validation.success:
@@ -1635,6 +1666,8 @@ def run_single_pass(
                 if git is not None:
                     git.rollback_part()
                 else:
+                    for doc_patch_result in reversed(doc_patch_results):
+                        rollback_edits(doc_patch_result, repo_path)
                     rollback_edits(patch_result, repo_path)
                 # A6: mark this attempt as rolled back
                 update_run_attempt_patch(raw_conn, attempt_id, False)
