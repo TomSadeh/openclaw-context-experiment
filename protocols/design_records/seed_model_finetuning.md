@@ -1,8 +1,8 @@
 # Seed Model Strategy — Design Record
 
 **Date:** 2026-03-02
-**Status:** Proposed (pending Qwen 3.5 small dense release)
-**Depends on:** `pretraining_data_strategy.md`, `reasoning_engine_thesis.md`
+**Status:** Active (Qwen 3.5 small models released 2026-02-16; evaluation pending A/B testing)
+**Depends on:** `pretraining_data_strategy.md`, `reasoning_engine_thesis.md`, `qwen35_model_evaluation.md`
 **Supersedes:** Earlier draft (2026-03-01) that proposed pre-deployment teacher-student LoRA training.
 
 ## Problem Statement
@@ -42,29 +42,33 @@ For focused generation, the model gets curated context (the retrieval pipeline's
 
 ## Base Model Selection
 
-### Primary: Qwen 3.5 Small Dense (Pending Release)
+### Primary Candidates: Qwen 3.5 Small Models (Released)
 
-Qwen 3.5 small dense models are expected imminently (HuggingFace collection updated 2026-03-01). Expected sizes: likely 0.5B, 1.5B, 3B based on Qwen naming patterns.
+Qwen 3.5 small models released 2026-02-16 on HuggingFace. Actual sizes differ from predictions:
 
-**Target size: 1.5-2B** (or whatever falls in that range). Rationale:
-- Large enough for structured reasoning
-- Small enough for 8-12 concurrent instances across inference GPUs (see `hardware_split_inference_training.md`)
-- Qwen 3.5 base should be stronger than Qwen 3 at the same parameter count
-- Dense (not MoE) — simpler for from-scratch retraining later
+| Role | Predicted | Actual | Architecture |
+|------|-----------|--------|-------------|
+| Reasoning | 1.5-2B dense | **Qwen3.5-2B** (2B) | Hybrid GDN + MoE, 262K context |
+| Classifier | 0.5B dense | **Qwen3.5-0.8B** (0.9B actual) | Hybrid GDN + MoE, 262K context |
+| (contingency) | — | **Qwen3.5-4B** (5B actual) | Hybrid GDN + MoE, 262K context |
 
-**Evaluate when released:**
-- Benchmark against Qwen 3 1.7B on structured reasoning tasks
-- Check base model (not instruct) availability
-- Check tokenizer compatibility with existing pipeline
-- Check context window size (32K minimum for the pipeline architecture)
+**Key differences from predictions:**
+- **Not dense** — uses hybrid Gated DeltaNet (linear attention, 3:1 ratio with standard attention) + sparse MoE. LoRA compatibility with GDN layers needs empirical validation.
+- **Natively multimodal** — all models include vision encoder. No text-only variants. Vision weights retained for future use (paper figures, diagram understanding).
+- **262K native context** — 8x larger than the 32K minimum requirement. Enables aggressive context window compression during base fine-tuning (262K → 32K for reasoning, 262K → 4K for classifier), concentrating attention patterns into the operating range.
+- **Benchmark gains**: Qwen3.5-2B shows +15 MMLU-Pro, +11.5 GPQA over Qwen3-1.7B, but -7 IFEval (instruction following regression).
 
-### Fallback: Qwen 3 1.7B
+**Evaluation plan:** A/B test both model families through `cra audit` reference tasks before committing. See `qwen35_model_evaluation.md` for the full 3-phase plan. No fine-tuning investment in either family yet.
 
-If Qwen 3.5 small dense is delayed or doesn't include a model in the 1-2B range, use Qwen 3 1.7B base. Already assessed in `research/qwen3_small_models.md`.
+**Ollama availability:** Not yet in official Ollama library (as of 2026-03-02). Unsloth has GGUF exports available. Expected on Ollama within days. The 4B is pulled as a contingency in case the 2B proves insufficient for structured enumeration tasks.
+
+### Baseline: Qwen 3 1.7B + 0.6B
+
+Qwen 3 models remain the known-good baseline. Already assessed in `research/qwen3_small_models.md`. Standard transformer architecture with well-understood LoRA/PEFT support. 32K native context (no compression opportunity on reasoning model).
 
 ### Classifier Model
 
-The 0.6B classifier handles binary classification tasks (scope judgment, relevance filtering, dependency judgment). If Qwen 3.5 releases a 0.5B, evaluate as a replacement for Qwen 3 0.6B. No pre-deployment fine-tuning needed — the system prompts and binary decomposition make each classification call trivially scoped.
+The classifier handles binary classification tasks (scope judgment, relevance filtering, dependency judgment). Qwen3.5-0.8B (0.9B actual) replaces the predicted 0.5B. Slightly larger than Qwen3-0.6B (+50% parameters) but with 262K native context enabling 65x compression to 4K — a massive attention concentration advantage. The 0.8B has known thinking loop issues in thinking mode, but classifier tasks use non-thinking mode exclusively.
 
 ## Pre-Deployment Validation: Layer 0
 
@@ -100,8 +104,8 @@ Perfection isn't required. Layer 0 tasks should succeed eventually, with the pip
 
 ## What Ships to the Air-Gapped Machine
 
-1. **Reasoning base model** — Qwen 3.5 small dense (or Qwen 3 1.7B fallback), unmodified base weights
-2. **Classifier base model** — Qwen 3.5 0.5B (or Qwen 3 0.6B fallback), unmodified base weights
+1. **Reasoning base model** — Qwen3.5-2B or Qwen3-1.7B (pending A/B test), unmodified base weights
+2. **Classifier base model** — Qwen3.5-0.8B or Qwen3-0.6B (pending A/B test), unmodified base weights
 3. **Pipeline** — the clean-room agent runtime, validated on Layer 0
 4. **Seed corpus** — the pre-training data from `pretraining_data_strategy.md` (for future from-scratch training)
 5. **Reference repos** — full clones from `c_repos.md`
@@ -187,7 +191,7 @@ Further decomposition is a pipeline improvement, not a model improvement. It hap
 
 ## Open Questions
 
-- **Qwen 3.5 small dense model sizes and capabilities.** Update this document when released.
+- ~~**Qwen 3.5 small dense model sizes and capabilities.** Update this document when released.~~ **Resolved:** Released 2026-02-16. Sizes: 0.8B, 2B, 4B, 9B. Hybrid GDN architecture (not dense as predicted). See `qwen35_model_evaluation.md`.
 - **Layer 0 task definitions.** Need concrete Layer 0 task specifications to run pre-deployment validation. These are the actual tasks Jane will start with on the air-gapped machine.
 - **Base model threshold.** How bad can the base model be before LoRAs become necessary? The retry/adjustment loops provide significant tolerance, but there's some floor below which the model can't produce useful output at any retry count. Empirical — Layer 0 validation answers this.
 - **Decomposition ceiling.** How far can binary decomposition go? At some point, further decomposition produces more calls than the quality improvement justifies. The tradeoff is latency (more calls, each fast) vs. quality (fewer calls, each harder). On local GPUs with fast inference, latency is cheap.

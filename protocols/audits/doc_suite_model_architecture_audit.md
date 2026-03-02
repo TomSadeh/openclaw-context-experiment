@@ -14,6 +14,8 @@ This collapsed first to a single generalist model (design record: `single_genera
 
 The three-tier cascade in `binary_decomposition_and_model_tiers.md` (0.6B / 1.7B / 4B) should be revised: the 4B tier may be eliminated entirely, leaving 0.6B for cheap binary classification and 1.7B for everything else (structured outputs, code generation, remaining binary judgments).
 
+> **Update (Mar 2026):** Qwen3.5 small models (0.8B, 2B, 4B) released with hybrid Gated DeltaNet architecture and 262K native context. Under A/B evaluation as replacements for Qwen3 models. See `protocols/design_records/qwen35_model_evaluation.md`.
+
 ### Shift 2: Planning Decomposition
 
 The monolithic planning prompts (meta-plan: 6+ cognitive tasks; part-plan: 5 tasks) have been decomposed into atomic sub-tasks:

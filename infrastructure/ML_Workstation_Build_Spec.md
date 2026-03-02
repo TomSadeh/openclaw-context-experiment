@@ -87,7 +87,7 @@
 
 ## ML Training Capabilities (Training GPU — RTX 5090 32GB)
 
-*Model architecture revision (Feb 2026): primary model shifted from Qwen2.5-Coder-3B + Qwen3-4B to Qwen3-1.7B (reasoning) + Qwen3-0.6B (classifier, per-task LoRAs). The 4B model is eliminated — planning decomposition reduced per-call cognitive complexity to the point where 1.7B handles all reasoning tasks. Models trend smaller over time as from-scratch training on curated data replaces the generalist base.*
+*Model architecture revision (Feb 2026): primary model shifted from Qwen2.5-Coder-3B + Qwen3-4B to Qwen3-1.7B (reasoning) + Qwen3-0.6B (classifier, per-task LoRAs). The 4B model is eliminated — planning decomposition reduced per-call cognitive complexity to the point where 1.7B handles all reasoning tasks. Models trend smaller over time as from-scratch training on curated data replaces the generalist base. Update (Mar 2026): Qwen3.5 small models (0.8B, 2B, 4B) released with hybrid Gated DeltaNet architecture and 262K native context. Under A/B evaluation as replacements — see `protocols/design_records/qwen35_model_evaluation.md`.*
 
 *Hardware revision (Mar 2026): split from 2× RTX 5090 to 1× RTX 5090 (training) + N× RTX 5060 (inference). All training figures below are for the single RTX 5090. ZeRO-3 multi-GPU entries removed — training is single-GPU only. See `protocols/design_records/hardware_split_inference_training.md`.*
 

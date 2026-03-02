@@ -1,7 +1,7 @@
 # Single Generalist Model — Design Record
 
 **Date:** 2026-02-26
-**Status:** Superseded by Qwen3-1.7B selection (see `binary_decomposition_and_model_tiers.md`)
+**Status:** Superseded by Qwen3-1.7B selection (see `binary_decomposition_and_model_tiers.md`). Qwen3.5-2B under A/B evaluation as replacement (see `qwen35_model_evaluation.md`). Negative transfer rationale still holds for both.
 **Depends on:** `c_language_choice.md`
 
 > **Note (Feb 2026):** This record decided to collapse two models into a single Qwen3-4B generalist. That decision has been further superseded: Qwen3-1.7B benchmarks as a straight upgrade to the 3B coder, and planning decomposition (atomic binary sub-tasks) reduced cognitive complexity per call enough that 1.7B handles planning. The 4B model is likely redundant. The negative transfer rationale below still holds and is strengthened — it applies even more strongly to the 1.7B generalist, which has cleaner headroom for C specialization than the 4B.

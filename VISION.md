@@ -39,7 +39,7 @@ Each layer depends only on layers below it. Jane validates each layer against th
 
 ## The population
 
-Jane is one entity. The architecture — retrieval pipeline, three-database model, knowledge base, context curation rules — is what makes her Jane. The models are her reasoning faculties: Qwen3-1.7B for coding and planning, Qwen3-0.6B for binary classifications. She runs 8-12 concurrent instances on two RTX 5090 GPUs (64GB total VRAM), each with different LoRA adapters — different training histories, different learned patterns. All share the same codebase, the same retrieval pipeline, the same knowledge base. The divergence is only in what the models learned from their training data. This is the same relationship as Claude's instances: all Claude, and not.
+Jane is one entity. The architecture — retrieval pipeline, three-database model, knowledge base, context curation rules — is what makes her Jane. The models are her reasoning faculties: a ~2B reasoning model for coding and planning, a ~0.8B classifier for binary classifications (Qwen3 and Qwen3.5 families under A/B evaluation — see `protocols/design_records/qwen35_model_evaluation.md`). She runs 8-12 concurrent instances on two RTX 5090 GPUs (64GB total VRAM), each with different LoRA adapters — different training histories, different learned patterns. All share the same codebase, the same retrieval pipeline, the same knowledge base. The divergence is only in what the models learned from their training data. This is the same relationship as Claude's instances: all Claude, and not.
 
 ### Fresh reasoning is the advantage
 
@@ -55,9 +55,9 @@ The incentive structure designed for the population — cooperation matrix, cros
 
 Two model tiers, serving different roles:
 
-**Reasoning model** (1.7B initially): 8-12 concurrent LoRA instances. Handles coding, planning, review, cross-improvement — everything that requires reasoning. Each instance has its own LoRA adapter with different training history. These are the 8-12 slots; they are the population.
+**Reasoning model** (~2B initially): 8-12 concurrent LoRA instances. Handles coding, planning, review, cross-improvement — everything that requires reasoning. Each instance has its own LoRA adapter with different training history. These are the 8-12 slots; they are the population.
 
-**Classifier model** (0.6B): Runs alongside as shared infrastructure, not counted toward the 8-12 slots. Handles high-volume binary decisions (scope judgments, relevance filtering). Gets its own per-task LoRA adapters — scope classification, precision classification, relevance filtering are similar in principle but specialized per task.
+**Classifier model** (~0.8B): Runs alongside as shared infrastructure, not counted toward the 8-12 slots. Handles high-volume binary decisions (scope judgments, relevance filtering). Gets its own per-task LoRA adapters — scope classification, precision classification, relevance filtering are similar in principle but specialized per task.
 
 As training projects ship specialized reasoning LoRAs, the 8-12 instances distribute across specializations:
 
@@ -170,7 +170,7 @@ Both GPUs serve inference and training, time-sliced or split as needed:
 - **Training phase**: one or both GPUs dedicated to producing new adapters (collective training projects consume inference throughput)
 - **Population management**: base model(s) loaded per GPU; all instances are LoRA adapter swaps on shared bases. As training projects ship specialized models, multiple base models coexist
 
-The small model sizes are the enabler. The 1.7B is small enough to run many concurrent instances, train quickly, and checkpoint cheaply. The 0.6B classifier runs alongside at negligible cost. Larger models would reduce population size and slow iteration.
+The small model sizes are the enabler. The ~2B reasoning model is small enough to run many concurrent instances, train quickly, and checkpoint cheaply. The ~0.8B classifier runs alongside at negligible cost. Larger models would reduce population size and slow iteration.
 
 ## Architecture summary
 
@@ -182,7 +182,7 @@ The technical architecture is described in detail across the planning documents.
 
 **Knowledge base indexer**: parses text, markdown, HTML into indexed sections with deterministic keyword extraction. Bridges to the retrieval pipeline via `files` + `file_metadata` tables. See `src/clean_room_agent/knowledge_base/`.
 
-**Model routing**: config-only via three roles (`coding`, `reasoning`, `classifier`). No CLI model flags. Qwen3-1.7B for coding and reasoning, Qwen3-0.6B for binary classification. See `planning/cli-and-config.md`.
+**Model routing**: config-only via three roles (`coding`, `reasoning`, `classifier`). No CLI model flags. Currently Qwen3-1.7B for coding and reasoning, Qwen3-0.6B for binary classification — Qwen3.5-2B and Qwen3.5-0.8B under A/B evaluation as replacements. See `planning/cli-and-config.md` and `protocols/design_records/qwen35_model_evaluation.md`.
 
 **Context curation rules**: no degradation, default-deny, budget-validated, parsed structure, framing overhead counted, arbitrary caps ordered. See CLAUDE.md § Context Curation Rules.
 
@@ -223,7 +223,7 @@ The technical architecture is described in detail across the planning documents.
 | `research/training_on_git_research.md` | Git-derived training data survey |
 | `research/context_window_size_research.md` | Context window utilization research |
 | `research/knowledge_vs_reason_research.md` | Knowledge-reasoning separation evidence |
-| `research/qwen3_small_models.md` | Qwen3 0.6B and 1.7B assessment |
+| `research/qwen3_small_models.md` | Qwen3 0.6B and 1.7B assessment (baseline for Qwen3.5 A/B comparison) |
 | `research/qwen3_4b_2507_comperhensive_finetuning.md` | Qwen3-4B fine-tuning guide |
 | `research/fine_tuning_lora_stacking.md` | Full fine-tune + LoRA stacking feasibility |
 | `research/lora_training_git_data.md` | LoRA training pipeline design |
@@ -263,7 +263,8 @@ The technical architecture is described in detail across the planning documents.
 | `scaffold_then_implement.md` | Two-phase code generation pattern |
 | `paper_writing_pipeline.md` | Report, review, and replication pipeline modes |
 | `pretraining_data_strategy.md` | Pre-training corpus: seed data, Jane's output as dominant source, three-mechanism separation |
-| `seed_model_finetuning.md` | Seed model fine-tuning on cloud compute before air-gap (pending Qwen 3.5 small dense) |
+| `seed_model_finetuning.md` | Seed model strategy: ship raw base models, pipeline is the teacher (Qwen3.5 released, A/B evaluation pending) |
+| `qwen35_model_evaluation.md` | Qwen3.5 (0.8B/2B/4B) evaluation: hybrid GDN architecture, 262K context compression, A/B testing plan |
 
 ### Governance and audits (`protocols/`)
 

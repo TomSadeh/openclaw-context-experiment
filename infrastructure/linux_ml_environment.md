@@ -125,7 +125,7 @@ url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 ```
 
-For fine-tuning on 16GB VRAM, **Unsloth is the most impactful single tool recommendation**. It delivers **2x faster training with 70% less VRAM** through custom Triton kernels, padding-free training, and dynamic 4-bit quantization. Concrete examples: Qwen3-1.7B trains on ~2–3 GB VRAM with Unsloth; Qwen3-4B on ~3.9 GB; models that barely fit with standard QLoRA become comfortable.
+For fine-tuning on 16GB VRAM, **Unsloth is the most impactful single tool recommendation**. It delivers **2x faster training with 70% less VRAM** through custom Triton kernels, padding-free training, and dynamic 4-bit quantization. Concrete examples: Qwen3-1.7B trains on ~2–3 GB VRAM with Unsloth; Qwen3-4B on ~3.9 GB; models that barely fit with standard QLoRA become comfortable. Unsloth confirmed Qwen3.5 support including small models (0.8B, 2B, 4B) with GGUF exports and fine-tuning.
 
 The 16GB VRAM budget enables QLoRA fine-tuning of these models:
 
