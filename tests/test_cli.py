@@ -168,7 +168,7 @@ class TestRetrieveModelsOnlyFallback:
         clean_room.mkdir()
         (clean_room / "config.toml").write_text(
             '[models]\nprovider = "ollama"\ncoding = "m"\nreasoning = "m"\n'
-            'base_url = "http://x"\ncontext_window = 32768\n'
+            'base_url = "http://x"\ncontext_window = 32768\nmax_tokens = 4096\n'
             '[stages]\ndefault = "scope,precision"\n'
         )
         runner = CliRunner()
@@ -197,7 +197,7 @@ class TestPlanCLI:
         # Provide context_window in models but no [budget] section
         (clean_room / "config.toml").write_text(
             '[models]\nprovider = "ollama"\ncoding = "m"\nreasoning = "m"\n'
-            'base_url = "http://x"\ncontext_window = 32768\n'
+            'base_url = "http://x"\ncontext_window = 32768\nmax_tokens = 4096\n'
             '[models.overrides]\n'
             '[models.temperature]\ncoding = 0.0\nreasoning = 0.0\nclassifier = 0.0\n'
         )
@@ -225,7 +225,7 @@ class TestSolveCLI:
         clean_room.mkdir()
         (clean_room / "config.toml").write_text(
             '[models]\nprovider = "ollama"\ncoding = "m"\nreasoning = "m"\nbase_url = "http://x"\n'
-            'context_window = 32768\n'
+            'context_window = 32768\nmax_tokens = 4096\n'
             '[models.overrides]\n'
             '[models.temperature]\ncoding = 0.0\nreasoning = 0.0\nclassifier = 0.0\n'
         )
@@ -277,6 +277,7 @@ class TestResolveBudgetDirectly:
                 "reasoning": "qwen3:4b",
                 "base_url": "http://localhost:11434",
                 "context_window": 32768,
+                "max_tokens": 4096,
                 "overrides": {},
                 "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
             },
@@ -300,6 +301,7 @@ class TestResolveBudgetDirectly:
                 "reasoning": "m",
                 "base_url": "http://x",
                 "context_window": 32768,
+                "max_tokens": 4096,
                 "overrides": {},
                 "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
             },
@@ -317,6 +319,7 @@ class TestResolveBudgetDirectly:
                 "reasoning": "qwen3:4b",
                 "base_url": "http://localhost:11434",
                 "context_window": 32768,
+                "max_tokens": 4096,
                 "overrides": {},
                 "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
             },

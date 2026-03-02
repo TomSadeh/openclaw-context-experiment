@@ -1,5 +1,6 @@
 """Tests for `cra run` command behavior."""
 
+import json
 from pathlib import Path
 
 from click.testing import CliRunner
@@ -22,8 +23,28 @@ def _write_min_config(tmp_path: Path) -> None:
     )
 
 
+def _write_config_without_report(tmp_path: Path) -> None:
+    clean_room = tmp_path / ".clean_room"
+    clean_room.mkdir()
+    (clean_room / "config.toml").write_text(
+        '[models]\nprovider = "ollama"\ncoding = "m"\nreasoning = "m"\n'
+        'base_url = "http://x"\ncontext_window = 32768\n'
+        '[models.overrides]\n'
+        '[models.temperature]\ncoding = 0.0\nreasoning = 0.0\nclassifier = 0.0\n'
+        '[testing]\ntest_command = "pytest tests/"\ntimeout = 120\n'
+    )
+
+
+def _ensure_working_doc(tmp_path: Path, task_id: str) -> str:
+    wd = tmp_path / ".clean_room" / "reports" / task_id / "working_doc.md"
+    wd.parent.mkdir(parents=True, exist_ok=True)
+    wd.write_text("# Working Document\nok\n", encoding="utf-8")
+    return str(wd)
+
+
 def test_run_generates_report_when_missing(monkeypatch, tmp_path):
     _write_min_config(tmp_path)
+    wd_path = _ensure_working_doc(tmp_path, "TASK-1")
 
     monkeypatch.setattr(
         "clean_room_agent.commands.run.run_orchestrator",
@@ -33,6 +54,7 @@ def test_run_generates_report_when_missing(monkeypatch, tmp_path):
             parts_completed=1,
             steps_completed=1,
             report_id=None,
+            working_doc_path=wd_path,
         ),
     )
     monkeypatch.setattr(
@@ -55,10 +77,14 @@ def test_run_generates_report_when_missing(monkeypatch, tmp_path):
     assert "Task ID: TASK-1" in result.output
     assert "Report ID: 11" in result.output
     assert (tmp_path / ".clean_room" / "reports" / "TASK-1" / "paper.md").exists()
+    manifest = json.loads((tmp_path / ".clean_room" / "reports" / "TASK-1" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["report_source"] == "generated"
+    assert manifest["working_doc_path"] == wd_path
 
 
 def test_run_reuses_existing_report_id(monkeypatch, tmp_path):
     _write_min_config(tmp_path)
+    wd_path = _ensure_working_doc(tmp_path, "TASK-2")
 
     monkeypatch.setattr(
         "clean_room_agent.commands.run.run_orchestrator",
@@ -68,6 +94,7 @@ def test_run_reuses_existing_report_id(monkeypatch, tmp_path):
             parts_completed=1,
             steps_completed=0,
             report_id=42,
+            working_doc_path=wd_path,
         ),
     )
     monkeypatch.setattr("clean_room_agent.commands.run.generate_report", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("should not run")))
@@ -79,27 +106,39 @@ def test_run_reuses_existing_report_id(monkeypatch, tmp_path):
     assert result.exit_code == 0
     assert "Report ID: 42" in result.output
     assert "reused" in (tmp_path / ".clean_room" / "reports" / "TASK-2" / "paper.md").read_text(encoding="utf-8")
+    manifest = json.loads((tmp_path / ".clean_room" / "reports" / "TASK-2" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["report_source"] == "reused"
 
 
-def test_run_fails_when_solve_fails(monkeypatch, tmp_path):
+def test_run_uses_fallback_paper_when_solve_fails(monkeypatch, tmp_path):
     _write_min_config(tmp_path)
+    wd_path = _ensure_working_doc(tmp_path, "TASK-3")
 
     monkeypatch.setattr(
         "clean_room_agent.commands.run.run_orchestrator",
         lambda *args, **kwargs: OrchestratorResult(
             task_id="TASK-3",
             status="failed",
+            working_doc_path=wd_path,
         ),
+    )
+    monkeypatch.setattr(
+        "clean_room_agent.commands.run.generate_report",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("no context package")),
     )
 
     runner = CliRunner()
     result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path)])
-    assert result.exit_code != 0
-    assert "report skipped" in result.output.lower()
+    assert result.exit_code == 0
+    paper = (tmp_path / ".clean_room" / "reports" / "TASK-3" / "paper.md").read_text(encoding="utf-8")
+    assert "fallback paper" in paper.lower()
+    manifest = json.loads((tmp_path / ".clean_room" / "reports" / "TASK-3" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["report_source"] == "fallback"
 
 
-def test_run_fails_on_report_task_id_mismatch(monkeypatch, tmp_path):
+def test_run_handles_report_task_id_mismatch_with_fallback(monkeypatch, tmp_path):
     _write_min_config(tmp_path)
+    wd_path = _ensure_working_doc(tmp_path, "TASK-4")
 
     monkeypatch.setattr(
         "clean_room_agent.commands.run.run_orchestrator",
@@ -107,6 +146,7 @@ def test_run_fails_on_report_task_id_mismatch(monkeypatch, tmp_path):
             task_id="TASK-4",
             status="complete",
             report_id=50,
+            working_doc_path=wd_path,
         ),
     )
     monkeypatch.setattr(
@@ -116,12 +156,13 @@ def test_run_fails_on_report_task_id_mismatch(monkeypatch, tmp_path):
 
     runner = CliRunner()
     result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path)])
-    assert result.exit_code != 0
-    assert "task_id mismatch" in result.output.lower()
+    assert result.exit_code == 0
+    assert "report source: fallback" in result.output.lower()
 
 
-def test_run_fails_when_report_generation_fails(monkeypatch, tmp_path):
+def test_run_falls_back_when_report_generation_fails(monkeypatch, tmp_path):
     _write_min_config(tmp_path)
+    wd_path = _ensure_working_doc(tmp_path, "TASK-6")
 
     monkeypatch.setattr(
         "clean_room_agent.commands.run.run_orchestrator",
@@ -129,6 +170,7 @@ def test_run_fails_when_report_generation_fails(monkeypatch, tmp_path):
             task_id="TASK-6",
             status="complete",
             report_id=None,
+            working_doc_path=wd_path,
         ),
     )
     monkeypatch.setattr(
@@ -138,12 +180,13 @@ def test_run_fails_when_report_generation_fails(monkeypatch, tmp_path):
 
     runner = CliRunner()
     result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path)])
-    assert result.exit_code != 0
-    assert "report generation failed" in result.output.lower()
+    assert result.exit_code == 0
+    assert "report source: fallback" in result.output.lower()
 
 
 def test_run_updates_trace_task_id(monkeypatch, tmp_path):
     _write_min_config(tmp_path)
+    wd_path = _ensure_working_doc(tmp_path, "TASK-5")
 
     class _Trace:
         def __init__(self):
@@ -163,6 +206,7 @@ def test_run_updates_trace_task_id(monkeypatch, tmp_path):
             task_id="TASK-5",
             status="complete",
             report_id=51,
+            working_doc_path=wd_path,
         ),
     )
     monkeypatch.setattr("clean_room_agent.commands.run._load_existing_report", lambda *a, **k: "# Abstract\nreused\n")
@@ -172,3 +216,32 @@ def test_run_updates_trace_task_id(monkeypatch, tmp_path):
     result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path), "--trace"])
     assert result.exit_code == 0
     assert trace.updated == "TASK-5"
+
+
+def test_run_fails_when_working_doc_missing(monkeypatch, tmp_path):
+    _write_min_config(tmp_path)
+
+    monkeypatch.setattr(
+        "clean_room_agent.commands.run.run_orchestrator",
+        lambda *args, **kwargs: OrchestratorResult(
+            task_id="TASK-7",
+            status="complete",
+            report_id=77,
+            working_doc_path=None,
+        ),
+    )
+    monkeypatch.setattr("clean_room_agent.commands.run._load_existing_report", lambda *a, **k: "# Abstract\nreused\n")
+    monkeypatch.setattr("clean_room_agent.commands.run._log_report_reuse", lambda *a, **k: None)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path)])
+    assert result.exit_code != 0
+    assert "working_doc artifact missing" in result.output.lower()
+
+
+def test_run_requires_report_config(tmp_path):
+    _write_config_without_report(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path)])
+    assert result.exit_code != 0
+    assert "missing [report] section" in result.output.lower()

@@ -581,6 +581,46 @@ class TestRunSinglePass:
         assert result.status == "complete"
         assert mock_exec_impl.call_count == 2
 
+    @patch("clean_room_agent.orchestrator.runner.run_documentation_pass")
+    @patch("clean_room_agent.orchestrator.runner.run_validation")
+    @patch("clean_room_agent.orchestrator.runner.apply_edits")
+    @patch("clean_room_agent.orchestrator.runner.execute_implement")
+    @patch("clean_room_agent.orchestrator.runner.run_pipeline")
+    @patch("clean_room_agent.orchestrator.runner.get_connection")
+    def test_single_pass_runs_documentation_when_enabled(
+        self, mock_get_conn, mock_pipeline, mock_exec_impl,
+        mock_apply, mock_validate, mock_run_doc, tmp_path,
+    ):
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.execute.return_value.lastrowid = 1
+        mock_raw_conn.execute.return_value.fetchone.return_value = {"id": 1}
+        mock_get_conn.return_value = mock_raw_conn
+
+        mock_pipeline.return_value = _make_context()
+        mock_exec_impl.return_value = _make_step_result()
+        from clean_room_agent.execute.dataclasses import PatchResult
+        mock_apply.return_value = PatchResult(success=True, files_modified=["a.py"])
+        mock_validate.return_value = _make_validation(True)
+        mock_run_doc.return_value = []
+
+        plan = PlanArtifact(
+            task_summary="Fix bug",
+            affected_files=[{"path": "a.py"}],
+            execution_order=["p1"],
+            rationale="test",
+        )
+        plan_file = tmp_path / "plan.json"
+        plan_file.write_text(json.dumps(plan.to_dict()))
+
+        config = _make_config()
+        config["orchestrator"]["documentation_pass"] = True
+
+        from clean_room_agent.orchestrator.runner import run_single_pass
+        result = run_single_pass("Fix bug", tmp_path, config, plan_path=plan_file)
+
+        assert result.status == "complete"
+        mock_run_doc.assert_called_once()
+
     @patch("clean_room_agent.orchestrator.runner.run_validation")
     @patch("clean_room_agent.orchestrator.runner.apply_edits")
     @patch("clean_room_agent.orchestrator.runner.execute_implement")
