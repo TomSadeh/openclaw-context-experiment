@@ -61,6 +61,7 @@ class ConditionResult:
     code_diff: str | None = None
     error_detail: str | None = None
     artifacts: dict[str, str] = field(default_factory=dict)
+    source_files: dict[str, str] = field(default_factory=dict)
 
 
 ALL_CONDITIONS = ["proto-jane", "raw-model", "gemini"]
@@ -261,6 +262,15 @@ def run_proto_jane(
         diff_result = _git(jane_dir, "diff", f"{initial_sha}..HEAD", check=False)
         diff = diff_result.stdout if diff_result.returncode == 0 else ""
 
+        # Collect generated source files
+        source_files: dict[str, str] = {}
+        for ext in ("*.c", "*.h"):
+            for p in jane_dir.rglob(ext):
+                rel = p.relative_to(jane_dir).as_posix()
+                if rel.startswith(".clean_room"):
+                    continue
+                source_files[rel] = p.read_text(encoding="utf-8", errors="replace")
+
         # Collect artifacts
         artifacts: dict[str, str] = {}
         if cra_task_id:
@@ -278,6 +288,7 @@ def run_proto_jane(
             stderr=result.stderr,
             code_diff=diff or None,
             artifacts=artifacts,
+            source_files=source_files,
             error_detail=result.stderr if result.returncode != 0 else None,
         )
 
@@ -462,6 +473,14 @@ def _save_result(
     # Artifacts (proto-jane: paper.md, working_doc.md, manifest.json)
     for fname, content in result.artifacts.items():
         (task_dir / fname).write_text(content, encoding="utf-8")
+
+    # Source files (proto-jane: generated .c/.h files, preserving directory structure)
+    if result.source_files:
+        src_dir = task_dir / "source"
+        for rel_path, content in result.source_files.items():
+            dest = src_dir / rel_path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(content, encoding="utf-8")
 
     # timing.json — LAST (its existence = "done")
     timing = {
