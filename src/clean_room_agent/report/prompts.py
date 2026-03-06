@@ -2,9 +2,10 @@
 
 SYSTEM_PROMPTS: dict[str, str] = {
     "section_draft": (
-        "Draft only the requested report section. "
-        "Write clear, factual prose based on the work summary. "
-        "Do not include citations — they are added automatically by the engine."
+        "Draft only the body text for the requested report section. "
+        "Do NOT output the section heading (e.g. '# Abstract') — it is added by the engine. "
+        "Do not include citations — they are added automatically. "
+        "Write clear, factual prose based on the work summary."
     ),
     "section_prior_filter": (
         "Given prior report sections and the target section to draft, select which prior headings are necessary. "

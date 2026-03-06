@@ -255,7 +255,7 @@ def _load_latest_context_package(raw_conn, target_task_id: str):
 _SECTION_EVIDENCE_TABLES: dict[str, list[str]] = {
     "Problem Statement": ["task_runs"],
     "Methodology": ["retrieval_decisions", "orchestrator_passes"],
-    "Results": ["run_attempts", "validation_results"],
+    "Results": ["task_runs", "run_attempts", "validation_results"],
 }
 
 
@@ -308,11 +308,46 @@ def _build_section_citations(raw_conn, target_task_id: str) -> dict[str, str]:
                 refs.append(f"[@raw:{table}:{row['id']}]")
 
         if refs:
-            result[section_name] = "\n\nEvidence: " + ", ".join(refs)
+            # Use range notation for consecutive IDs from the same table
+            # to keep evidence lines readable.
+            result[section_name] = "\n\nEvidence: " + _compact_refs(refs)
         else:
             result[section_name] = ""
     return result
 
+
+def _compact_refs(refs: list[str]) -> str:
+    """Collapse consecutive IDs into range notation.
+
+    [@raw:t:1], [@raw:t:2], [@raw:t:3], [@raw:t:5] → [@raw:t:1-3], [@raw:t:5]
+    """
+    import re
+    # Group by table
+    groups: dict[str, list[int]] = {}
+    for ref in refs:
+        m = re.match(r"\[@raw:(\w+):(\d+)\]", ref)
+        if not m:
+            continue
+        table, rid = m.group(1), int(m.group(2))
+        groups.setdefault(table, []).append(rid)
+
+    parts: list[str] = []
+    for table, ids in groups.items():
+        ids.sort()
+        # Build ranges
+        i = 0
+        while i < len(ids):
+            start = ids[i]
+            end = start
+            while i + 1 < len(ids) and ids[i + 1] == end + 1:
+                end = ids[i + 1]
+                i += 1
+            if start == end:
+                parts.append(f"[@raw:{table}:{start}]")
+            else:
+                parts.append(f"[@raw:{table}:{start}..{end}]")
+            i += 1
+    return ", ".join(parts)
 
 
 def _draft_sections(
@@ -340,8 +375,10 @@ def _draft_sections(
             f"Section: {section_name}\n"
             f"Prior sections:\n{prior_text}\n\n"
             f"Work summary:\n{summary}\n\n"
-            "Write markdown body text for this section only. "
-            "Do not include citations — they will be added automatically."
+            "Write the body text for this section only. "
+            "Do NOT include the section heading — it is added automatically. "
+            "Do not include citations — they are added automatically. "
+            "Output only the prose content."
         )
         if prior_sections and not _prompt_fits(
             prompt,
@@ -408,6 +445,7 @@ def _draft_sections(
             llm, raw_conn, report_task_id, model.model, "section_draft",
             SYSTEM_PROMPTS["section_draft"], prompt, trace_logger, sub_stage=section_name,
         )
+        content = _strip_echoed_heading(content, section_name)
 
         # Deterministic citation injection: engine appends evidence refs.
         citation_suffix = section_citations.get(section_name, "")
@@ -426,6 +464,17 @@ def _draft_sections(
         )
         prior_sections.append({"heading": section_name, "content": content})
     return sections
+
+
+def _strip_echoed_heading(content: str, heading: str) -> str:
+    """Strip leading '# Heading' line if the model echoed it despite instructions."""
+    stripped = content.lstrip()
+    prefix = f"# {heading}"
+    if stripped.startswith(prefix):
+        rest = stripped[len(prefix):]
+        if not rest or rest[0] in ("\n", "\r"):
+            return rest.lstrip("\n\r")
+    return content
 
 
 def _assemble_report(sections: list[ReportSection]) -> str:

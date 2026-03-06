@@ -61,9 +61,9 @@ def _rel(path: Path) -> str:
 # T-A: run_binary_judgment() 2nd return value discarded via underscore naming.
 DISCARDED_OMISSIONS_ALLOWLIST: list[tuple[str, int, str]] = [
     # -- precision_stage.py: R2 cascade; per-item parse failures, not actionable --
-    ("retrieval/precision_stage.py", 198, "R2 cascade pass1: omissions are per-item LLM response parse failures"),
-    ("retrieval/precision_stage.py", 222, "R2 cascade pass2: omissions are per-item LLM response parse failures"),
-    ("retrieval/precision_stage.py", 247, "R2 cascade pass3: omissions are per-item LLM response parse failures"),
+    ("retrieval/precision_stage.py", 201, "R2 cascade pass1: omissions are per-item LLM response parse failures"),
+    ("retrieval/precision_stage.py", 225, "R2 cascade pass2: omissions are per-item LLM response parse failures"),
+    ("retrieval/precision_stage.py", 250, "R2 cascade pass3: omissions are per-item LLM response parse failures"),
     # -- routing.py: binary routing; omitted stages are simply not selected --
     ("retrieval/routing.py", 49, "Binary routing: omitted stages are simply not selected"),
     # -- decomposed_scaffold.py: KB pattern selection; omissions reduce pattern count --
