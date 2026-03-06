@@ -23,7 +23,6 @@ from clean_room_agent.report.common_stages import (
     prompt_fits as _prompt_fits,
 )
 from clean_room_agent.report.citations import (
-    CitationCoverageError,
     CitationResolver,
     REQUIRED_REPORT_HEADINGS,
     parse_citations,
@@ -37,8 +36,6 @@ from clean_room_agent.report.prompts import SYSTEM_PROMPTS
 
 logger = logging.getLogger(__name__)
 _CONTEXT_PACKAGE_SCHEMA_VERSION = 1
-_DEFAULT_MAX_SECTION_REVISION_ROUNDS = 2
-_DEFAULT_MAX_COHERENCE_REVISION_ROUNDS = 1
 
 
 class _SqliteCitationResolver(CitationResolver):
@@ -126,20 +123,6 @@ def generate_report(
     router = ModelRouter(models_config)
     model = router.resolve("reasoning", stage_name="report")
     report_task_id = f"report:{target_task_id}:{uuid.uuid4().hex[:8]}"
-    section_rounds_cfg = report_cfg.get("max_section_revision_rounds")
-    if section_rounds_cfg is None:
-        max_section_retries = _DEFAULT_MAX_SECTION_REVISION_ROUNDS
-    else:
-        max_section_retries = int(section_rounds_cfg)
-    coherence_rounds_cfg = report_cfg.get("max_coherence_revision_rounds")
-    if coherence_rounds_cfg is None:
-        max_coherence_retries = _DEFAULT_MAX_COHERENCE_REVISION_ROUNDS
-    else:
-        max_coherence_retries = int(coherence_rounds_cfg)
-    if max_section_retries < 0:
-        raise RuntimeError("report.max_section_revision_rounds must be >= 0")
-    if max_coherence_retries < 0:
-        raise RuntimeError("report.max_coherence_revision_rounds must be >= 0")
 
     raw_conn = get_connection("raw", repo_path=repo_path)
     resolver = _SqliteCitationResolver(raw_conn)
@@ -147,43 +130,18 @@ def generate_report(
         summary = _load_work_summary(raw_conn, target_task_id)
         context_package = _load_latest_context_package(raw_conn, target_task_id)
 
+        section_citations = _build_section_citations(raw_conn, target_task_id)
+
         with LoggedLLMClient(model) as llm:
             section_names = list(REQUIRED_REPORT_HEADINGS)
             sections = _draft_sections(
                 llm, model, raw_conn, resolver, report_task_id, target_task_id, section_names,
-                summary, max_section_retries, trace_logger,
+                summary, section_citations, trace_logger,
             )
+            # Assembly is deterministic: headings from REQUIRED_REPORT_HEADINGS,
+            # citations from _build_section_citations. No coherence revision —
+            # a 2B model rewriting the full paper loses headings and citations.
             content = _assemble_report(sections)
-
-            # Coherence pass with bounded configurable revision rounds.
-            coherence_round = 0
-            while True:
-                coherence_prompt = (
-                    "Full report markdown:\n\n"
-                    f"{content}\n\n"
-                    "Return PASS if coherent and complete; else FAIL: <issues>"
-                )
-                coherence = _complete_stage(
-                    llm, raw_conn, report_task_id, model.model, "coherence_review",
-                    SYSTEM_PROMPTS["coherence_review"], coherence_prompt, trace_logger,
-                )
-                if not coherence.strip().upper().startswith("FAIL:"):
-                    break
-                _log_report_audit(
-                    raw_conn, target_task_id, "coherence_failure",
-                    f"coherence_round={coherence_round} issues: {coherence}",
-                )
-                if coherence_round >= max_coherence_retries:
-                    break
-                revision_prompt = (
-                    "Revise this report to resolve these issues.\n"
-                    f"Issues:\n{coherence}\n\nReport:\n{content}"
-                )
-                content = _complete_stage(
-                    llm, raw_conn, report_task_id, model.model, "report_revision",
-                    SYSTEM_PROMPTS["report_revision"], revision_prompt, trace_logger,
-                )
-                coherence_round += 1
 
         validate_report_structure(content)
         refs = parse_citations(content)
@@ -288,6 +246,74 @@ def _load_latest_context_package(raw_conn, target_task_id: str):
     return row
 
 
+# -- Deterministic citation injection --
+# The engine queries the raw DB for evidence rows scoped to the target task,
+# then appends citation lines to each section.  The model never sees citation
+# syntax — it just writes prose.
+
+# Maps each mandatory-citation section to the raw DB tables that provide evidence.
+_SECTION_EVIDENCE_TABLES: dict[str, list[str]] = {
+    "Problem Statement": ["task_runs"],
+    "Methodology": ["retrieval_decisions", "orchestrator_passes"],
+    "Results": ["run_attempts", "validation_results"],
+}
+
+
+def _build_section_citations(raw_conn, target_task_id: str) -> dict[str, str]:
+    """Query raw DB and build citation lines for each mandatory section.
+
+    Returns a dict mapping section name to a markdown evidence line like:
+      "Evidence: [@raw:task_runs:1], [@raw:task_runs:2]"
+    Sections with no matching rows get an empty string (no citations injected).
+    """
+    scope_clause = "task_id = ? OR task_id LIKE ?"
+    scope_params = (target_task_id, f"{target_task_id}:%")
+
+    result: dict[str, str] = {}
+    for section_name, tables in _SECTION_EVIDENCE_TABLES.items():
+        refs: list[str] = []
+        for table in tables:
+            # Not all tables have task_id directly — route by table.
+            if table in ("task_runs", "retrieval_decisions"):
+                rows = raw_conn.execute(
+                    f"SELECT id FROM {table} WHERE {scope_clause} ORDER BY id",
+                    scope_params,
+                ).fetchall()
+            elif table == "orchestrator_passes":
+                rows = raw_conn.execute(
+                    f"SELECT op.id FROM orchestrator_passes op "
+                    f"JOIN orchestrator_runs orr ON orr.id = op.orchestrator_run_id "
+                    f"WHERE orr.{scope_clause} ORDER BY op.id",
+                    scope_params,
+                ).fetchall()
+            elif table == "run_attempts":
+                rows = raw_conn.execute(
+                    f"SELECT ra.id FROM run_attempts ra "
+                    f"JOIN task_runs tr ON tr.id = ra.task_run_id "
+                    f"WHERE tr.{scope_clause} ORDER BY ra.id",
+                    scope_params,
+                ).fetchall()
+            elif table == "validation_results":
+                rows = raw_conn.execute(
+                    f"SELECT vr.id FROM validation_results vr "
+                    f"JOIN run_attempts ra ON ra.id = vr.attempt_id "
+                    f"JOIN task_runs tr ON tr.id = ra.task_run_id "
+                    f"WHERE tr.{scope_clause} ORDER BY vr.id",
+                    scope_params,
+                ).fetchall()
+            else:
+                rows = []
+
+            for row in rows:
+                refs.append(f"[@raw:{table}:{row['id']}]")
+
+        if refs:
+            result[section_name] = "\n\nEvidence: " + ", ".join(refs)
+        else:
+            result[section_name] = ""
+    return result
+
+
 
 def _draft_sections(
     llm: LoggedLLMClient,
@@ -298,154 +324,107 @@ def _draft_sections(
     target_task_id: str,
     section_names: list[str],
     summary: str,
-    max_section_retries: int,
+    section_citations: dict[str, str],
     trace_logger,
 ) -> list[ReportSection]:
     sections: list[ReportSection] = []
     prior_sections: list[dict] = []
     for section_name in section_names:
-        retries = 0
-        last_error = ""
-        content = ""
-        while retries <= max_section_retries:
-            prior_blocks = []
+        prior_blocks = []
+        for item in prior_sections:
+            prior_blocks.append(
+                f"## {item['heading']}\n{item['content']}\n"
+            )
+        prior_text = "\n".join(prior_blocks)
+        prompt = (
+            f"Section: {section_name}\n"
+            f"Prior sections:\n{prior_text}\n\n"
+            f"Work summary:\n{summary}\n\n"
+            "Write markdown body text for this section only. "
+            "Do not include citations — they will be added automatically."
+        )
+        if prior_sections and not _prompt_fits(
+            prompt,
+            SYSTEM_PROMPTS["section_draft"],
+            llm.config.context_window,
+            llm.config.max_tokens,
+            "section_draft",
+        ):
+            heading_manifest = [
+                {
+                    "heading": item["heading"],
+                    "content_chars": len(item["content"]),
+                }
+                for item in prior_sections
+            ]
+            filter_prompt = (
+                f"Target section: {section_name}\n"
+                f"Work summary:\n{summary}\n\n"
+                f"Prior section manifest:\n{json.dumps(heading_manifest, sort_keys=True)}\n"
+            )
+            filter_response = _complete_stage(
+                llm,
+                raw_conn,
+                report_task_id,
+                model.model,
+                "section_prior_filter",
+                SYSTEM_PROMPTS["section_prior_filter"],
+                filter_prompt,
+                trace_logger,
+                sub_stage=section_name,
+            )
+            data = _extract_json_object(filter_response)
+            selected_headings = data.get("selected_headings")
+            if not isinstance(selected_headings, list):
+                raise RuntimeError("section_prior_filter.selected_headings must be a list")
+            selected_set = set()
+            for heading in selected_headings:
+                if not isinstance(heading, str):
+                    raise RuntimeError("section_prior_filter heading entries must be strings")
+                selected_set.add(heading)
+            filtered_prior_blocks = []
             for item in prior_sections:
-                prior_blocks.append(
-                    f"## {item['heading']}\n{item['content']}\n"
-                )
-            prior_text = "\n".join(prior_blocks)
+                if item["heading"] in selected_set:
+                    filtered_prior_blocks.append(f"## {item['heading']}\n{item['content']}\n")
+            filtered_prior_text = "\n".join(filtered_prior_blocks)
             prompt = (
                 f"Section: {section_name}\n"
-                f"Prior sections:\n{prior_text}\n\n"
+                f"Prior sections:\n{filtered_prior_text}\n\n"
                 f"Work summary:\n{summary}\n\n"
-                "Write markdown body text for this section only."
+                "Write markdown body text for this section only. "
+                "Do not include citations — they will be added automatically."
             )
-            if prior_sections and not _prompt_fits(
+            if not _prompt_fits(
                 prompt,
                 SYSTEM_PROMPTS["section_draft"],
                 llm.config.context_window,
                 llm.config.max_tokens,
                 "section_draft",
             ):
-                heading_manifest = [
-                    {
-                        "heading": item["heading"],
-                        "content_chars": len(item["content"]),
-                    }
-                    for item in prior_sections
-                ]
-                filter_prompt = (
-                    f"Target section: {section_name}\n"
-                    f"Work summary:\n{summary}\n\n"
-                    f"Prior section manifest:\n{json.dumps(heading_manifest, sort_keys=True)}\n"
+                raise RuntimeError(
+                    "section_draft prompt still exceeds budget after section_prior_filter selection"
                 )
-                filter_response = _complete_stage(
-                    llm,
-                    raw_conn,
-                    report_task_id,
-                    model.model,
-                    "section_prior_filter",
-                    SYSTEM_PROMPTS["section_prior_filter"],
-                    filter_prompt,
-                    trace_logger,
-                    sub_stage=section_name,
-                )
-                data = _extract_json_object(filter_response)
-                selected_headings = data.get("selected_headings")
-                if not isinstance(selected_headings, list):
-                    raise RuntimeError("section_prior_filter.selected_headings must be a list")
-                selected_set = set()
-                for heading in selected_headings:
-                    if not isinstance(heading, str):
-                        raise RuntimeError("section_prior_filter heading entries must be strings")
-                    selected_set.add(heading)
-                filtered_prior_blocks = []
-                for item in prior_sections:
-                    if item["heading"] in selected_set:
-                        filtered_prior_blocks.append(f"## {item['heading']}\n{item['content']}\n")
-                filtered_prior_text = "\n".join(filtered_prior_blocks)
-                prompt = (
-                    f"Section: {section_name}\n"
-                    f"Prior sections:\n{filtered_prior_text}\n\n"
-                    f"Work summary:\n{summary}\n\n"
-                    "Write markdown body text for this section only."
-                )
-                if not _prompt_fits(
-                    prompt,
-                    SYSTEM_PROMPTS["section_draft"],
-                    llm.config.context_window,
-                    llm.config.max_tokens,
-                    "section_draft",
-                ):
-                    raise RuntimeError(
-                        "section_draft prompt still exceeds budget after section_prior_filter selection"
-                    )
-            content = _complete_stage(
-                llm, raw_conn, report_task_id, model.model, "section_draft",
-                SYSTEM_PROMPTS["section_draft"], prompt, trace_logger, sub_stage=section_name,
-            )
+        content = _complete_stage(
+            llm, raw_conn, report_task_id, model.model, "section_draft",
+            SYSTEM_PROMPTS["section_draft"], prompt, trace_logger, sub_stage=section_name,
+        )
 
-            faithfulness_prompt = (
-                f"Section name: {section_name}\n"
-                "Evaluate faithfulness against this work summary and citation constraints.\n"
-                f"Summary:\n{summary}\n\nSection:\n{content}"
-            )
-            faithfulness = _complete_stage(
-                llm, raw_conn, report_task_id, model.model, "faithfulness_check",
-                SYSTEM_PROMPTS["faithfulness_check"], faithfulness_prompt, trace_logger, sub_stage=section_name,
-            )
+        # Deterministic citation injection: engine appends evidence refs.
+        citation_suffix = section_citations.get(section_name, "")
+        if citation_suffix:
+            content = content.rstrip() + citation_suffix
 
-            try:
-                refs = parse_citations(content)
-                for ref in refs:
-                    validate_citations_with_resolver([ref], target_task_id, resolver)
-                if section_name in ("Problem Statement", "Methodology", "Results") and not refs:
-                    raise CitationCoverageError(f"section {section_name} missing citations")
-                if not faithfulness.strip().upper().startswith("PASS"):
-                    raise RuntimeError(f"faithfulness_check failed: {faithfulness}")
-                sections.append(
-                    ReportSection(
-                        heading=section_name,
-                        content=content,
-                        citations=[r.to_dict() for r in refs],
-                        retries=retries,
-                        status="complete",
-                    )
-                )
-                prior_sections.append({"heading": section_name, "content": content})
-                break
-            except (
-                CitationCoverageError,
-                RuntimeError,
-                ValueError,
-            ) as e:
-                last_error = str(e)
-                _log_report_audit(
-                    raw_conn,
-                    target_task_id,
-                    "section_retry",
-                    f"section={section_name} retry={retries} reason={last_error}",
-                )
-                retries += 1
-                if retries > max_section_retries:
-                    sections.append(
-                        ReportSection(
-                            heading=section_name,
-                            content=content,
-                            citations=[],
-                            retries=retries - 1,
-                            status="failed",
-                            failure_reason=last_error,
-                        )
-                    )
-                    _log_report_audit(
-                        raw_conn,
-                        target_task_id,
-                        "section_terminal_failure",
-                        f"section={section_name} reason={last_error}",
-                    )
-                    break
-        # loop end
+        refs = parse_citations(content)
+        sections.append(
+            ReportSection(
+                heading=section_name,
+                content=content,
+                citations=[r.to_dict() for r in refs],
+                retries=0,
+                status="complete",
+            )
+        )
+        prior_sections.append({"heading": section_name, "content": content})
     return sections
 
 

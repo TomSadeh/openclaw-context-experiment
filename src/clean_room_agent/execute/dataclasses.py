@@ -331,15 +331,47 @@ class InterfaceFunction(_SerializableMixin):
 
 
 @dataclass
+class InterfaceMethod(_SerializableMixin):
+    """A Python class method signature identified during interface enumeration."""
+    name: str
+    params: str
+    return_type: str
+    purpose: str
+
+    _REQUIRED = ("name", "params", "return_type", "purpose")
+    _NON_EMPTY = ("name", "params", "return_type")
+
+
+@dataclass
+class InterfaceClass(_SerializableMixin):
+    """A Python class declaration identified during interface enumeration."""
+    name: str
+    bases: list[str]
+    file_path: str
+    methods: list[InterfaceMethod] = field(default_factory=list)
+
+    _REQUIRED = ("name", "bases", "file_path")
+    _NESTED = {"methods": InterfaceMethod}
+    _VALIDATE_LISTS = ("bases",)
+    _NON_EMPTY = ("name", "file_path")
+
+
+@dataclass
 class InterfaceEnumeration(_SerializableMixin):
     """Result of the interface enumeration stage of decomposed scaffold."""
     types: list[InterfaceType]
     functions: list[InterfaceFunction]
     includes: list[str]  # system headers needed (e.g. "stdlib.h")
+    classes: list[InterfaceClass] = field(default_factory=list)  # Python classes
+    imports: list[str] = field(default_factory=list)  # Python module imports
 
     _REQUIRED = ("types", "functions", "includes")
-    _NESTED = {"types": InterfaceType, "functions": InterfaceFunction}
-    _VALIDATE_LISTS = ("includes",)
+    _NESTED = {
+        "types": InterfaceType,
+        "functions": InterfaceFunction,
+        "classes": InterfaceClass,
+    }
+    _VALIDATE_LISTS = ("includes", "imports")
 
 
 # -- User-facing plan format --

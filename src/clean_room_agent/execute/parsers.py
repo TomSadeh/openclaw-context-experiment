@@ -62,12 +62,12 @@ def parse_scaffold_response(text: str, pass_type: str) -> InterfaceEnumeration:
 
     Args:
         text: Raw LLM response text (must be plain JSON, no markdown fencing).
-        pass_type: Must be "interface_enum".
+        pass_type: "interface_enum" (C) or "interface_enum_python".
 
     Raises:
         ValueError: On malformed JSON, missing required fields, or unknown pass_type.
     """
-    if pass_type != "interface_enum":
+    if pass_type not in {"interface_enum", "interface_enum_python"}:
         raise ValueError(f"Unknown scaffold pass_type: {pass_type!r}")
 
     data = parse_json_response(text, context=f"{pass_type} scaffold")
@@ -75,11 +75,18 @@ def parse_scaffold_response(text: str, pass_type: str) -> InterfaceEnumeration:
         raise ValueError(f"Expected JSON object for {pass_type}, got {type(data).__name__}")
 
     result = InterfaceEnumeration.from_dict(data)
-    if not result.functions:
-        raise ValueError(
-            "InterfaceEnumeration has no functions — scaffold requires at least "
-            "one function to generate stubs"
-        )
+    if pass_type == "interface_enum":
+        if not result.functions:
+            raise ValueError(
+                "InterfaceEnumeration has no functions - scaffold requires at least "
+                "one function to generate stubs"
+            )
+    else:
+        if not result.functions and not result.classes:
+            raise ValueError(
+                "InterfaceEnumeration (python) has no functions or classes - "
+                "scaffold requires at least one target symbol"
+            )
     return result
 
 
@@ -279,3 +286,4 @@ def validate_part_grouping(grouping: PartGrouping, total_change_points: int) -> 
         warnings.append(f"Unassigned change point indices: {sorted(missing)}")
 
     return warnings
+

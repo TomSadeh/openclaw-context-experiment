@@ -256,6 +256,34 @@ SYSTEM_PROMPTS: dict[str, str] = {
         "edge cases, ownership semantics, and return values\n"
         "- Output only valid JSON, no markdown fencing or extra text"
     ),
+    "interface_enum_python": (
+        "You are Jane, a Python interface designer. Given a codebase context and a part plan, "
+        "enumerate classes, methods, module-level functions, and imports needed for this part.\n\n"
+        "Output a JSON object with exactly these fields:\n"
+        "- types: array (use [] for Python)\n"
+        "- functions: array of module-level function objects, each with:\n"
+        "  - name: string\n"
+        "  - return_type: string\n"
+        "  - params: string (Python parameter list, e.g. \"config: dict\")\n"
+        "  - purpose: string\n"
+        "  - file_path: string (.py file path)\n"
+        "  - source_file: string (same as file_path for Python)\n"
+        "- includes: array (use [] for Python)\n"
+        "- classes: array of class objects, each with:\n"
+        "  - name: string\n"
+        "  - bases: array of strings\n"
+        "  - file_path: string (.py file path)\n"
+        "  - methods: array of method objects, each with:\n"
+        "    - name: string\n"
+        "    - params: string\n"
+        "    - return_type: string\n"
+        "    - purpose: string\n"
+        "- imports: array of Python module names needed by generated files\n\n"
+        "Rules:\n"
+        "- Every class/function to be scaffolded must appear exactly once\n"
+        "- Place related symbols in the same module when reasonable\n"
+        "- Output only valid JSON, no markdown fencing or extra text"
+    ),
     "header_gen": (
         "You are Jane, a C header file generator. Given an interface specification, "
         "generate a single .h header file.\n\n"
@@ -269,6 +297,18 @@ SYSTEM_PROMPTS: dict[str, str] = {
         "- Docstring comments must describe behavior, return values, error conditions, "
         "and preconditions\n"
         "- The header must compile with gcc -fsyntax-only"
+    ),
+    "module_gen": (
+        "You are Jane, a Python module scaffold generator. Given an interface specification "
+        "for a single .py file, generate scaffold code for that module.\n\n"
+        "Output ONLY raw Python source code. No markdown fences and no explanation.\n\n"
+        "Requirements:\n"
+        "- Include required imports\n"
+        "- Generate classes and module-level functions from the specification\n"
+        "- Preserve signatures and return annotations exactly as provided\n"
+        "- Add concise docstrings from the purpose text\n"
+        "- Use `pass` for all unimplemented function/method bodies\n"
+        "- Produce syntactically valid Python"
     ),
     "kb_pattern_relevance": (
         "You are a relevance classifier. You will be given a knowledge base section "
@@ -307,6 +347,17 @@ SYSTEM_PROMPTS: dict[str, str] = {
         "- Handle edge cases and error conditions specified in the docstring\n"
         "- The result must compile with the existing headers\n"
         "- Output raw C code only, no explanation"
+    ),
+    "function_implement_python": (
+        "You are Jane, a Python function implementer. Given one Python function or method "
+        "stub and full module context, implement ONLY the body of that function.\n\n"
+        "Output ONLY the body lines. Do not include the signature, decorators, or surrounding "
+        "definition line.\n\n"
+        "Rules:\n"
+        "- Follow the function docstring contract exactly\n"
+        "- Keep existing imports and signatures unchanged\n"
+        "- Return valid Python statements only\n"
+        "- Do not wrap output in markdown or XML"
     ),
     "adjustment_step_viability": (
         "You are Jane, a plan validity checker. You will be given a list of failures "
@@ -449,7 +500,12 @@ _PLAN_PASS_TYPES = frozenset({
     "change_point_enum", "part_grouping", "symbol_targeting", "step_design",
 })
 
-_SCAFFOLD_PASS_TYPES = frozenset({"interface_enum", "header_gen"})
+_SCAFFOLD_PASS_TYPES = frozenset({
+    "interface_enum",
+    "interface_enum_python",
+    "header_gen",
+    "module_gen",
+})
 
 _IMPLEMENT_STEP_HEADERS: dict[str, str] = {
     "implement": "Step to Implement",
@@ -850,3 +906,56 @@ def build_function_implement_prompt(
     validate_prompt_budget(user, system, model_config.context_window, model_config.max_tokens, "function_implement")
 
     return system, user
+
+
+def build_function_implement_python_prompt(
+    stub: "FunctionStub",
+    scaffold_content: dict[str, str],
+    model_config: ModelConfig,
+    *,
+    kb_patterns: list[str] | None = None,
+    compiler_error: str | None = None,
+) -> tuple[str, str]:
+    """Build system and user prompts for per-function Python implementation."""
+    from clean_room_agent.execute.dataclasses import FunctionStub  # noqa: F811
+
+    system = SYSTEM_PROMPTS["function_implement_python"]
+
+    parts = []
+    if stub.file_path in scaffold_content:
+        parts.append(f"# Module: {stub.file_path}\n")
+        parts.append(f'<code lang="python">\n{scaffold_content[stub.file_path]}\n</code>\n')
+
+    parts.append("\n# Function to Implement\n")
+    parts.append(f"Name: {stub.name}\n")
+    parts.append(f"Signature: {stub.signature}\n")
+    parts.append(f"File: {stub.file_path} (lines {stub.start_line}-{stub.end_line})\n")
+    if stub.docstring:
+        parts.append(f"Contract:\n{stub.docstring}\n")
+    if stub.dependencies:
+        parts.append(f"May call: {', '.join(stub.dependencies)}\n")
+
+    if kb_patterns:
+        patterns_section = "\n<reference_patterns>\n"
+        for i, pattern in enumerate(kb_patterns):
+            patterns_section += f"--- Pattern {i+1} ---\n{pattern}\n"
+        patterns_section += "</reference_patterns>\n"
+        parts.append(patterns_section)
+
+    if compiler_error:
+        parts.append(
+            f"\n<compiler_error>\n"
+            f"The previous implementation failed validation. Fix the error below.\n"
+            f"Do NOT rewrite from scratch - fix the specific issue.\n\n"
+            f"{compiler_error}\n"
+            f"</compiler_error>\n"
+        )
+
+    user = "".join(parts)
+
+    validate_prompt_budget(
+        user, system, model_config.context_window, model_config.max_tokens, "function_implement_python"
+    )
+
+    return system, user
+

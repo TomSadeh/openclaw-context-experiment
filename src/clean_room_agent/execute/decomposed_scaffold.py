@@ -81,13 +81,149 @@ def decomposed_scaffold(
     )
 
 
+def decomposed_scaffold_python(
+    context: ContextPackage,
+    part_plan: PartPlan,
+    llm: LoggedLLMClient,
+    *,
+    repo_path: Path,
+    cumulative_diff: str | None = None,
+) -> ScaffoldResult:
+    """Generate Python scaffold via two decomposed stages.
+
+    1. Interface enumeration (classes, methods, functions, imports)
+    2. Per-module generation (raw .py scaffold files)
+
+    Writes generated files directly to disk under repo_path.
+    """
+    task_description = f"Part: {part_plan.part_id}\nGoal: {part_plan.task_summary}"
+
+    enum_result, enum_raw_response = _run_interface_enum(
+        context,
+        task_description,
+        part_plan,
+        llm,
+        cumulative_diff,
+        pass_type="interface_enum_python",
+    )
+    module_contents, module_raw_responses = _run_module_generation_python(
+        enum_result, context, task_description, llm, cumulative_diff,
+    )
+
+    for rel_path, content in module_contents.items():
+        full_path = repo_path / rel_path
+        full_path.parent.mkdir(parents=True, exist_ok=True)
+        full_path.write_text(content, encoding="utf-8")
+
+    return _assemble_python_scaffold_result(
+        module_contents,
+        enum_result,
+        enum_raw_response=enum_raw_response,
+        module_raw_responses=module_raw_responses,
+    )
+
+
+def _run_module_generation_python(
+    enum_result: InterfaceEnumeration,
+    context: ContextPackage,
+    task_description: str,
+    llm: LoggedLLMClient,
+    cumulative_diff: str | None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Stage 2 (Python): one LLM call per .py module scaffold."""
+    module_specs: dict[str, dict] = {}
+
+    for cls in enum_result.classes:
+        module_specs.setdefault(cls.file_path, {"classes": [], "functions": []})
+        module_specs[cls.file_path]["classes"].append(cls.to_dict())
+
+    for func in enum_result.functions:
+        module_path = func.source_file or func.file_path
+        module_specs.setdefault(module_path, {"classes": [], "functions": []})
+        module_specs[module_path]["functions"].append({
+            "name": func.name,
+            "params": func.params,
+            "return_type": func.return_type,
+            "purpose": func.purpose,
+            "file_path": module_path,
+        })
+
+    if not module_specs:
+        raise ValueError("Python interface enumeration produced no module targets")
+
+    module_contents: dict[str, str] = {}
+    module_raw_responses: dict[str, str] = {}
+
+    for module_path in sorted(module_specs):
+        spec = module_specs[module_path]
+        prior_output = json.dumps({
+            "file_path": module_path,
+            "imports": enum_result.imports,
+            "classes": spec["classes"],
+            "functions": spec["functions"],
+        }, indent=2)
+
+        system, user = build_decomposed_scaffold_prompt(
+            context, task_description,
+            pass_type="module_gen",
+            model_config=llm.config,
+            prior_stage_output=prior_output,
+            cumulative_diff=cumulative_diff,
+        )
+        response = llm.complete(user, system=system, sub_stage="module_gen")
+
+        content = response.text
+        if content.strip().startswith("```"):
+            raise ValueError(
+                f"Module generation for {module_path} returned fenced markdown output. "
+                "Expected raw Python source."
+            )
+        if not content.strip():
+            raise ValueError(
+                f"Module generation for {module_path} produced empty content"
+            )
+        module_contents[module_path] = content
+        module_raw_responses[module_path] = response.text
+
+    return module_contents, module_raw_responses
+
+
+def _assemble_python_scaffold_result(
+    module_contents: dict[str, str],
+    enum_result: InterfaceEnumeration,
+    *,
+    enum_raw_response: str = "",
+    module_raw_responses: dict[str, str] | None = None,
+) -> ScaffoldResult:
+    """Build a ScaffoldResult for Python decomposed scaffold output."""
+    source_files = sorted(module_contents.keys())
+    raw_response = json.dumps({
+        "decomposed": True,
+        "language": "python",
+        "interface_enum": enum_result.to_dict(),
+        "interface_enum_raw": enum_raw_response,
+        "module_gen_raw": module_raw_responses or {},
+        "source_count": len(source_files),
+    })
+
+    return ScaffoldResult(
+        success=True,
+        edits=[],
+        header_files=[],
+        source_files=source_files,
+        raw_response=raw_response,
+    )
+
+
 def _run_interface_enum(
     context: ContextPackage,
     task_description: str,
     part_plan: PartPlan,
     llm: LoggedLLMClient,
     cumulative_diff: str | None,
-) -> InterfaceEnumeration:
+    *,
+    pass_type: str = "interface_enum",
+) -> tuple[InterfaceEnumeration, str]:
     """Stage 1: Enumerate all types and function signatures."""
     # Include step info in the task description
     steps_info = "\nSteps to scaffold:\n"
@@ -102,12 +238,12 @@ def _run_interface_enum(
 
     system, user = build_decomposed_scaffold_prompt(
         context, full_description,
-        pass_type="interface_enum",
+        pass_type=pass_type,
         model_config=llm.config,
         cumulative_diff=cumulative_diff,
     )
-    response = llm.complete(user, system=system, sub_stage="interface_enum")
-    result = parse_scaffold_response(response.text, "interface_enum")
+    response = llm.complete(user, system=system, sub_stage=pass_type)
+    result = parse_scaffold_response(response.text, pass_type)
     return result, response.text
 
 

@@ -21,6 +21,7 @@ from clean_room_agent.execute.decomposed_scaffold import (
     _run_header_generation,
     _stub_return_for_type,
     decomposed_scaffold,
+    decomposed_scaffold_python,
     select_kb_patterns_for_function,
 )
 from clean_room_agent.execute.parsers import parse_scaffold_response
@@ -159,6 +160,55 @@ class TestInterfaceEnum:
         assert ie2.types[0].name == "Foo"
         assert ie2.functions[0].name == "foo_init"
         assert ie2.includes == ["stdio.h"]
+
+    def test_python_interface_enum_valid_json(self):
+        response_json = json.dumps({
+            "types": [],
+            "functions": [
+                {
+                    "name": "build_config",
+                    "return_type": "dict",
+                    "params": "raw: dict",
+                    "purpose": "Normalize configuration",
+                    "file_path": "src/config.py",
+                    "source_file": "src/config.py",
+                },
+            ],
+            "includes": [],
+            "classes": [
+                {
+                    "name": "Engine",
+                    "bases": ["BaseEngine"],
+                    "file_path": "src/engine.py",
+                    "methods": [
+                        {
+                            "name": "__init__",
+                            "params": "self, cfg: dict",
+                            "return_type": "None",
+                            "purpose": "Initialize with config",
+                        },
+                    ],
+                },
+            ],
+            "imports": ["typing"],
+        })
+        result = parse_scaffold_response(response_json, "interface_enum_python")
+        assert isinstance(result, InterfaceEnumeration)
+        assert len(result.classes) == 1
+        assert result.classes[0].name == "Engine"
+        assert len(result.functions) == 1
+        assert result.imports == ["typing"]
+
+    def test_python_interface_enum_requires_targets(self):
+        response_json = json.dumps({
+            "types": [],
+            "functions": [],
+            "includes": [],
+            "classes": [],
+            "imports": [],
+        })
+        with pytest.raises(ValueError, match="no functions or classes"):
+            parse_scaffold_response(response_json, "interface_enum_python")
 
 
 # -- Header generation tests --
@@ -422,6 +472,91 @@ class TestDecomposedScaffoldEndToEnd:
         # Verify files were written to disk
         assert (tmp_path / "src" / "hash.h").exists()
         assert (tmp_path / "src" / "hash.c").exists()
+
+
+class TestDecomposedScaffoldPython:
+    def test_full_pipeline_python(self, model_config, tmp_path):
+        task = TaskQuery(
+            raw_task="Implement python module",
+            task_id="test-py-scaffold-001",
+            mode="implement",
+            repo_id=1,
+        )
+        context = ContextPackage(
+            task=task,
+            files=[FileContent(
+                file_id=1,
+                path="src/main.py",
+                language="python",
+                content="def existing():\n    return 1\n",
+                token_estimate=12,
+                detail_level="primary",
+            )],
+            total_token_estimate=12,
+            budget=BudgetConfig(context_window=32768, reserved_tokens=4096),
+        )
+        plan = PartPlan(
+            part_id="p_py",
+            task_summary="Add python scaffold",
+            steps=[PlanStep(id="s1", description="Create module", target_files=["src/service.py"])],
+            rationale="scaffold",
+        )
+        enum_response = json.dumps({
+            "types": [],
+            "functions": [
+                {
+                    "name": "build_service",
+                    "return_type": "Service",
+                    "params": "config: dict",
+                    "purpose": "Construct service instance",
+                    "file_path": "src/service.py",
+                    "source_file": "src/service.py",
+                },
+            ],
+            "includes": [],
+            "classes": [
+                {
+                    "name": "Service",
+                    "bases": [],
+                    "file_path": "src/service.py",
+                    "methods": [
+                        {
+                            "name": "__init__",
+                            "params": "self, config: dict",
+                            "return_type": "None",
+                            "purpose": "Store configuration",
+                        },
+                    ],
+                },
+            ],
+            "imports": ["typing"],
+        })
+        module_response = (
+            "from __future__ import annotations\n\n"
+            "class Service:\n"
+            "    def __init__(self, config: dict) -> None:\n"
+            "        pass\n\n"
+            "def build_service(config: dict) -> Service:\n"
+            "    pass\n"
+        )
+        llm = _make_mock_llm(model_config, [enum_response, module_response])
+
+        result = decomposed_scaffold_python(
+            context,
+            plan,
+            llm,
+            repo_path=tmp_path,
+        )
+
+        assert isinstance(result, ScaffoldResult)
+        assert result.success is True
+        assert result.header_files == []
+        assert result.source_files == ["src/service.py"]
+        assert llm.complete.call_count == 2
+        assert (tmp_path / "src" / "service.py").exists()
+        content = (tmp_path / "src" / "service.py").read_text(encoding="utf-8")
+        assert "class Service" in content
+        assert "def build_service" in content
 
 
 # -- KB pattern selection tests --

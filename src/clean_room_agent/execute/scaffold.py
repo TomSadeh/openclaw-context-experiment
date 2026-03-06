@@ -1,17 +1,22 @@
-"""Scaffold-then-implement for C projects.
+"""Scaffold-then-implement helpers for C and Python parts.
 
-Generates compilable C scaffolds (headers + stubs), validates compilation,
-then implements each function independently against the compact scaffold context.
+Supports:
+- C scaffold validation/extraction/implementation
+- Python scaffold validation/extraction/implementation
 """
 
 from __future__ import annotations
 
+import ast
 import logging
 import re
 import shutil
 import subprocess
+import sys
+import textwrap
 from pathlib import Path
 
+from clean_room_agent.constants import language_from_extension
 from clean_room_agent.execute.dataclasses import (
     FunctionStub,
     PartPlan,
@@ -19,11 +24,12 @@ from clean_room_agent.execute.dataclasses import (
     ScaffoldResult,
     StepResult,
 )
-from clean_room_agent.execute.dataclasses import PatchEdit
 from clean_room_agent.execute.prompts import (
+    build_function_implement_python_prompt,
     build_function_implement_prompt,
     build_scaffold_prompt,
 )
+from clean_room_agent.execute.parsers import parse_implement_response
 from clean_room_agent.llm.client import LoggedLLMClient
 from clean_room_agent.retrieval.dataclasses import ContextPackage
 
@@ -202,6 +208,119 @@ def extract_function_stubs(
     return stubs
 
 
+def _is_python_not_implemented_raise(stmt: ast.stmt) -> bool:
+    """Return True if stmt is `raise NotImplementedError` (call or bare)."""
+    if not isinstance(stmt, ast.Raise) or stmt.exc is None:
+        return False
+    exc = stmt.exc
+    if isinstance(exc, ast.Name):
+        return exc.id == "NotImplementedError"
+    if isinstance(exc, ast.Call):
+        func = exc.func
+        return isinstance(func, ast.Name) and func.id == "NotImplementedError"
+    return False
+
+
+def _is_python_docstring_stmt(stmt: ast.stmt) -> bool:
+    """Return True if stmt is a string-literal expression."""
+    return (
+        isinstance(stmt, ast.Expr)
+        and isinstance(stmt.value, ast.Constant)
+        and isinstance(stmt.value.value, str)
+    )
+
+
+def _is_python_stub_node(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Check whether a Python function/method body is an unimplemented stub."""
+    body = node.body
+    if not body:
+        return False
+    if len(body) == 1:
+        return isinstance(body[0], ast.Pass) or _is_python_not_implemented_raise(body[0])
+    if len(body) == 2 and _is_python_docstring_stmt(body[0]):
+        return isinstance(body[1], ast.Pass) or _is_python_not_implemented_raise(body[1])
+    return False
+
+
+def _iter_python_functions(module: ast.AST):
+    """Yield (qualified_name, function_node) for module/class functions."""
+
+    def visit(node: ast.AST, prefix: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                next_prefix = f"{prefix}{child.name}."
+                visit(child, next_prefix)
+                continue
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                qualname = f"{prefix}{child.name}"
+                yield_result.append((qualname, child))
+                visit(child, f"{qualname}.")
+
+    yield_result: list[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef]] = []
+    visit(module, "")
+    yield from yield_result
+
+
+def _extract_python_signature(
+    source_lines: list[str],
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> str:
+    """Extract function signature text from source lines."""
+    if not node.body:
+        return source_lines[node.lineno - 1].rstrip("\n")
+
+    body_start_line = node.body[0].lineno
+    signature_lines = source_lines[node.lineno - 1 : body_start_line - 1]
+    if signature_lines:
+        return "".join(signature_lines).rstrip("\n")
+
+    # Fallback for one-line definitions (e.g., `def f(): pass`).
+    return source_lines[node.lineno - 1].rstrip("\n")
+
+
+def extract_python_stubs(
+    source_files: list[str],
+    repo_path: Path,
+) -> list[FunctionStub]:
+    """Extract Python function/method stubs (`pass`/`NotImplementedError`)."""
+    stubs: list[FunctionStub] = []
+
+    for source_file in source_files:
+        if not source_file.endswith(".py"):
+            continue
+        full_path = repo_path / source_file
+        if not full_path.exists():
+            logger.warning("Scaffold source file not found: %s", source_file)
+            continue
+
+        source_text = full_path.read_text(encoding="utf-8", errors="replace")
+        source_lines = source_text.splitlines(keepends=True)
+        try:
+            module = ast.parse(source_text)
+        except SyntaxError as exc:
+            raise RuntimeError(
+                f"Failed to parse scaffolded Python module {source_file}: {exc}"
+            ) from exc
+
+        for qualname, node in _iter_python_functions(module):
+            if not _is_python_stub_node(node):
+                continue
+            signature = _extract_python_signature(source_lines, node)
+            docstring = ast.get_docstring(node, clean=False) or ""
+            stubs.append(
+                FunctionStub(
+                    name=qualname,
+                    file_path=source_file,
+                    signature=signature,
+                    docstring=docstring,
+                    start_line=node.lineno,
+                    end_line=node.end_lineno or node.lineno,
+                )
+            )
+
+    return stubs
+
+
 def compile_single_file(
     file_path: str,
     repo_path: Path,
@@ -239,6 +358,77 @@ def compile_single_file(
         return True, ""
     except subprocess.TimeoutExpired:
         return False, f"{file_path}: compilation timed out"
+
+
+def validate_python_scaffold(
+    files: list[str],
+    repo_path: Path,
+    *,
+    python_executable: str | None = None,
+) -> tuple[bool, str]:
+    """Run syntax validation on scaffolded .py files via py_compile."""
+    py_files = [f for f in files if f.endswith(".py")]
+    if not py_files:
+        return True, ""
+
+    py_exec = python_executable or sys.executable
+    all_output: list[str] = []
+    all_success = True
+
+    for py_file in py_files:
+        full_path = repo_path / py_file
+        if not full_path.exists():
+            all_output.append(f"{py_file}: file not found after scaffold edits")
+            all_success = False
+            continue
+
+        cmd = [py_exec, "-m", "py_compile", str(full_path)]
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                cwd=str(repo_path),
+            )
+            if result.returncode != 0:
+                all_success = False
+                stderr = result.stderr.strip() or result.stdout.strip()
+                all_output.append(f"{py_file}:\n{stderr}")
+        except subprocess.TimeoutExpired:
+            all_success = False
+            all_output.append(f"{py_file}: validation timed out")
+
+    return all_success, "\n".join(all_output)
+
+
+def compile_single_python_file(
+    file_path: str,
+    repo_path: Path,
+    *,
+    python_executable: str | None = None,
+) -> tuple[bool, str]:
+    """Validate one Python file with py_compile, returning (success, error)."""
+    full_path = repo_path / file_path
+    if not full_path.exists():
+        return False, f"{file_path}: file not found"
+
+    py_exec = python_executable or sys.executable
+    cmd = [py_exec, "-m", "py_compile", str(full_path)]
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            cwd=str(repo_path),
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"{file_path}: validation timed out"
+
+    if result.returncode != 0:
+        return False, (result.stderr.strip() or result.stdout.strip())
+    return True, ""
 
 
 def _extract_first_function_body(raw: str) -> str:
@@ -331,23 +521,189 @@ def execute_function_implement(
     )
 
 
-def is_c_part(part_plan: PartPlan) -> bool:
-    """Check if a part plan targets C files (per-part language detection).
+def _strip_markdown_fence(raw: str) -> str:
+    """Strip one markdown code fence wrapper if present."""
+    stripped = raw.strip()
+    if not stripped.startswith("```"):
+        return raw
+    lines = stripped.splitlines()
+    if len(lines) >= 2 and lines[0].startswith("```") and lines[-1].strip() == "```":
+        return "\n".join(lines[1:-1])
+    return raw
 
-    Returns True if all target files across all steps have .c or .h extensions.
-    Returns False if no target files are specified.
+
+def _extract_python_body_from_model_output(raw: str) -> str:
+    """Normalize model output to body-only Python code."""
+    text = _strip_markdown_fence(raw).strip("\n")
+    if not text:
+        return text
+
+    # Models sometimes ignore instructions and return full `def ...` blocks.
+    dedented = textwrap.dedent(text)
+    try:
+        parsed = ast.parse(dedented)
+    except SyntaxError:
+        return text
+
+    if len(parsed.body) != 1 or not isinstance(parsed.body[0], (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return text
+
+    fn = parsed.body[0]
+    if not fn.body:
+        return ""
+
+    lines = dedented.splitlines()
+    start = fn.body[0].lineno - 1
+    end = (fn.end_lineno or fn.body[-1].lineno)
+    body = "\n".join(lines[start:end])
+    return textwrap.dedent(body).rstrip("\n")
+
+
+def _normalize_python_body(raw: str, *, indent: str) -> str:
+    """Indent normalized body text to match the target function block."""
+    body = _extract_python_body_from_model_output(raw).strip("\n")
+    if not body:
+        body = "pass"
+    dedented = textwrap.dedent(body)
+    return textwrap.indent(dedented, indent)
+
+
+def _find_python_function_node(
+    source: str,
+    qualname: str,
+) -> tuple[ast.FunctionDef | ast.AsyncFunctionDef, ast.Module]:
+    """Find a Python function/method node by qualified name in source text."""
+    try:
+        module = ast.parse(source)
+    except SyntaxError as exc:
+        raise RuntimeError(f"Failed to parse Python scaffold source: {exc}") from exc
+
+    by_name: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+    for name, node in _iter_python_functions(module):
+        if name == qualname:
+            return node, module
+        if "." not in qualname and name.rsplit(".", 1)[-1] == qualname:
+            by_name.append(node)
+
+    if len(by_name) == 1:
+        return by_name[0], module
+    if len(by_name) > 1:
+        raise RuntimeError(
+            f"Ambiguous Python stub name {qualname!r}; use qualified class.method names."
+        )
+    raise RuntimeError(f"Stub function {qualname!r} not found")
+
+
+def _python_stub_body_index(node: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
+    """Return index of the stub statement (pass/raise) inside function body."""
+    if not node.body:
+        return 0
+    if len(node.body) == 1:
+        return 0
+    if len(node.body) >= 2 and _is_python_docstring_stmt(node.body[0]):
+        return 1
+    return 0
+
+
+def _build_python_stub_edit(
+    stub: FunctionStub,
+    scaffold_content: dict[str, str],
+    raw_body_output: str,
+) -> PatchEdit:
+    """Build deterministic search/replace edit for one Python stub."""
+    source = scaffold_content.get(stub.file_path, "")
+    if not source:
+        raise RuntimeError(f"Scaffold content missing for {stub.file_path}")
+
+    node, _module = _find_python_function_node(source, stub.name)
+    if node.end_lineno is None:
+        raise RuntimeError(f"Function {stub.name!r} has no end_lineno")
+
+    lines = source.splitlines(keepends=True)
+    search = "".join(lines[node.lineno - 1 : node.end_lineno])
+
+    body_idx = _python_stub_body_index(node)
+    if body_idx >= len(node.body):
+        body_idx = 0
+    body_stmt = node.body[body_idx]
+    body_start = body_stmt.lineno
+    if body_start <= node.lineno:
+        raise RuntimeError(
+            f"Inline Python stub not supported for {stub.name!r}; expected multiline scaffold body."
+        )
+    body_indent = lines[body_start - 1][: len(lines[body_start - 1]) - len(lines[body_start - 1].lstrip())]
+
+    prefix = "".join(lines[node.lineno - 1 : body_start - 1])
+    body_text = _normalize_python_body(raw_body_output, indent=body_indent)
+    replacement = f"{prefix}{body_text}\n"
+
+    return PatchEdit(file_path=stub.file_path, search=search, replacement=replacement)
+
+
+def execute_function_implement_python(
+    stub: FunctionStub,
+    scaffold_content: dict[str, str],
+    llm: LoggedLLMClient,
+    *,
+    kb_patterns: list[str] | None = None,
+    compiler_error: str | None = None,
+) -> StepResult:
+    """Implement one Python function/method body from a scaffold stub."""
+    system, user = build_function_implement_python_prompt(
+        stub,
+        scaffold_content,
+        model_config=llm.config,
+        kb_patterns=kb_patterns,
+        compiler_error=compiler_error,
+    )
+    response = llm.complete(user, system=system)
+    edit = _build_python_stub_edit(stub, scaffold_content, response.text)
+    return StepResult(
+        success=True,
+        edits=[edit],
+        raw_response=response.text,
+    )
+
+
+def get_part_language(part_plan: PartPlan) -> str | None:
+    """Infer part language from target file extensions.
+
+    Returns:
+        "c" for .c/.h-only parts
+        "python" for .py-only parts
+        None for mixed/unsupported/empty target lists
     """
     all_targets: list[str] = []
     for step in part_plan.steps:
         all_targets.extend(step.target_files)
 
     if not all_targets:
-        return False
+        return None
 
-    return all(
-        f.endswith(".c") or f.endswith(".h")
-        for f in all_targets
-    )
+    langs: set[str] = set()
+    for target in all_targets:
+        lang = language_from_extension(target)
+        if lang not in {"c", "python"}:
+            return None
+        langs.add(lang)
+
+    if len(langs) != 1:
+        return None
+    return next(iter(langs))
+
+
+def is_python_part(part_plan: PartPlan) -> bool:
+    """Return True if all targeted files in the part are Python."""
+    return get_part_language(part_plan) == "python"
+
+
+def is_c_part(part_plan: PartPlan) -> bool:
+    """Check if a part plan targets C files (per-part language detection).
+
+    Returns True if all target files across all steps have .c or .h extensions.
+    Returns False if no target files are specified.
+    """
+    return get_part_language(part_plan) == "c"
 
 
 # -- Helpers (public for reuse by decomposed_scaffold.py) --

@@ -99,18 +99,14 @@ def test_generate_report_persists_report_and_llm_calls(monkeypatch, raw_conn, tm
     )
     raw_conn.commit()
 
+    # 5 sections × 1 section_draft each = 5 LLM calls.
+    # No outline, no faithfulness, no coherence — all deterministic.
     _FakeLLM.responses = [
-        "Summary paragraph.",
-        "PASS",
-        "Problem evidence [@raw:task_runs:1].",
-        "PASS",
-        "Method evidence [@raw:retrieval_decisions:1].",
-        "PASS",
-        "Result evidence [@raw:validation_results:1].",
-        "PASS",
-        "Appendix details.",
-        "PASS",
-        "PASS",
+        "Summary paragraph.",           # Abstract
+        "Problem evidence.",             # Problem Statement
+        "Method evidence.",              # Methodology
+        "Result evidence.",              # Results
+        "Appendix details.",             # Appendix
     ]
     monkeypatch.setattr("clean_room_agent.report.orchestrator.LoggedLLMClient", _FakeLLM)
 
@@ -118,18 +114,20 @@ def test_generate_report_persists_report_and_llm_calls(monkeypatch, raw_conn, tm
     assert result.status == "complete"
     assert result.task_id == "TASK-1"
     assert "Problem evidence" in result.content
+    # Deterministic citations injected by engine
+    assert "[@raw:task_runs:1]" in result.content
 
     conn = get_connection("raw", repo_path=tmp_repo, read_only=True)
     try:
         report_row = conn.execute("SELECT * FROM reports WHERE id = ?", (result.report_id,)).fetchone()
         assert report_row is not None
         citations = json.loads(report_row["citations_json"])
-        assert len(citations) == 3
+        assert len(citations) >= 3  # At least one per mandatory section
         llm_rows = conn.execute(
             "SELECT COUNT(*) AS c FROM retrieval_llm_calls WHERE task_id = ?",
             (result.report_task_id,),
         ).fetchone()
-        assert llm_rows["c"] == 11
+        assert llm_rows["c"] == 5
     finally:
         conn.close()
 
@@ -160,17 +158,11 @@ def test_generate_report_uses_scoped_context_package(monkeypatch, raw_conn, tmp_
     raw_conn.commit()
 
     _FakeLLM.responses = [
-        "Summary paragraph.",
-        "PASS",
-        "Problem evidence [@raw:task_runs:1].",
-        "PASS",
-        "Method evidence [@raw:retrieval_decisions:1].",
-        "PASS",
-        "Result evidence [@raw:validation_results:1].",
-        "PASS",
-        "Appendix details.",
-        "PASS",
-        "PASS",
+        "Summary paragraph.",           # Abstract
+        "Problem evidence.",             # Problem Statement
+        "Method evidence.",              # Methodology
+        "Result evidence.",              # Results
+        "Appendix details.",             # Appendix
     ]
     monkeypatch.setattr("clean_room_agent.report.orchestrator.LoggedLLMClient", _FakeLLM)
 

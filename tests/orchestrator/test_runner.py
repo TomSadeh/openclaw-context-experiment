@@ -307,6 +307,102 @@ class TestRunOrchestrator:
     @patch("clean_room_agent.orchestrator.runner.execute_test_implement")
     @patch("clean_room_agent.orchestrator.runner.run_validation")
     @patch("clean_room_agent.orchestrator.runner.apply_edits")
+    @patch("clean_room_agent.orchestrator.runner.execute_function_implement")
+    @patch("clean_room_agent.orchestrator.runner.execute_function_implement_python")
+    @patch("clean_room_agent.orchestrator.runner.extract_python_stubs")
+    @patch("clean_room_agent.orchestrator.runner.validate_python_scaffold")
+    @patch("clean_room_agent.orchestrator.runner.decomposed_scaffold")
+    @patch("clean_room_agent.orchestrator.runner.decomposed_scaffold_python")
+    @patch("clean_room_agent.orchestrator.runner.execute_plan")
+    @patch("clean_room_agent.orchestrator.runner.run_pipeline")
+    @patch("clean_room_agent.orchestrator.runner.get_connection")
+    def test_python_scaffold_path_uses_python_flow(
+        self,
+        mock_get_conn,
+        mock_pipeline,
+        mock_exec_plan,
+        mock_decomp_py,
+        mock_decomp_c,
+        mock_validate_py,
+        mock_extract_py_stubs,
+        mock_exec_func_py,
+        mock_exec_func_c,
+        mock_apply,
+        mock_validate,
+        mock_exec_test_impl,
+        mock_capture_note,
+        tmp_path,
+    ):
+        from clean_room_agent.execute.dataclasses import PatchResult, ScaffoldResult, FunctionStub
+
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.execute.return_value.lastrowid = 1
+        mock_raw_conn.execute.return_value.fetchone.return_value = {"id": 1}
+        mock_session_conn = MagicMock()
+        mock_get_conn.side_effect = lambda role, **kw: (
+            mock_raw_conn if role == "raw" else mock_session_conn
+        )
+
+        mock_pipeline.return_value = _make_context()
+        mock_exec_plan.side_effect = [
+            _make_roadmap(),
+            _make_meta_plan(),
+            _make_part_plan(),
+            _make_test_plan(),
+        ]
+
+        (tmp_path / "a.py").write_text("def foo() -> int:\n    pass\n", encoding="utf-8")
+        (tmp_path / ".clean_room" / "tmp").mkdir(parents=True)
+
+        mock_decomp_py.return_value = ScaffoldResult(
+            success=True,
+            edits=[],
+            header_files=[],
+            source_files=["a.py"],
+        )
+        mock_validate_py.return_value = (True, "")
+        mock_extract_py_stubs.return_value = [
+            FunctionStub(
+                name="foo",
+                file_path="a.py",
+                signature="def foo() -> int:",
+                docstring="",
+                start_line=1,
+                end_line=2,
+            ),
+        ]
+        mock_exec_func_py.return_value = StepResult(
+            success=True,
+            edits=[PatchEdit(
+                file_path="a.py",
+                search="def foo() -> int:\n    pass\n",
+                replacement="def foo() -> int:\n    return 1\n",
+            )],
+            raw_response="return 1",
+        )
+        mock_exec_test_impl.return_value = _make_step_result()
+        mock_apply.return_value = PatchResult(success=True, files_modified=["a.py"])
+        mock_validate.return_value = _make_validation(True)
+
+        cfg = _make_config()
+        cfg["orchestrator"]["scaffold_enabled"] = True
+        cfg["orchestrator"]["decomposed_scaffold"] = True
+
+        from clean_room_agent.orchestrator.runner import run_orchestrator
+        result = run_orchestrator("Test task", tmp_path, cfg)
+
+        assert result.status == "complete"
+        mock_decomp_py.assert_called_once()
+        mock_decomp_c.assert_not_called()
+        mock_validate_py.assert_called_once()
+        mock_extract_py_stubs.assert_called_once()
+        mock_exec_func_py.assert_called()
+        mock_exec_func_c.assert_not_called()
+
+    @patch("clean_room_agent.orchestrator.runner.capture_note")
+    @patch("clean_room_agent.orchestrator.runner.execute_test_implement")
+    @patch("clean_room_agent.orchestrator.runner.run_validation")
+    @patch("clean_room_agent.orchestrator.runner.apply_edits")
     @patch("clean_room_agent.orchestrator.runner.execute_implement")
     @patch("clean_room_agent.orchestrator.runner.execute_plan")
     @patch("clean_room_agent.orchestrator.runner.run_pipeline")
@@ -2217,5 +2313,4 @@ class TestWorkingDocAndReportIntegration:
         event_types = [call.kwargs.get("event_type") for call in mock_audit.call_args_list]
         assert "generation_started" in event_types
         assert "generation_failed" in event_types
-
 

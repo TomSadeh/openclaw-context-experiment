@@ -3,8 +3,8 @@
 SYSTEM_PROMPTS: dict[str, str] = {
     "section_draft": (
         "Draft only the requested report section. "
-        "All factual claims must include canonical citations in form [@raw:<table>:<id>]. "
-        "Do not use non-canonical citation formats."
+        "Write clear, factual prose based on the work summary. "
+        "Do not include citations — they are added automatically by the engine."
     ),
     "section_prior_filter": (
         "Given prior report sections and the target section to draft, select which prior headings are necessary. "

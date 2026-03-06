@@ -50,16 +50,24 @@ from clean_room_agent.execute.compiler_error_classifier import (
 )
 from clean_room_agent.execute.decomposed_adjustment import decomposed_adjustment
 from clean_room_agent.execute.decomposed_plan import decomposed_meta_plan, decomposed_part_plan
-from clean_room_agent.execute.decomposed_scaffold import decomposed_scaffold, select_kb_patterns_for_function
+from clean_room_agent.execute.decomposed_scaffold import (
+    decomposed_scaffold,
+    decomposed_scaffold_python,
+    select_kb_patterns_for_function,
+)
 from clean_room_agent.execute.implement import execute_implement, execute_test_implement
 from clean_room_agent.execute.patch import apply_edits, rollback_edits
 from clean_room_agent.execute.plan import execute_plan
 from clean_room_agent.execute.scaffold import (
     compile_single_file,
+    compile_single_python_file,
+    execute_function_implement_python,
     execute_function_implement,
     execute_scaffold,
     extract_function_stubs,
-    is_c_part,
+    extract_python_stubs,
+    get_part_language,
+    validate_python_scaffold,
     validate_scaffold_compilation,
 )
 from clean_room_agent.llm.client import LoggedLLMClient
@@ -512,21 +520,31 @@ def run_orchestrator(
                 ))
                 continue
 
-            # --- SCAFFOLD PASS (C projects only) ---
+            # --- SCAFFOLD PASS (language-specific) ---
             scaffold_active = False
-            c_eligible = scaffold_enabled and is_c_part(part_plan)
+            scaffold_context = None
+            use_decomposed = False
+            part_language = get_part_language(part_plan)
+            scaffold_language = (
+                part_language if scaffold_enabled and part_language in {"c", "python"} else None
+            )
             _record_note(
                 category="decision",
                 module="scaffold",
                 title=f"Scaffold eligibility for {part.id}",
                 content=(
-                    "Scaffold pass enabled for C part."
-                    if c_eligible else "Scaffold pass skipped for non-C part or disabled setting."
+                    f"Scaffold pass enabled for {scaffold_language} part."
+                    if scaffold_language is not None
+                    else "Scaffold pass skipped for unsupported/mixed part language or disabled setting."
                 ),
                 related_files=part.affected_files,
             )
-            if c_eligible:
-                logger.info("Scaffold pass: C part detected for %s", part.id)
+            if scaffold_language is not None:
+                logger.info(
+                    "Scaffold pass: %s part detected for %s",
+                    scaffold_language,
+                    part.id,
+                )
                 sub_task_id = f"{task_id}:scaffold:{part.id}"
 
                 scaffold_context = run_pipeline(
@@ -547,12 +565,23 @@ def run_orchestrator(
                     _active_llm_task_id = sub_task_id
                     try:
                         if use_decomposed:
-                            scaffold_result = decomposed_scaffold(
-                                scaffold_context, part_plan, scaffold_llm,
-                                repo_path=repo_path,
-                                cumulative_diff=cumulative_diff or None,
-                            )
+                            if scaffold_language == "c":
+                                scaffold_result = decomposed_scaffold(
+                                    scaffold_context, part_plan, scaffold_llm,
+                                    repo_path=repo_path,
+                                    cumulative_diff=cumulative_diff or None,
+                                )
+                            else:
+                                scaffold_result = decomposed_scaffold_python(
+                                    scaffold_context, part_plan, scaffold_llm,
+                                    repo_path=repo_path,
+                                    cumulative_diff=cumulative_diff or None,
+                                )
                         else:
+                            if scaffold_language != "c":
+                                raise RuntimeError(
+                                    "Python scaffold requires decomposed_scaffold = true."
+                                )
                             scaffold_result = execute_scaffold(
                                 scaffold_context, part_plan, scaffold_llm,
                                 cumulative_diff=cumulative_diff or None,
@@ -585,11 +614,16 @@ def run_orchestrator(
 
                 # Validate compilation
                 all_scaffold_files = scaffold_result.header_files + scaffold_result.source_files
-                compiled, comp_output = validate_scaffold_compilation(
-                    all_scaffold_files, repo_path,
-                    compiler=scaffold_compiler,
-                    flags=scaffold_compiler_flags,
-                )
+                if scaffold_language == "c":
+                    compiled, comp_output = validate_scaffold_compilation(
+                        all_scaffold_files, repo_path,
+                        compiler=scaffold_compiler,
+                        flags=scaffold_compiler_flags,
+                    )
+                else:
+                    compiled, comp_output = validate_python_scaffold(
+                        all_scaffold_files, repo_path,
+                    )
                 scaffold_result.compilation_output = comp_output
 
                 if not compiled:
@@ -607,10 +641,15 @@ def run_orchestrator(
 
                 logger.info("Scaffold compiled successfully for %s", part.id)
 
-                # Extract function stubs via tree-sitter
-                stubs = extract_function_stubs(
-                    scaffold_result.source_files, repo_path,
-                )
+                # Extract function/method stubs for per-function implementation.
+                if scaffold_language == "c":
+                    stubs = extract_function_stubs(
+                        scaffold_result.source_files, repo_path,
+                    )
+                else:
+                    stubs = extract_python_stubs(
+                        scaffold_result.source_files, repo_path,
+                    )
                 scaffold_result.function_stubs = stubs
                 if not stubs:
                     raise RuntimeError(
@@ -657,7 +696,16 @@ def run_orchestrator(
 
                 # KB pattern selection (decomposed scaffold mode only)
                 use_kb = use_decomposed and scaffold_context is not None
-                use_error_classification = use_decomposed and _use_decomposed_error_classification(config)
+                use_error_classification = (
+                    scaffold_language == "c"
+                    and use_decomposed
+                    and _use_decomposed_error_classification(config)
+                )
+                func_stage_name = (
+                    "execute_function_implement_python"
+                    if scaffold_language == "python"
+                    else "execute_function_implement"
+                )
 
                 for stub_idx, stub in enumerate(scaffold_result.function_stubs):
                     sub_task_id = f"{task_id}:func_impl:{part.id}:{stub.name}"
@@ -702,15 +750,22 @@ def run_orchestrator(
                                 _active_llm = func_llm
                                 _active_llm_task_id = attempt_task_id
                                 try:
-                                    func_result = execute_function_implement(
-                                        stub, scaffold_content, func_llm,
-                                        kb_patterns=kb_patterns if attempt == 0 else None,
-                                        compiler_error=compiler_error,
-                                    )
+                                    if scaffold_language == "python":
+                                        func_result = execute_function_implement_python(
+                                            stub, scaffold_content, func_llm,
+                                            kb_patterns=kb_patterns if attempt == 0 else None,
+                                            compiler_error=compiler_error,
+                                        )
+                                    else:
+                                        func_result = execute_function_implement(
+                                            stub, scaffold_content, func_llm,
+                                            kb_patterns=kb_patterns if attempt == 0 else None,
+                                            compiler_error=compiler_error,
+                                        )
                                 finally:
                                     _flush_llm_calls(
                                         func_llm, raw_conn, attempt_task_id,
-                                        "execute_function_implement", "execute_function_implement",
+                                        func_stage_name, func_stage_name,
                                         trace_logger,
                                     )
 
@@ -728,14 +783,20 @@ def run_orchestrator(
 
                             # Per-function compilation check (if decomposed scaffold)
                             if use_decomposed:
-                                compiled, comp_error = compile_single_file(
-                                    stub.file_path, repo_path,
-                                    compiler=scaffold_compiler,
-                                    flags=scaffold_compiler_flags,
-                                )
+                                if scaffold_language == "python":
+                                    compiled, comp_error = compile_single_python_file(
+                                        stub.file_path,
+                                        repo_path,
+                                    )
+                                else:
+                                    compiled, comp_error = compile_single_file(
+                                        stub.file_path, repo_path,
+                                        compiler=scaffold_compiler,
+                                        flags=scaffold_compiler_flags,
+                                    )
                                 if not compiled:
                                     logger.warning(
-                                        "Function %s compile failed (attempt %d/%d): %s",
+                                        "Function %s validation failed (attempt %d/%d): %s",
                                         stub.name, attempt + 1, max_retries + 1,
                                         comp_error,
                                     )
