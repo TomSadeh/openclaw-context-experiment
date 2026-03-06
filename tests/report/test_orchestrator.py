@@ -100,7 +100,6 @@ def test_generate_report_persists_report_and_llm_calls(monkeypatch, raw_conn, tm
     raw_conn.commit()
 
     _FakeLLM.responses = [
-        '{"sections":["Abstract","Problem Statement","Methodology","Results","Appendix"]}',
         "Summary paragraph.",
         "PASS",
         "Problem evidence [@raw:task_runs:1].",
@@ -130,7 +129,7 @@ def test_generate_report_persists_report_and_llm_calls(monkeypatch, raw_conn, tm
             "SELECT COUNT(*) AS c FROM retrieval_llm_calls WHERE task_id = ?",
             (result.report_task_id,),
         ).fetchone()
-        assert llm_rows["c"] == 12
+        assert llm_rows["c"] == 11
     finally:
         conn.close()
 
@@ -161,7 +160,6 @@ def test_generate_report_uses_scoped_context_package(monkeypatch, raw_conn, tmp_
     raw_conn.commit()
 
     _FakeLLM.responses = [
-        '{"sections":["Abstract","Problem Statement","Methodology","Results","Appendix"]}',
         "Summary paragraph.",
         "PASS",
         "Problem evidence [@raw:task_runs:1].",

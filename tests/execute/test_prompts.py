@@ -334,6 +334,7 @@ class TestBuildTestImplementPrompt:
             "adjustment_new_step", "adjustment_finalize",
             "error_missing_include", "error_signature_mismatch",
             "error_missing_definition", "error_which_include",
+            "module_gen", "function_implement_python", "interface_enum_python",
         }
         assert set(SYSTEM_PROMPTS.keys()) == expected
 

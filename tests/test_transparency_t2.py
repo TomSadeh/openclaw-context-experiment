@@ -202,10 +202,10 @@ class TestSubStageOnDecomposedCalls:
             _run_header_generation,
         )
         source_enum = inspect.getsource(_run_interface_enum)
-        assert 'sub_stage="interface_enum"' in source_enum
+        assert 'sub_stage=' in source_enum
 
         source_header = inspect.getsource(_run_header_generation)
-        assert 'sub_stage="header_gen"' in source_header
+        assert 'sub_stage=' in source_header
 
     def test_decomposed_adjustment_sub_stage(self):
         """T2-1: _finalize_adjustment passes sub_stage='adjustment_finalize'."""

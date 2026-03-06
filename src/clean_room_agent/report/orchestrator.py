@@ -25,6 +25,7 @@ from clean_room_agent.report.common_stages import (
 from clean_room_agent.report.citations import (
     CitationCoverageError,
     CitationResolver,
+    REQUIRED_REPORT_HEADINGS,
     parse_citations,
     validate_citations_with_resolver,
     validate_mandatory_section_citation_coverage,
@@ -123,7 +124,7 @@ def generate_report(
     report_cfg = require_config_section(config, "report")
     models_config = require_models_config(config)
     router = ModelRouter(models_config)
-    model = router.resolve("reasoning", stage_name="report_outline")
+    model = router.resolve("reasoning", stage_name="report")
     report_task_id = f"report:{target_task_id}:{uuid.uuid4().hex[:8]}"
     section_rounds_cfg = report_cfg.get("max_section_revision_rounds")
     if section_rounds_cfg is None:
@@ -147,9 +148,7 @@ def generate_report(
         context_package = _load_latest_context_package(raw_conn, target_task_id)
 
         with LoggedLLMClient(model) as llm:
-            section_names = _generate_outline(
-                llm, model, raw_conn, report_task_id, summary, trace_logger
-            )
+            section_names = list(REQUIRED_REPORT_HEADINGS)
             sections = _draft_sections(
                 llm, model, raw_conn, resolver, report_task_id, target_task_id, section_names,
                 summary, max_section_retries, trace_logger,
@@ -288,46 +287,6 @@ def _load_latest_context_package(raw_conn, target_task_id: str):
         )
     return row
 
-
-def _generate_outline(
-    llm: LoggedLLMClient,
-    model,
-    raw_conn,
-    report_task_id: str,
-    summary: str,
-    trace_logger,
-) -> list[str]:
-    prompt = (
-        "Generate JSON outline for this task report.\n"
-        "Format: {\"sections\": [\"Abstract\", \"Problem Statement\", \"Methodology\", \"Results\", \"Appendix\"]}\n"
-        f"Summary:\n{summary}\n"
-    )
-    response_text = _complete_stage(
-        llm,
-        raw_conn,
-        report_task_id,
-        model.model,
-        "report_outline",
-        SYSTEM_PROMPTS["report_outline"],
-        prompt,
-        trace_logger,
-        sub_stage="report_outline",
-    )
-    data = _extract_json_object(response_text)
-    if "sections" not in data or not isinstance(data["sections"], list):
-        raise RuntimeError("report_outline response missing 'sections' list")
-    names: list[str] = []
-    for item in data["sections"]:
-        if not isinstance(item, str):
-            raise RuntimeError("report_outline sections must be strings")
-        names.append(item.strip())
-    if len(names) == 0:
-        raise RuntimeError("report_outline returned zero sections")
-    # Enforce required headings deterministically.
-    for required in ("Abstract", "Problem Statement", "Methodology", "Results", "Appendix"):
-        if required not in names:
-            names.append(required)
-    return names
 
 
 def _draft_sections(

@@ -1,12 +1,6 @@
 """System prompts for report-mode passes."""
 
 SYSTEM_PROMPTS: dict[str, str] = {
-    "report_outline": (
-        "You are generating a structured engineering report outline. "
-        "Output STRICT JSON with key 'sections' as an ordered array of section titles. "
-        "Include these exact top-level headings once each: "
-        "Abstract, Problem Statement, Methodology, Results, Appendix."
-    ),
     "section_draft": (
         "Draft only the requested report section. "
         "All factual claims must include canonical citations in form [@raw:<table>:<id>]. "
