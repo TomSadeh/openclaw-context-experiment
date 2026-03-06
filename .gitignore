@@ -13,3 +13,5 @@ __pycache__/
 knowledge_base/
 .pytest_temp*/
 .pytest_tmp/
+benchmarks/results/
+benchmarks/jane/

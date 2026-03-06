@@ -109,11 +109,10 @@ class TestLLMClient:
         assert payload["system"] == "Be helpful"
         assert payload["stream"] is False
         assert payload["options"]["temperature"] == 0.3
-        # num_predict is dynamic: context_window - input_estimate - margin
+        # num_predict is capped to max_tokens to prevent runaway generation
         # "test prompt" + "Be helpful" = 21 chars -> ~7 tokens at chars/3
-        # num_predict = 32768 - 7 - 256 = 32505
-        assert payload["options"]["num_predict"] > 1024  # not the fixed max_tokens
-        assert payload["options"]["num_predict"] < config.context_window
+        # remaining = 32768 - 7 - 256 = 32505, capped to max_tokens=1024
+        assert payload["options"]["num_predict"] == config.max_tokens
 
         assert result.text == "Hello world"
         assert result.thinking is None

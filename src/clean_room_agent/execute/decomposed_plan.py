@@ -22,6 +22,7 @@ from clean_room_agent.execute.dataclasses import (
     PartGrouping,
     PartPlan,
     PlanStep,
+    RoadmapPRD,
     SymbolTargetEnumeration,
 )
 from clean_room_agent.execute.parsers import (
@@ -44,6 +45,7 @@ logger = logging.getLogger(__name__)
 def decomposed_meta_plan(
     context: ContextPackage,
     task_description: str,
+    roadmap_prd: RoadmapPRD,
     llm: LoggedLLMClient,
     *,
     use_binary_grouping: bool = False,
@@ -57,12 +59,18 @@ def decomposed_meta_plan(
 
     Returns a MetaPlan structurally identical to what execute_plan("meta_plan") returns.
     """
-    enum_result = _run_change_point_enum(context, task_description, llm)
+    roadmap_text = json.dumps(roadmap_prd.to_dict(), indent=2)
+    planning_objective = (
+        f"{task_description}\n\n"
+        f"<roadmap_prd>\n{roadmap_text}\n</roadmap_prd>"
+    )
+
+    enum_result = _run_change_point_enum(context, planning_objective, llm)
     if use_binary_grouping:
-        grouping = _run_part_grouping_binary(task_description, enum_result, llm)
+        grouping = _run_part_grouping_binary(planning_objective, enum_result, llm)
     else:
-        grouping = _run_part_grouping(context, task_description, enum_result, llm)
-    dep_edges = _run_part_dependencies(grouping, task_description, llm)
+        grouping = _run_part_grouping(context, planning_objective, enum_result, llm)
+    dep_edges = _run_part_dependencies(grouping, planning_objective, llm)
     return _assemble_meta_plan(enum_result, grouping, dep_edges)
 
 

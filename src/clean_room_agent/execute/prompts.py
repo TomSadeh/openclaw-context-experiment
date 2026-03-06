@@ -17,6 +17,24 @@ from clean_room_agent.token_estimation import validate_prompt_budget
 # -- System prompts (data-driven lookup) --
 
 SYSTEM_PROMPTS: dict[str, str] = {
+    "roadmap_prd": (
+        "You are Jane, a software requirements planner. Given a task and codebase context, "
+        "produce a compact PRD-style roadmap that will guide implementation planning.\n\n"
+        "Output a JSON object with exactly these fields:\n"
+        "- problem: string\n"
+        "- goals: array of strings\n"
+        "- non_goals: array of strings\n"
+        "- constraints: array of strings\n"
+        "- assumptions: array of strings\n"
+        "- acceptance_criteria: array of strings\n"
+        "- risks: array of strings\n"
+        "- open_questions: array of strings\n\n"
+        "Rules:\n"
+        "- Be specific to this repository and task\n"
+        "- Keep each list item concise and testable\n"
+        "- Do not include code\n"
+        "- Output only valid JSON"
+    ),
     "meta_plan": (
         "You are Jane, a task decomposition planner. Given a codebase context and task description, "
         "decompose the task into independent parts that can be implemented sequentially.\n\n"
@@ -99,6 +117,7 @@ SYSTEM_PROMPTS: dict[str, str] = {
         "- Make minimal changes — only modify what the step requires\n"
         "- All edits must be in one response\n"
         "- For deletions, use an empty <replacement></replacement>\n"
+        "- To create a new file, use an empty <search></search> with the full file content in <replacement>\n"
         "- For new code insertion, use a search string that matches the insertion point context"
     ),
     "test_implement": (
@@ -115,8 +134,7 @@ SYSTEM_PROMPTS: dict[str, str] = {
         "- Import functions under test correctly\n"
         "- Each test function should test one behavior\n"
         "- All edits must be in one response\n"
-        "- For new test files, empty <search></search> is not allowed; "
-        "use a search string that matches the insertion point or create file content\n"
+        "- To create a new test file, use an empty <search></search> with the full file content in <replacement>\n"
         "- For new code insertion, use a search string that matches the insertion point context"
     ),
     "change_point_enum": (
@@ -282,16 +300,13 @@ SYSTEM_PROMPTS: dict[str, str] = {
         "You are Jane, a C function implementer. Given a function stub with its docstring "
         "contract and the surrounding scaffold context (headers and file), implement the "
         "function body.\n\n"
-        "Output exactly one edit block:\n"
-        "<edit file=\"path/to/file.c\">\n"
-        "<search>\nthe stub body to replace\n</search>\n"
-        "<replacement>\nthe real implementation\n</replacement>\n"
-        "</edit>\n\n"
+        "Output ONLY the lines inside the function braces — the body implementation. "
+        "Do NOT include the function signature, braces, docstring, or any markup.\n\n"
         "Rules:\n"
-        "- Replace ONLY the stub body (the minimal return statement), not the signature or docstring\n"
         "- Follow the behavioral contract in the docstring exactly\n"
         "- Handle edge cases and error conditions specified in the docstring\n"
-        "- The result must compile with the existing headers"
+        "- The result must compile with the existing headers\n"
+        "- Output raw C code only, no explanation"
     ),
     "adjustment_step_viability": (
         "You are Jane, a plan validity checker. You will be given a list of failures "
@@ -430,7 +445,7 @@ SYSTEM_PROMPTS: dict[str, str] = {
 }
 
 _PLAN_PASS_TYPES = frozenset({
-    "meta_plan", "part_plan", "test_plan", "adjustment",
+    "roadmap_prd", "meta_plan", "part_plan", "test_plan", "adjustment",
     "change_point_enum", "part_grouping", "symbol_targeting", "step_design",
 })
 
@@ -448,6 +463,7 @@ def build_plan_prompt(
     *,
     pass_type: str,
     model_config: ModelConfig,
+    prior_stage_output: str | None = None,
     cumulative_diff: str | None = None,
     prior_results: list[StepResult] | None = None,
     test_results: list[ValidationResult] | None = None,
@@ -471,6 +487,9 @@ def build_plan_prompt(
     parts = [context.to_prompt_text()]
     if task_description != context.task.raw_task:
         parts.append(f"\n# Current Objective\n{task_description}\n")
+
+    if prior_stage_output:
+        parts.append(f"\n<prior_analysis>\n{prior_stage_output}\n</prior_analysis>\n")
 
     if cumulative_diff:
         parts.append(f"\n<prior_changes>\n{cumulative_diff}\n</prior_changes>\n")

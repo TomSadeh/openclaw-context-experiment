@@ -114,6 +114,11 @@ class ModelRouter:
         if not self._base_url:
             raise RuntimeError("Missing 'base_url' in [models] config")
 
+        # Thinking mode: Optional, defaults to False.  When False, "think": false
+        # is sent in the Ollama payload to prevent models from wasting output
+        # budget on thinking tokens.
+        self._thinking = bool(models_config.get("thinking", False))
+
     def has_role(self, role: str) -> bool:
         """Check if a role is configured (has a model assigned)."""
         if role not in self._VALID_ROLES:
@@ -174,6 +179,7 @@ class ModelRouter:
                 base_url=self._base_url,
                 provider=self._provider,
                 temperature=self._temperature[role],
+                thinking=self._thinking,
                 max_tokens=mt,
                 context_window=cw,
                 model_version=model_version,
@@ -192,6 +198,7 @@ class ModelRouter:
             base_url=self._base_url,
             provider=self._provider,
             temperature=self._temperature[role],
+            thinking=self._thinking,
             max_tokens=self._max_tokens[role],
             context_window=self._context_window[role],
         )

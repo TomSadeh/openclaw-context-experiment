@@ -8,6 +8,7 @@ from clean_room_agent.execute.dataclasses import (
     MetaPlan,
     PartPlan,
     PlanAdjustment,
+    RoadmapPRD,
     StepResult,
     ValidationResult,
 )
@@ -34,10 +35,11 @@ def execute_plan(
     llm: LoggedLLMClient,
     *,
     pass_type: str,
+    prior_stage_output: str | None = None,
     cumulative_diff: str | None = None,
     prior_results: list[StepResult] | None = None,
     test_results: list[ValidationResult] | None = None,
-) -> MetaPlan | PartPlan | PlanAdjustment:
+) -> MetaPlan | PartPlan | PlanAdjustment | RoadmapPRD:
     """Execute a plan pass: build prompt, call LLM, parse and validate response.
 
     Hard error on budget overflow, parse failure, or validation failure.
@@ -49,6 +51,7 @@ def execute_plan(
         context, task_description,
         pass_type=pass_type,
         model_config=llm.config,
+        prior_stage_output=prior_stage_output,
         cumulative_diff=cumulative_diff,
         prior_results=prior_results,
         test_results=test_results,

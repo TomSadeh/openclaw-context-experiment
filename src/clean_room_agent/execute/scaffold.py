@@ -19,7 +19,7 @@ from clean_room_agent.execute.dataclasses import (
     ScaffoldResult,
     StepResult,
 )
-from clean_room_agent.execute.parsers import parse_implement_response
+from clean_room_agent.execute.dataclasses import PatchEdit
 from clean_room_agent.execute.prompts import (
     build_function_implement_prompt,
     build_scaffold_prompt,
@@ -31,13 +31,18 @@ logger = logging.getLogger(__name__)
 
 # Stub body patterns recognized by extract_function_stubs().
 # These match the minimal valid return statements produced by scaffold generation.
-_STUB_BODY_PATTERNS = re.compile(
-    r"^\s*\{\s*"
-    r"(?:/\*.*?\*/\s*)?"  # optional /* comment */
-    r"return\s+(?:0|NULL|false|-1|0\.0f?)\s*;"
-    r"\s*\}$",
-    re.DOTALL,
-)
+def _is_stub_body(body_node) -> bool:
+    """Check if a function body is a stub (single return statement, no real logic).
+
+    Uses the parsed AST — a stub has exactly one statement and it's a return.
+    """
+    statements = [
+        child for child in body_node.children
+        if child.type not in ("{", "}", "comment")
+    ]
+    if len(statements) != 1:
+        return False
+    return statements[0].type == "return_statement"
 
 
 def execute_scaffold(
@@ -163,9 +168,9 @@ def extract_function_stubs(
             if body_node is None:
                 continue
 
-            body_text = source_bytes[body_node.start_byte:body_node.end_byte].decode("utf-8", errors="replace")
-            if not _STUB_BODY_PATTERNS.match(body_text):
+            if not _is_stub_body(body_node):
                 continue
+            body_text = source_bytes[body_node.start_byte:body_node.end_byte].decode("utf-8", errors="replace")
 
             # Extract function name from declarator
             declarator = node.child_by_field_name("declarator")
@@ -236,6 +241,49 @@ def compile_single_file(
         return False, f"{file_path}: compilation timed out"
 
 
+def _extract_first_function_body(raw: str) -> str:
+    """Extract the body of the first function from model output.
+
+    If the output contains `{ ... }`, finds the matching closing brace via
+    depth counting and returns what's between them. If no braces are found,
+    returns the raw output as-is (model followed instructions and output
+    just body lines).
+    """
+    open_pos = raw.find("{")
+    if open_pos == -1:
+        return raw
+    depth = 0
+    for i in range(open_pos, len(raw)):
+        if raw[i] == "{":
+            depth += 1
+        elif raw[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return raw[open_pos + 1 : i]
+    # Unclosed brace — take everything after the first `{`
+    return raw[open_pos + 1 :]
+
+
+def _build_stub_search(stub: FunctionStub, scaffold_content: dict[str, str]) -> str:
+    """Build the deterministic search string for a function stub.
+
+    Uses tree-sitter to find the function by name in the current file content,
+    not line numbers — line numbers go stale as other stubs get replaced.
+    """
+    source = scaffold_content.get(stub.file_path, "")
+    parser = get_c_parser()
+    tree = parser.parse(source.encode("utf-8"))
+    source_bytes = source.encode("utf-8")
+
+    for node in iter_function_definitions(tree.root_node):
+        declarator = node.child_by_field_name("declarator")
+        name = extract_function_name(declarator, source_bytes)
+        if name == stub.name:
+            return source_bytes[node.start_byte:node.end_byte].decode("utf-8")
+
+    raise RuntimeError(f"Stub function {stub.name!r} not found in {stub.file_path}")
+
+
 def execute_function_implement(
     stub: FunctionStub,
     scaffold_content: dict[str, str],
@@ -246,8 +294,9 @@ def execute_function_implement(
 ) -> StepResult:
     """Implement one function body from its scaffold stub.
 
-    Context per call: header file(s) + source file containing the stub +
-    the stub's docstring. Much smaller context than full ContextPackage.
+    The model outputs ONLY the function body (raw C code). The search text
+    is deterministic — we generated the stub, so we know exactly what to
+    replace. No XML tags needed from the model.
 
     Args:
         kb_patterns: Optional KB pattern content for reference.
@@ -264,7 +313,17 @@ def execute_function_implement(
 
     response = llm.complete(user, system=system)
 
-    edits = parse_implement_response(response.text)
+    # Deterministic replacement: we wrote the stub, so we know the exact
+    # search text. The model's output is the function body — but small models
+    # often include the signature and braces despite instructions. Since it's C,
+    # we know the structure: find the first `{` and its matching `}` via depth
+    # counting, then extract the body between them.
+    search = _build_stub_search(stub, scaffold_content)
+    raw = response.text
+    body = _extract_first_function_body(raw)
+    replacement = f"{stub.signature} {{\n{body}\n}}"
+
+    edits = [PatchEdit(file_path=stub.file_path, search=search, replacement=replacement)]
     return StepResult(
         success=True,
         edits=edits,

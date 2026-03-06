@@ -33,6 +33,11 @@ class ModelConfig:
     #   num_predict = context_window - input_tokens - OUTPUT_MARGIN_TOKENS
     # so the model always gets the full remaining space.
     context_window: int = 32768
+    # Whether to enable thinking mode.  When False (default), the Ollama
+    # payload includes "think": false so models like Qwen3.5 don't waste
+    # output budget on <think> tokens.  When True, thinking tokens are
+    # generated and stripped via strip_thinking() for traceability logging.
+    thinking: bool = False
     # Phase 4: internal base model checkpoint version (e.g., "0.6b-4k-base-v1").
     # Distinguishes fine-tune iterations and architecture (AR vs diffusion)
     # beyond the provider's model tag. None means unversioned (pre-Phase 4).
@@ -131,15 +136,17 @@ class LLMClient:
                 f"Batch or pre-filter the input."
             )
 
-        # Dynamic output budget: give the model everything that's left
+        # Dynamic output budget: capped to max_tokens to prevent runaway generation
         # T69: Clamp to positive to prevent Ollama rejection on estimation error
-        num_predict = max(1, self.config.context_window - input_tokens - OUTPUT_MARGIN_TOKENS)
+        remaining = self.config.context_window - input_tokens - OUTPUT_MARGIN_TOKENS
+        num_predict = max(1, min(remaining, self.config.max_tokens))
 
         url = f"{self.config.base_url}/api/generate"
         payload = {
             "model": self.config.model,
             "prompt": prompt,
             "stream": False,
+            "think": self.config.thinking,
             "options": {
                 "temperature": self.config.temperature,
                 "num_predict": num_predict,

@@ -14,6 +14,7 @@ from clean_room_agent.execute.dataclasses import (
     PartGrouping,
     PartPlan,
     PlanStep,
+    RoadmapPRD,
     SymbolTarget,
     SymbolTargetEnumeration,
 )
@@ -90,6 +91,19 @@ def _make_mock_llm(model_config, responses):
         )
     llm.complete.side_effect = complete_side_effect
     return llm
+
+
+def _make_roadmap() -> RoadmapPRD:
+    return RoadmapPRD(
+        problem="Add validation",
+        goals=["Implement validation workflow"],
+        non_goals=[],
+        constraints=[],
+        assumptions=[],
+        acceptance_criteria=["Invalid input is rejected"],
+        risks=[],
+        open_questions=[],
+    )
 
 
 # -- Change point enumeration tests --
@@ -410,7 +424,7 @@ class TestDecomposedMetaPlan:
         responses = [enum_json, grouping_json, "yes", "no"]
         llm = _make_mock_llm(model_config, responses)
 
-        result = decomposed_meta_plan(context_package, "Add validation", llm)
+        result = decomposed_meta_plan(context_package, "Add validation", _make_roadmap(), llm)
 
         assert isinstance(result, MetaPlan)
         assert result.task_summary == "Add validation"
@@ -720,7 +734,7 @@ class TestDecomposedMetaPlanBinaryGrouping:
         llm = _make_mock_llm(model_config, responses)
 
         result = decomposed_meta_plan(
-            context_package, "Add validation", llm,
+            context_package, "Add validation", _make_roadmap(), llm,
             use_binary_grouping=True,
         )
 

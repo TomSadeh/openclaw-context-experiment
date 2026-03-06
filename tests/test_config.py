@@ -86,8 +86,8 @@ class TestCreateDefaultConfig:
         assert config is not None
         models = require_models_config(config)
         assert models["provider"] == "ollama"
-        assert models["coding"] == "qwen3:1.7b"
-        assert models["reasoning"] == "qwen3:4b-instruct-2507"
+        assert models["coding"] == "qwen3.5:2b"
+        assert models["reasoning"] == "qwen3.5:2b"
         assert models["base_url"] == "http://localhost:11434"
 
     def test_default_config_has_budget_section(self, tmp_path):

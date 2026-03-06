@@ -278,7 +278,10 @@ def test_run_with_plan_uses_single_pass(monkeypatch, tmp_path):
     _write_min_config(tmp_path)
     wd_path = _ensure_working_doc(tmp_path, "TASK-PLAN")
     plan_file = tmp_path / "plan.json"
-    plan_file.write_text('{"task_summary":"x","affected_files":[{"path":"a.py"}],"execution_order":["p1"],"rationale":"r"}')
+    plan_file.write_text(
+        '{"task_summary":"x","roadmap":{"problem":"x","goals":["g"]},'
+        '"affected_files":[{"path":"a.py"}],"execution_order":["p1"],"rationale":"r"}'
+    )
 
     monkeypatch.setattr(
         "clean_room_agent.commands.run.run_single_pass",

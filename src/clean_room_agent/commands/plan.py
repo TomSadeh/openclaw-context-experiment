@@ -36,7 +36,7 @@ def run_plan(
 
     from clean_room_agent.db.connection import get_connection
     from clean_room_agent.db.raw_queries import insert_retrieval_llm_call
-    from clean_room_agent.execute.dataclasses import PlanArtifact
+    from clean_room_agent.execute.dataclasses import PlanArtifact, RoadmapPRD
     from clean_room_agent.execute.decomposed_plan import decomposed_meta_plan
     from clean_room_agent.execute.plan import execute_plan
     from clean_room_agent.llm.client import LoggedLLMClient
@@ -76,15 +76,27 @@ def run_plan(
         decomposed = use_decomposed_planning(config)
         with LoggedLLMClient(reasoning_config) as llm:
             try:
+                roadmap = execute_plan(
+                    package, task, llm,
+                    pass_type="roadmap_prd",
+                )
+                if not isinstance(roadmap, RoadmapPRD):
+                    raise TypeError(
+                        "roadmap_prd pass must return RoadmapPRD, "
+                        f"got {type(roadmap).__name__}"
+                    )
+
                 if decomposed:
                     meta_plan = decomposed_meta_plan(
-                        package, task, llm,
+                        package, task, roadmap, llm,
                         use_binary_grouping=use_decomposed_part_grouping(config),
                     )
                 else:
+                    roadmap_json = json.dumps(roadmap.to_dict(), indent=2)
                     meta_plan = execute_plan(
                         package, task, llm,
                         pass_type="meta_plan",
+                        prior_stage_output=roadmap_json,
                     )
             finally:
                 raw_conn = get_connection("raw", repo_path=repo)
@@ -112,7 +124,7 @@ def run_plan(
         finalize_trace(trace_logger)
 
     # Convert to user-facing PlanArtifact
-    artifact = PlanArtifact.from_meta_plan(meta_plan)
+    artifact = PlanArtifact.from_meta_plan(meta_plan, roadmap)
     plan_json = json.dumps(artifact.to_dict(), indent=2)
 
     if output:

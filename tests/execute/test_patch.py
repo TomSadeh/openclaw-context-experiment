@@ -75,6 +75,14 @@ class TestValidateEdits:
         errors = validate_edits(edits, repo_with_files)
         assert errors == []
 
+    def test_create_then_edit_same_batch(self, repo_with_files):
+        edits = [
+            PatchEdit(file_path="new_file.py", search="", replacement="x = 1\n"),
+            PatchEdit(file_path="new_file.py", search="x = 1", replacement="x = 2"),
+        ]
+        errors = validate_edits(edits, repo_with_files)
+        assert errors == []
+
 
 class TestApplyEdits:
     def test_single_edit(self, repo_with_files):
@@ -139,6 +147,55 @@ class TestApplyEdits:
         assert "x = 2" in content
         assert "x = 1" not in content
 
+    def test_create_new_file(self, repo_with_files):
+        edits = [PatchEdit(file_path="new_module.py", search="", replacement="value = 1\n")]
+        result = apply_edits(edits, repo_with_files)
+        assert result.success is True
+        assert result.files_modified == []
+        assert result.files_created == ["new_module.py"]
+        assert (repo_with_files / "new_module.py").read_text(encoding="utf-8") == "value = 1\n"
+
+    def test_create_file_already_exists(self, repo_with_files):
+        edits = [PatchEdit(file_path="a.py", search="", replacement="replacement\n")]
+        result = apply_edits(edits, repo_with_files)
+        assert result.success is False
+        assert "cannot create a.py" in result.error_info
+
+    def test_create_file_in_new_directory(self, repo_with_files):
+        edits = [PatchEdit(file_path="new_dir/new_file.py", search="", replacement="y = 1\n")]
+        result = apply_edits(edits, repo_with_files)
+        assert result.success is True
+        assert "new_dir/new_file.py" in result.files_created
+        assert (repo_with_files / "new_dir").is_dir()
+        assert (repo_with_files / "new_dir" / "new_file.py").read_text(encoding="utf-8") == "y = 1\n"
+
+    def test_mixed_create_and_edit(self, repo_with_files):
+        edits = [
+            PatchEdit(file_path="new_module.py", search="", replacement="value = 1\n"),
+            PatchEdit(file_path="a.py", search="    pass", replacement="    return 42"),
+        ]
+        result = apply_edits(edits, repo_with_files)
+        assert result.success is True
+        assert set(result.files_modified) == {"a.py"}
+        assert set(result.files_created) == {"new_module.py"}
+        assert (repo_with_files / "new_module.py").read_text(encoding="utf-8") == "value = 1\n"
+        assert "return 42" in (repo_with_files / "a.py").read_text(encoding="utf-8")
+
+    def test_create_empty_file(self, repo_with_files):
+        edits = [PatchEdit(file_path="empty.txt", search="", replacement="")]
+        result = apply_edits(edits, repo_with_files)
+        assert result.success is True
+        assert (repo_with_files / "empty.txt").read_text(encoding="utf-8") == ""
+
+    def test_create_then_edit_same_batch(self, repo_with_files):
+        edits = [
+            PatchEdit(file_path="new_file.py", search="", replacement="x = 1\n"),
+            PatchEdit(file_path="new_file.py", search="x = 1", replacement="x = 2"),
+        ]
+        result = apply_edits(edits, repo_with_files)
+        assert result.success is True
+        assert (repo_with_files / "new_file.py").read_text(encoding="utf-8") == "x = 2\n"
+
 
 class TestRollbackEdits:
     def test_rollback(self, repo_with_files):
@@ -162,6 +219,18 @@ class TestRollbackEdits:
         rollback_edits(result, repo_with_files)
         assert (repo_with_files / "a.py").read_text() == orig_a
         assert (repo_with_files / "b.py").read_text() == orig_b
+
+    def test_rollback_created_file_and_dirs(self, repo_with_files):
+        edits = [PatchEdit(file_path="x/y/new_file.py", search="", replacement="a = 1\n")]
+        result = apply_edits(edits, repo_with_files)
+        assert result.success is True
+        assert (repo_with_files / "x" / "y" / "new_file.py").exists()
+
+        rollback_edits(result, repo_with_files)
+
+        assert not (repo_with_files / "x" / "y" / "new_file.py").exists()
+        assert not (repo_with_files / "x" / "y").exists()
+        assert not (repo_with_files / "x").exists()
 
 
 class TestPathTraversal:

@@ -58,6 +58,7 @@ class TestBoundsChecks:
                 "coding": "m", "reasoning": "m",
                 "base_url": "http://localhost:11434",
                 "context_window": 32768,
+                "max_tokens": 4096,
                 "overrides": {},
                 "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
             },
@@ -86,6 +87,7 @@ class TestBoundsChecks:
                 "coding": "m", "reasoning": "m",
                 "base_url": "http://localhost:11434",
                 "context_window": 32768,
+                "max_tokens": 4096,
                 "overrides": {},
                 "temperature": {"coding": 0.0, "reasoning": 0.0, "classifier": 0.0},
             },
@@ -186,11 +188,12 @@ class TestSinglePassDBRecords:
     def test_has_session_db(self):
         """Verify the function creates and archives a session DB (via helpers)."""
         import inspect
-        from clean_room_agent.orchestrator import runner
+        from clean_room_agent.orchestrator import lifecycle
 
-        init_src = inspect.getsource(runner._init_orchestrator)
+        # Session DB creation is delegated to lifecycle module.
+        init_src = inspect.getsource(lifecycle._init_orchestrator)
         assert 'get_connection("session"' in init_src
-        cleanup_src = inspect.getsource(runner._cleanup_orchestrator)
+        cleanup_src = inspect.getsource(lifecycle._cleanup_orchestrator)
         assert "session_conn.close()" in cleanup_src
 
 
@@ -326,11 +329,11 @@ class TestFetchoneNullChecks:
     def test_null_checks_present(self):
         """Verify task_run fetchone null check exists (T80: consolidated in _get_task_run_id)."""
         import inspect
-        from clean_room_agent.orchestrator import runner
+        from clean_room_agent.orchestrator import common, runner
 
-        # T80 extracted null check into _get_task_run_id helper.
+        # T80 extracted null check into common.get_task_run_id helper.
         # Verify the helper exists and contains the null check.
-        helper_source = inspect.getsource(runner._get_task_run_id)
+        helper_source = inspect.getsource(common.get_task_run_id)
         assert "is None" in helper_source
         assert "RuntimeError" in helper_source
 

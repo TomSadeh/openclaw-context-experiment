@@ -17,6 +17,7 @@ from clean_room_agent.execute.dataclasses import (
     PlanArtifact,
     PlanStep,
     PassResult,
+    RoadmapPRD,
     StepResult,
     SymbolTarget,
     SymbolTargetEnumeration,
@@ -185,6 +186,7 @@ class TestPlanArtifact:
     def test_basic(self):
         pa = PlanArtifact(
             task_summary="Add feature",
+            roadmap={"problem": "p", "goals": ["g"]},
             affected_files=[{"path": "a.py", "role": "modified", "changes": "Add function"}],
             execution_order=["p1"],
             rationale="Because",
@@ -193,15 +195,24 @@ class TestPlanArtifact:
 
     def test_empty_summary_raises(self):
         with pytest.raises(ValueError, match="task_summary must be non-empty"):
-            PlanArtifact(task_summary="", affected_files=[], execution_order=[], rationale="r")
+            PlanArtifact(
+                task_summary="",
+                roadmap={"problem": "p", "goals": ["g"]},
+                affected_files=[],
+                execution_order=[],
+                rationale="r",
+            )
 
     def test_round_trip(self):
         pa = PlanArtifact(
-            task_summary="t", affected_files=[{"path": "a.py"}],
+            task_summary="t",
+            roadmap={"problem": "p", "goals": ["g"]},
+            affected_files=[{"path": "a.py"}],
             execution_order=["p1"], rationale="r",
         )
         restored = PlanArtifact.from_dict(pa.to_dict())
         assert restored.task_summary == pa.task_summary
+        assert restored.roadmap == pa.roadmap
         assert restored.affected_files == pa.affected_files
 
     def test_from_meta_plan(self):
@@ -213,12 +224,43 @@ class TestPlanArtifact:
             ],
             rationale="Because",
         )
-        artifact = PlanArtifact.from_meta_plan(plan)
+        roadmap = RoadmapPRD(
+            problem="Add validation",
+            goals=["Implement validation flow"],
+            non_goals=[],
+            constraints=[],
+            assumptions=[],
+            acceptance_criteria=["Validation rejects invalid input"],
+            risks=[],
+            open_questions=[],
+        )
+        artifact = PlanArtifact.from_meta_plan(plan, roadmap)
         assert artifact.task_summary == "Add validation"
         assert artifact.execution_order == ["p1", "p2"]
+        assert artifact.roadmap["problem"] == "Add validation"
         # b.py should appear only once (deduped)
         paths = [f["path"] for f in artifact.affected_files]
         assert paths == ["a.py", "b.py", "c.py"]
+
+
+class TestRoadmapPRD:
+    def test_basic(self):
+        roadmap = RoadmapPRD(
+            problem="Implement feature",
+            goals=["Add API endpoint"],
+            non_goals=["UI redesign"],
+            constraints=["No schema migrations"],
+            assumptions=["Auth already exists"],
+            acceptance_criteria=["Endpoint returns 200"],
+            risks=["Rate-limit regressions"],
+            open_questions=["Pagination shape"],
+        )
+        assert roadmap.problem == "Implement feature"
+        assert roadmap.goals == ["Add API endpoint"]
+
+    def test_missing_required_raises(self):
+        with pytest.raises(ValueError, match="missing required key"):
+            RoadmapPRD.from_dict({"problem": "x"})
 
 
 class TestPatchEdit:
@@ -230,9 +272,9 @@ class TestPatchEdit:
         with pytest.raises(ValueError, match="file_path must be non-empty"):
             PatchEdit(file_path="", search="old", replacement="new")
 
-    def test_empty_search_raises(self):
-        with pytest.raises(ValueError, match="search must be non-empty"):
-            PatchEdit(file_path="a.py", search="", replacement="new")
+    def test_empty_search_allowed(self):
+        edit = PatchEdit(file_path="a.py", search="", replacement="new")
+        assert edit.search == ""
 
     def test_empty_replacement_allowed(self):
         edit = PatchEdit(file_path="a.py", search="old", replacement="")

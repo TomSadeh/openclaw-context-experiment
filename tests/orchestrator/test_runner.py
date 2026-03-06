@@ -15,6 +15,7 @@ from clean_room_agent.execute.dataclasses import (
     PlanAdjustment,
     PlanArtifact,
     PlanStep,
+    RoadmapPRD,
     StepResult,
     ValidationResult,
     WorkingDocResult,
@@ -48,6 +49,19 @@ def _make_meta_plan():
         task_summary="Test task",
         parts=[MetaPlanPart(id="p1", description="Part 1", affected_files=["a.py"])],
         rationale="Simple task",
+    )
+
+
+def _make_roadmap():
+    return RoadmapPRD(
+        problem="Test task",
+        goals=["Implement requested change"],
+        non_goals=[],
+        constraints=[],
+        assumptions=[],
+        acceptance_criteria=["All tests pass"],
+        risks=[],
+        open_questions=[],
     )
 
 
@@ -153,6 +167,7 @@ class TestRunOrchestrator:
 
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -209,6 +224,7 @@ class TestRunOrchestrator:
 
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             RuntimeError("adjustment blew up"),
@@ -258,6 +274,7 @@ class TestRunOrchestrator:
 
         # execute_plan: meta_plan, part_plan, adjustment, test_plan
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -310,6 +327,7 @@ class TestRunOrchestrator:
         mock_pipeline.return_value = _make_context()
         # No test_plan because code step fails → testing phase skipped
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -351,6 +369,7 @@ class TestRunOrchestrator:
 
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -424,6 +443,7 @@ class TestRunOrchestrator:
         adj_no_revision = _make_adjustment()
 
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             two_step_plan,
             adj_with_revision,
@@ -477,6 +497,7 @@ class TestRunOrchestrator:
 
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -517,6 +538,7 @@ class TestRunOrchestrator:
 
         test_plan = _make_test_plan()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -540,8 +562,8 @@ class TestRunOrchestrator:
         assert mock_exec_test_impl.call_count == 1
         # Validation called once (at end, not per-step)
         assert mock_validate.call_count == 1
-        # execute_plan called 4 times: meta, part, adjust, test_plan
-        assert mock_exec_plan.call_count == 4
+        # execute_plan called 5 times: roadmap, meta, part, adjust, test_plan
+        assert mock_exec_plan.call_count == 5
 
     @patch("clean_room_agent.orchestrator.runner.execute_test_implement")
     @patch("clean_room_agent.orchestrator.runner.run_validation")
@@ -566,6 +588,7 @@ class TestRunOrchestrator:
 
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -616,6 +639,7 @@ class TestRunSinglePass:
         # Write plan file
         plan = PlanArtifact(
             task_summary="Fix bug",
+            roadmap={"problem": "Fix bug", "goals": ["Fix bug"]},
             affected_files=[{"path": "a.py", "role": "modified", "changes": "fix"}],
             execution_order=["p1"],
             rationale="test",
@@ -648,6 +672,7 @@ class TestRunSinglePass:
 
         plan = PlanArtifact(
             task_summary="Fix bug",
+            roadmap={"problem": "Fix bug", "goals": ["Fix bug"]},
             affected_files=[{"path": "a.py"}],
             execution_order=["p1"],
             rationale="test",
@@ -683,6 +708,7 @@ class TestRunSinglePass:
 
         plan = PlanArtifact(
             task_summary="Fix bug",
+            roadmap={"problem": "Fix bug", "goals": ["Fix bug"]},
             affected_files=[{"path": "a.py"}],
             execution_order=["p1"],
             rationale="test",
@@ -720,6 +746,7 @@ class TestRunSinglePass:
 
         plan = PlanArtifact(
             task_summary="Fix bug",
+            roadmap={"problem": "Fix bug", "goals": ["Fix bug"]},
             affected_files=[{"path": "a.py"}],
             execution_order=["p1"],
             rationale="test",
@@ -772,6 +799,7 @@ class TestRunSinglePass:
 
         plan = PlanArtifact(
             task_summary="Fix bug",
+            roadmap={"problem": "Fix bug", "goals": ["Fix bug"]},
             affected_files=[{"path": "a.py"}],
             execution_order=["p1"],
             rationale="test",
@@ -814,6 +842,7 @@ class TestRunSinglePass:
 
         plan = PlanArtifact(
             task_summary="Fix bug",
+            roadmap={"problem": "Fix bug", "goals": ["Fix bug"]},
             affected_files=[{"path": "a.py"}],
             execution_order=["p1"],
             rationale="test",
@@ -1044,6 +1073,7 @@ class TestOrchestratorMissingMaxRetries:
 
         plan = PlanArtifact(
             task_summary="Fix bug",
+            roadmap={"problem": "Fix bug", "goals": ["Fix bug"]},
             affected_files=[{"path": "a.py"}],
             execution_order=["p1"],
             rationale="test",
@@ -1428,6 +1458,7 @@ class TestDocumentationPass:
 
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -1480,6 +1511,7 @@ class TestDocumentationPass:
 
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -1525,6 +1557,7 @@ class TestDocumentationPass:
         mock_pipeline.return_value = _make_context()
         # No test_plan because code step fails
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -1564,6 +1597,7 @@ class TestDocumentationPass:
 
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -1621,6 +1655,7 @@ class TestDocumentationPass:
 
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -1675,6 +1710,7 @@ class TestPatchValidationFailure:
 
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -1718,6 +1754,7 @@ class TestPatchValidationFailure:
 
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -2029,6 +2066,7 @@ class TestWorkingDocAndReportIntegration:
         )
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -2075,6 +2113,7 @@ class TestWorkingDocAndReportIntegration:
         )
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -2115,6 +2154,7 @@ class TestWorkingDocAndReportIntegration:
         )
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -2155,6 +2195,7 @@ class TestWorkingDocAndReportIntegration:
         )
         mock_pipeline.return_value = _make_context()
         mock_exec_plan.side_effect = [
+            _make_roadmap(),
             _make_meta_plan(),
             _make_part_plan(),
             _make_adjustment(),
@@ -2176,3 +2217,5 @@ class TestWorkingDocAndReportIntegration:
         event_types = [call.kwargs.get("event_type") for call in mock_audit.call_args_list]
         assert "generation_started" in event_types
         assert "generation_failed" in event_types
+
+

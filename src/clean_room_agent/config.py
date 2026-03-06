@@ -65,9 +65,9 @@ def create_default_config(repo_path: Path) -> Path:
     config_path.write_text(
         '[models]\n'
         'provider = "ollama"\n'
-        '# classifier = "qwen3:0.6b"  # Optional: tier-0 binary classifier (enables binary judgment)\n'
-        'coding = "qwen3:1.7b"\n'
-        'reasoning = "qwen3:4b-instruct-2507"\n'
+        'classifier = "qwen3.5:0.8b"\n'
+        'coding = "qwen3.5:2b"\n'
+        'reasoning = "qwen3.5:2b"\n'
         'base_url = "http://localhost:11434"\n'
         'context_window = 32768\n'
         'max_tokens = 4096\n'

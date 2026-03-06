@@ -67,7 +67,7 @@ DISCARDED_OMISSIONS_ALLOWLIST: list[tuple[str, int, str]] = [
     # -- routing.py: binary routing; omitted stages are simply not selected --
     ("retrieval/routing.py", 49, "Binary routing: omitted stages are simply not selected"),
     # -- decomposed_scaffold.py: KB pattern selection; omissions reduce pattern count --
-    ("execute/decomposed_scaffold.py", 407, "KB pattern selection: omissions reduce available patterns"),
+    ("execute/decomposed_scaffold.py", 420, "KB pattern selection: omissions reduce available patterns"),
 ]
 
 # T-B: if not <name>: return without logger call in functions using run_binary_judgment.
@@ -85,8 +85,7 @@ CURATED_UPDATE_ALLOWLIST: list[tuple[str, int, str]] = [
     # -- queries.py: upsert functions; re-index overwrites are idempotent --
     ("db/queries.py", 13, "upsert_repo: re-index overwrites; raw DB has enrichment audit trail"),
     ("db/queries.py", 39, "upsert_file: re-index overwrites; file identity preserved by path"),
-    ("db/queries.py", 146, "upsert_commit: idempotent commit metadata; immutable by nature"),
-    ("db/queries.py", 239, "upsert_ref_source: KB re-index overwrites; content is deterministic"),
+    ("db/queries.py", 160, "upsert_ref_source: KB re-index overwrites; content is deterministic"),
 ]
 
 # T-E: .get(key, False) on verdict/classification maps — silent default-deny.
@@ -95,12 +94,8 @@ CURATED_UPDATE_ALLOWLIST: list[tuple[str, int, str]] = [
 # can't-happen case — use direct key access instead.  For non-verdict maps,
 # .get(key, False) silently hides missing data.
 VERDICT_GET_FALSE_ALLOWLIST: list[tuple[str, int, str]] = [
-    # -- orchestrator/runner.py: boolean config flags, not verdict maps --
-    ("orchestrator/runner.py", 85, "config flag: decomposed_planning is Supplementary, defaults to False"),
-    ("orchestrator/runner.py", 93, "config flag: decomposed_part_grouping is Supplementary, defaults to False"),
-    ("orchestrator/runner.py", 101, "config flag: decomposed_scaffold is Supplementary, defaults to False"),
-    ("orchestrator/runner.py", 109, "config flag: decomposed_adjustment is Supplementary, defaults to False"),
-    ("orchestrator/runner.py", 117, "config flag: decomposed_error_classification is Supplementary, defaults to False"),
+    # -- llm/router.py: thinking mode is Supplementary, defaults to False --
+    ("llm/router.py", 120, "config flag: thinking is Supplementary, defaults to False"),
 ]
 
 # T-F: %.Ns format specifier in string constants — silent truncation of audit data.

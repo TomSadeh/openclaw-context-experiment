@@ -9,6 +9,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import httpx
+
 from clean_room_agent.config import require_config_section, require_models_config
 from clean_room_agent.db.connection import _db_path, get_connection
 if TYPE_CHECKING:
@@ -36,6 +38,7 @@ from clean_room_agent.execute.dataclasses import (
     PatchResult,
     PlanArtifact,
     PlanStep,
+    RoadmapPRD,
     StepResult,
 )
 from clean_room_agent.execute.working_doc import assemble_working_doc, capture_note
@@ -312,6 +315,11 @@ def run_orchestrator(
     total_parts = 0
     working_doc_path: str | None = None
     report_id: int | None = None
+    # Track the active LLM client so unflushed calls are persisted on failure.
+    # Updated each time a new LoggedLLMClient is created; flushed in the outer
+    # except block to close the traceability gap for failed passes.
+    _active_llm: LoggedLLMClient | None = None
+    _active_llm_task_id: str | None = None
 
     def _record_note(
         *,
@@ -348,29 +356,46 @@ def run_orchestrator(
         )
 
         with LoggedLLMClient(reasoning_config) as llm:
-            if _use_decomposed_planning(config):
-                _record_note(
-                    category="decision",
-                    module="planner",
-                    title="Planning mode selected",
-                    content="Using decomposed planning for meta-plan and part-plan passes.",
-                )
-                meta_plan = decomposed_meta_plan(
+            _active_llm = llm
+            _active_llm_task_id = sub_task_id
+            try:
+                roadmap = execute_plan(
                     context, task, llm,
-                    use_binary_grouping=_use_decomposed_part_grouping(config),
+                    pass_type="roadmap_prd",
                 )
-            else:
-                _record_note(
-                    category="decision",
-                    module="planner",
-                    title="Planning mode selected",
-                    content="Using monolithic planning for meta-plan and part-plan passes.",
-                )
-                meta_plan = execute_plan(
-                    context, task, llm,
-                    pass_type="meta_plan",
-                )
-            _flush_llm_calls(llm, raw_conn, sub_task_id, "execute_plan", "execute_plan", trace_logger)
+                if not isinstance(roadmap, RoadmapPRD):
+                    raise TypeError(
+                        "roadmap_prd pass must return RoadmapPRD, "
+                        f"got {type(roadmap).__name__}"
+                    )
+                roadmap_json = json.dumps(roadmap.to_dict(), indent=2)
+                set_state(session_conn, "roadmap_prd", roadmap.to_dict())
+
+                if _use_decomposed_planning(config):
+                    _record_note(
+                        category="decision",
+                        module="planner",
+                        title="Planning mode selected",
+                        content="Using decomposed planning for meta-plan and part-plan passes.",
+                    )
+                    meta_plan = decomposed_meta_plan(
+                        context, task, roadmap, llm,
+                        use_binary_grouping=_use_decomposed_part_grouping(config),
+                    )
+                else:
+                    _record_note(
+                        category="decision",
+                        module="planner",
+                        title="Planning mode selected",
+                        content="Using monolithic planning for meta-plan and part-plan passes.",
+                    )
+                    meta_plan = execute_plan(
+                        context, task, llm,
+                        pass_type="meta_plan",
+                        prior_stage_output=roadmap_json,
+                    )
+            finally:
+                _flush_llm_calls(llm, raw_conn, sub_task_id, "execute_plan", "execute_plan", trace_logger)
 
         meta_task_run_id = _get_task_run_id(raw_conn, sub_task_id)
 
@@ -427,18 +452,22 @@ def run_orchestrator(
                 )
 
                 with LoggedLLMClient(reasoning_config) as llm:
-                    if _use_decomposed_planning(config):
-                        part_plan = decomposed_part_plan(
-                            part_context, part.description, part.id, llm,
-                            cumulative_diff=cumulative_diff or None,
-                        )
-                    else:
-                        part_plan = execute_plan(
-                            part_context, part.description, llm,
-                            pass_type="part_plan",
-                            cumulative_diff=cumulative_diff or None,
-                        )
-                    _flush_llm_calls(llm, raw_conn, sub_task_id, "execute_plan", "execute_plan", trace_logger)
+                    _active_llm = llm
+                    _active_llm_task_id = sub_task_id
+                    try:
+                        if _use_decomposed_planning(config):
+                            part_plan = decomposed_part_plan(
+                                part_context, part.description, part.id, llm,
+                                cumulative_diff=cumulative_diff or None,
+                            )
+                        else:
+                            part_plan = execute_plan(
+                                part_context, part.description, llm,
+                                pass_type="part_plan",
+                                cumulative_diff=cumulative_diff or None,
+                            )
+                    finally:
+                        _flush_llm_calls(llm, raw_conn, sub_task_id, "execute_plan", "execute_plan", trace_logger)
 
                 part_task_run_id = _get_task_run_id(raw_conn, sub_task_id)
 
@@ -463,7 +492,7 @@ def run_orchestrator(
                     related_files=part.affected_files,
                 )
 
-            except (ValueError, RuntimeError, OSError) as e:
+            except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
                 logger.error("Part plan failed for %s: %s", part.id, e)
                 _record_note(
                     category="failure",
@@ -514,21 +543,25 @@ def run_orchestrator(
                 use_decomposed = _use_decomposed_scaffold(config)
 
                 with LoggedLLMClient(reasoning_config) as scaffold_llm:
-                    if use_decomposed:
-                        scaffold_result = decomposed_scaffold(
-                            scaffold_context, part_plan, scaffold_llm,
-                            repo_path=repo_path,
-                            cumulative_diff=cumulative_diff or None,
+                    _active_llm = scaffold_llm
+                    _active_llm_task_id = sub_task_id
+                    try:
+                        if use_decomposed:
+                            scaffold_result = decomposed_scaffold(
+                                scaffold_context, part_plan, scaffold_llm,
+                                repo_path=repo_path,
+                                cumulative_diff=cumulative_diff or None,
+                            )
+                        else:
+                            scaffold_result = execute_scaffold(
+                                scaffold_context, part_plan, scaffold_llm,
+                                cumulative_diff=cumulative_diff or None,
+                            )
+                    finally:
+                        _flush_llm_calls(
+                            scaffold_llm, raw_conn, sub_task_id,
+                            "execute_scaffold", "execute_scaffold", trace_logger,
                         )
-                    else:
-                        scaffold_result = execute_scaffold(
-                            scaffold_context, part_plan, scaffold_llm,
-                            cumulative_diff=cumulative_diff or None,
-                        )
-                    _flush_llm_calls(
-                        scaffold_llm, raw_conn, sub_task_id,
-                        "execute_scaffold", "execute_scaffold", trace_logger,
-                    )
 
                 if use_decomposed:
                     # Decomposed scaffold writes files directly — no apply_edits.
@@ -636,14 +669,18 @@ def run_orchestrator(
                     kb_patterns: list[str] | None = None
                     if use_kb:
                         with LoggedLLMClient(coding_config) as kb_llm:
-                            kb_patterns = select_kb_patterns_for_function(
-                                stub, scaffold_context, kb_llm,
-                            )
-                            _flush_llm_calls(
-                                kb_llm, raw_conn, sub_task_id,
-                                "select_kb_patterns", "select_kb_patterns",
-                                trace_logger,
-                            )
+                            _active_llm = kb_llm
+                            _active_llm_task_id = sub_task_id
+                            try:
+                                kb_patterns = select_kb_patterns_for_function(
+                                    stub, scaffold_context, kb_llm,
+                                )
+                            finally:
+                                _flush_llm_calls(
+                                    kb_llm, raw_conn, sub_task_id,
+                                    "select_kb_patterns", "select_kb_patterns",
+                                    trace_logger,
+                                )
 
                     # Compile-and-retry loop
                     compiler_error: str | None = None
@@ -662,16 +699,20 @@ def run_orchestrator(
                                 }
 
                             with LoggedLLMClient(coding_config) as func_llm:
-                                func_result = execute_function_implement(
-                                    stub, scaffold_content, func_llm,
-                                    kb_patterns=kb_patterns if attempt == 0 else None,
-                                    compiler_error=compiler_error,
-                                )
-                                _flush_llm_calls(
-                                    func_llm, raw_conn, attempt_task_id,
-                                    "execute_function_implement", "execute_function_implement",
-                                    trace_logger,
-                                )
+                                _active_llm = func_llm
+                                _active_llm_task_id = attempt_task_id
+                                try:
+                                    func_result = execute_function_implement(
+                                        stub, scaffold_content, func_llm,
+                                        kb_patterns=kb_patterns if attempt == 0 else None,
+                                        compiler_error=compiler_error,
+                                    )
+                                finally:
+                                    _flush_llm_calls(
+                                        func_llm, raw_conn, attempt_task_id,
+                                        "execute_function_implement", "execute_function_implement",
+                                        trace_logger,
+                                    )
 
                             # Apply edits (raises on failure)
                             patch_result = apply_edits(func_result.edits, repo_path)
@@ -702,15 +743,19 @@ def run_orchestrator(
                                     # Classify error and attempt deterministic recovery
                                     if use_error_classification:
                                         with LoggedLLMClient(coding_config) as cls_llm:
-                                            classification = classify_compiler_error(
-                                                comp_error, stub.file_path,
-                                                scaffold_content, stub, cls_llm,
-                                            )
-                                            _flush_llm_calls(
-                                                cls_llm, raw_conn, attempt_task_id,
-                                                "classify_compiler_error", "classify_compiler_error",
-                                                trace_logger,
-                                            )
+                                            _active_llm = cls_llm
+                                            _active_llm_task_id = attempt_task_id
+                                            try:
+                                                classification = classify_compiler_error(
+                                                    comp_error, stub.file_path,
+                                                    scaffold_content, stub, cls_llm,
+                                                )
+                                            finally:
+                                                _flush_llm_calls(
+                                                    cls_llm, raw_conn, attempt_task_id,
+                                                    "classify_compiler_error", "classify_compiler_error",
+                                                    trace_logger,
+                                                )
                                         if classification is not None:
                                             _record_note(
                                                 category="failure",
@@ -813,7 +858,7 @@ def run_orchestrator(
                             )
                             break  # Exit retry loop on success
 
-                        except (ValueError, RuntimeError, OSError) as e:
+                        except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
                             logger.error(
                                 "Function implement failed for %s (attempt %d): %s",
                                 stub.name, attempt + 1, e,
@@ -882,16 +927,20 @@ def run_orchestrator(
                             )
 
                             with LoggedLLMClient(coding_config) as impl_llm:
-                                step_result = execute_implement(
-                                    impl_context, step, impl_llm,
-                                    plan=part_plan,
-                                    cumulative_diff=cumulative_diff or None,
-                                )
-                                impl_pt, impl_ct, impl_ms = _flush_llm_calls(
-                                    impl_llm, raw_conn, sub_task_id,
-                                    "execute_implement", "execute_implement",
-                                    trace_logger,
-                                )
+                                _active_llm = impl_llm
+                                _active_llm_task_id = sub_task_id
+                                try:
+                                    step_result = execute_implement(
+                                        impl_context, step, impl_llm,
+                                        plan=part_plan,
+                                        cumulative_diff=cumulative_diff or None,
+                                    )
+                                finally:
+                                    impl_pt, impl_ct, impl_ms = _flush_llm_calls(
+                                        impl_llm, raw_conn, sub_task_id,
+                                        "execute_implement", "execute_implement",
+                                        trace_logger,
+                                    )
 
                             impl_task_run_id = _get_task_run_id(raw_conn, sub_task_id)
 
@@ -929,7 +978,7 @@ def run_orchestrator(
                             ))
                             break
 
-                        except (ValueError, RuntimeError, OSError) as e:
+                        except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
                             logger.error("Step implement failed for %s:%s: %s", part.id, step.id, e)
                             _record_note(
                                 category="failure",
@@ -1002,22 +1051,26 @@ def run_orchestrator(
                             )
 
                             with LoggedLLMClient(reasoning_config) as adj_llm:
-                                if _use_decomposed_adjustment(config):
-                                    remaining = sorted_steps[step_idx + 1:]
-                                    adjustment = decomposed_adjustment(
-                                        adj_context, remaining_desc, adj_llm,
-                                        prior_results=[step_result] if step_result else None,
-                                        remaining_steps=remaining,
-                                        cumulative_diff=cumulative_diff or None,
-                                    )
-                                else:
-                                    adjustment = execute_plan(
-                                        adj_context, remaining_desc, adj_llm,
-                                        pass_type="adjustment",
-                                        prior_results=[step_result] if step_result else None,
-                                        cumulative_diff=cumulative_diff or None,
-                                    )
-                                _flush_llm_calls(adj_llm, raw_conn, adj_sub_task_id, "execute_adjust", "execute_adjust", trace_logger)
+                                _active_llm = adj_llm
+                                _active_llm_task_id = adj_sub_task_id
+                                try:
+                                    if _use_decomposed_adjustment(config):
+                                        remaining = sorted_steps[step_idx + 1:]
+                                        adjustment = decomposed_adjustment(
+                                            adj_context, remaining_desc, adj_llm,
+                                            prior_results=[step_result] if step_result else None,
+                                            remaining_steps=remaining,
+                                            cumulative_diff=cumulative_diff or None,
+                                        )
+                                    else:
+                                        adjustment = execute_plan(
+                                            adj_context, remaining_desc, adj_llm,
+                                            pass_type="adjustment",
+                                            prior_results=[step_result] if step_result else None,
+                                            cumulative_diff=cumulative_diff or None,
+                                        )
+                                finally:
+                                    _flush_llm_calls(adj_llm, raw_conn, adj_sub_task_id, "execute_adjust", "execute_adjust", trace_logger)
 
                             adj_task_run_id = _get_task_run_id(raw_conn, adj_sub_task_id)
 
@@ -1050,7 +1103,7 @@ def run_orchestrator(
 
                             adjustment_counts[part.id] = adj_count + 1
 
-                        except (ValueError, RuntimeError, OSError) as e:
+                        except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
                             logger.warning("Adjustment pass failed for %s:after_%s: %s", part.id, step.id, e)
                             _record_note(
                                 category="failure",
@@ -1085,17 +1138,21 @@ def run_orchestrator(
 
                     doc_model_config = ctx.router.resolve("reasoning", stage_name="documentation")
                     with LoggedLLMClient(doc_model_config) as doc_llm:
-                        doc_patch_results = run_documentation_pass(
-                            doc_modified_files, repo_path,
-                            task, part.description,
-                            doc_llm, doc_model_config,
-                            part_context.environment_brief or None,
-                        )
-                        doc_pt, doc_ct, doc_ms = _flush_llm_calls(
-                            doc_llm, raw_conn, f"{task_id}:doc:{part.id}",
-                            "documentation", "documentation",
-                            trace_logger,
-                        )
+                        _active_llm = doc_llm
+                        _active_llm_task_id = f"{task_id}:doc:{part.id}"
+                        try:
+                            doc_patch_results = run_documentation_pass(
+                                doc_modified_files, repo_path,
+                                task, part.description,
+                                doc_llm, doc_model_config,
+                                part_context.environment_brief or None,
+                            )
+                        finally:
+                            doc_pt, doc_ct, doc_ms = _flush_llm_calls(
+                                doc_llm, raw_conn, f"{task_id}:doc:{part.id}",
+                                "documentation", "documentation",
+                                trace_logger,
+                            )
 
                     # Commit + update cumulative diff after doc edits
                     doc_sha: str | None = None
@@ -1139,7 +1196,7 @@ def run_orchestrator(
                         related_files=doc_modified_files,
                     )
 
-                except (ValueError, RuntimeError, OSError) as e:
+                except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
                     logger.warning("Documentation pass failed for %s: %s", part.id, e)
                     pass_results.append(PassResult(
                         pass_type="documentation", success=False,
@@ -1189,12 +1246,16 @@ def run_orchestrator(
                     )
 
                     with LoggedLLMClient(reasoning_config) as tp_llm:
-                        test_plan = execute_plan(
-                            test_plan_context, test_plan_desc, tp_llm,
-                            pass_type="test_plan",
-                            cumulative_diff=cumulative_diff or None,
-                        )
-                        _flush_llm_calls(tp_llm, raw_conn, test_plan_task_id, "execute_plan", "execute_plan", trace_logger)
+                        _active_llm = tp_llm
+                        _active_llm_task_id = test_plan_task_id
+                        try:
+                            test_plan = execute_plan(
+                                test_plan_context, test_plan_desc, tp_llm,
+                                pass_type="test_plan",
+                                cumulative_diff=cumulative_diff or None,
+                            )
+                        finally:
+                            _flush_llm_calls(tp_llm, raw_conn, test_plan_task_id, "execute_plan", "execute_plan", trace_logger)
 
                     tp_task_run_id = _get_task_run_id(raw_conn, test_plan_task_id)
 
@@ -1219,7 +1280,7 @@ def run_orchestrator(
                         related_files=test_affected,
                     )
 
-                except (ValueError, RuntimeError, OSError) as e:
+                except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
                     logger.error("Test plan failed for %s: %s", part.id, e)
                     _record_note(
                         category="failure",
@@ -1269,16 +1330,20 @@ def run_orchestrator(
                             )
 
                             with LoggedLLMClient(coding_config) as test_llm:
-                                test_step_result = execute_test_implement(
-                                    test_impl_context, test_step, test_llm,
-                                    test_plan=test_plan,
-                                    cumulative_diff=cumulative_diff or None,
-                                )
-                                ti_pt, ti_ct, ti_ms = _flush_llm_calls(
-                                    test_llm, raw_conn, test_sub_task_id,
-                                    "execute_test_implement", "execute_test_implement",
-                                    trace_logger,
-                                )
+                                _active_llm = test_llm
+                                _active_llm_task_id = test_sub_task_id
+                                try:
+                                    test_step_result = execute_test_implement(
+                                        test_impl_context, test_step, test_llm,
+                                        test_plan=test_plan,
+                                        cumulative_diff=cumulative_diff or None,
+                                    )
+                                finally:
+                                    ti_pt, ti_ct, ti_ms = _flush_llm_calls(
+                                        test_llm, raw_conn, test_sub_task_id,
+                                        "execute_test_implement", "execute_test_implement",
+                                        trace_logger,
+                                    )
 
                             ti_task_run_id = _get_task_run_id(raw_conn, test_sub_task_id)
 
@@ -1320,7 +1385,7 @@ def run_orchestrator(
                             )
                             break
 
-                        except (ValueError, RuntimeError, OSError) as e:
+                        except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
                             logger.error("Test step implement failed for %s:%s: %s", part.id, test_step.id, e)
                             _record_note(
                                 category="failure",
@@ -1377,12 +1442,24 @@ def run_orchestrator(
                 last_attempt_id = raw_conn.execute(
                     "SELECT id FROM run_attempts ORDER BY id DESC LIMIT 1"
                 ).fetchone()
-                val_attempt_id = last_attempt_id["id"] if last_attempt_id else None
-
-                if val_attempt_id is not None:
-                    validation = run_validation(repo_path, config, raw_conn, val_attempt_id)
+                if last_attempt_id is not None:
+                    val_attempt_id = last_attempt_id["id"]
                 else:
-                    validation = run_validation(repo_path, config, raw_conn, 0)
+                    # No run_attempts yet (scaffold flow). Create one for validation FK.
+                    val_task_run_id = insert_task_run(
+                        raw_conn, f"{task_id}:validation:{part.id}",
+                        str(repo_path), "validation",
+                        ctx.coding_config.model, ctx.coding_config.context_window,
+                        config.get("budget", {}).get("reserved_tokens", 0),
+                        "validation",
+                    )
+                    val_attempt_id = insert_run_attempt(
+                        raw_conn, val_task_run_id,
+                        1, None, None, 0, "", True,
+                    )
+                    raw_conn.commit()
+
+                validation = run_validation(repo_path, config, raw_conn, val_attempt_id)
 
                 if not validation.success:
                     _record_note(
@@ -1504,10 +1581,19 @@ def run_orchestrator(
                     logger.warning("Failed to write report failure audit event: %s", audit_exc)
                 logger.warning("Report generation failed: %s", report_exc)
 
-    except (ValueError, RuntimeError, OSError) as e:
+    except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
         logger.error("Orchestrator failed: %s", e)
         status = "failed"
         error_msg = str(e)
+        # Flush any unflushed LLM calls so failed passes still produce training data.
+        if _active_llm is not None and _active_llm.calls:
+            try:
+                _flush_llm_calls(
+                    _active_llm, raw_conn, _active_llm_task_id or task_id,
+                    "execute_plan", "execute_plan_failed", trace_logger,
+                )
+            except Exception as flush_exc:
+                logger.warning("Failed to flush LLM calls on error: %s", flush_exc)
 
     finally:
         _cleanup_orchestrator(
@@ -1582,6 +1668,8 @@ def run_single_pass(
     sequence_order = 0
     working_doc_path: str | None = None
     report_id: int | None = None
+    _active_llm: LoggedLLMClient | None = None
+    _active_llm_task_id: str | None = None
 
     def _record_note(
         *,
@@ -1621,15 +1709,19 @@ def run_single_pass(
             )
 
             with LoggedLLMClient(coding_config) as impl_llm:
-                step_result = execute_implement(
-                    context, step, impl_llm,
-                    failure_context=last_validation,
-                )
-                impl_pt, impl_ct, impl_ms = _flush_llm_calls(
-                    impl_llm, raw_conn, sub_task_id,
-                    "execute_implement", "execute_implement",
-                    trace_logger,
-                )
+                _active_llm = impl_llm
+                _active_llm_task_id = sub_task_id
+                try:
+                    step_result = execute_implement(
+                        context, step, impl_llm,
+                        failure_context=last_validation,
+                    )
+                finally:
+                    impl_pt, impl_ct, impl_ms = _flush_llm_calls(
+                        impl_llm, raw_conn, sub_task_id,
+                        "execute_implement", "execute_implement",
+                        trace_logger,
+                    )
 
             impl_task_run_id = _get_task_run_id(raw_conn, sub_task_id)
 
@@ -1678,25 +1770,29 @@ def run_single_pass(
                 try:
                     doc_model_config = ctx.router.resolve("reasoning", stage_name="documentation")
                     with LoggedLLMClient(doc_model_config) as doc_llm:
-                        doc_patch_results = run_documentation_pass(
-                            patch_result.files_modified,
-                            repo_path,
-                            task,
-                            "Single-pass documentation refinement",
-                            doc_llm,
-                            doc_model_config,
-                            context.environment_brief or None,
-                        )
-                        _flush_llm_calls(
-                            doc_llm, raw_conn, f"{task_id}:doc:single_pass:{attempt}",
-                            "documentation", "documentation",
-                            trace_logger,
-                        )
+                        _active_llm = doc_llm
+                        _active_llm_task_id = f"{task_id}:doc:single_pass:{attempt}"
+                        try:
+                            doc_patch_results = run_documentation_pass(
+                                patch_result.files_modified,
+                                repo_path,
+                                task,
+                                "Single-pass documentation refinement",
+                                doc_llm,
+                                doc_model_config,
+                                context.environment_brief or None,
+                            )
+                        finally:
+                            _flush_llm_calls(
+                                doc_llm, raw_conn, f"{task_id}:doc:single_pass:{attempt}",
+                                "documentation", "documentation",
+                                trace_logger,
+                            )
                     pass_results.append(PassResult(
                         pass_type="documentation",
                         success=True,
                     ))
-                except (ValueError, RuntimeError, OSError) as e:
+                except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
                     logger.warning("Documentation pass failed for single pass: %s", e)
                     pass_results.append(PassResult(
                         pass_type="documentation",
@@ -1820,10 +1916,19 @@ def run_single_pass(
                     logger.warning("Failed to write report failure audit event: %s", audit_exc)
                 logger.warning("Report generation failed: %s", report_exc)
 
-    except (ValueError, RuntimeError, OSError) as e:
+    except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
         logger.error("Single pass failed: %s", e)
         status = "failed"
         error_msg = str(e)
+        # Flush any unflushed LLM calls so failed passes still produce training data.
+        if _active_llm is not None and _active_llm.calls:
+            try:
+                _flush_llm_calls(
+                    _active_llm, raw_conn, _active_llm_task_id or task_id,
+                    "execute_implement", "execute_implement_failed", trace_logger,
+                )
+            except Exception as flush_exc:
+                logger.warning("Failed to flush LLM calls on error: %s", flush_exc)
 
     finally:
         _cleanup_orchestrator(

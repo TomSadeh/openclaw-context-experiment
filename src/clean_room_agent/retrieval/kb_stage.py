@@ -172,8 +172,7 @@ def _judge_kb_candidates(
             f"Concepts: {d['concepts']}\n"
             f"Related functions: {d['related_functions']}\n"
             f"Headers: {d['header']}\n"
-            f"C standard: {d['c_standard']}\n\n"
-            f"Content:\n{d['content']}"
+            f"C standard: {d['c_standard']}"
         )
 
     task_header = f"Task: {task.raw_task}\nIntent: {task.intent_summary}\n\n"

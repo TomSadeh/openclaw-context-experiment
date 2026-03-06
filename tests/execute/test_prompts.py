@@ -324,8 +324,8 @@ class TestBuildTestImplementPrompt:
     def test_system_prompts_dict_complete(self):
         """SYSTEM_PROMPTS dict covers all expected pass types."""
         expected = {
-            "meta_plan", "part_plan", "test_plan", "adjustment",
-            "implement", "test_implement", "documentation",
+            "roadmap_prd", "meta_plan", "part_plan", "test_plan", "adjustment",
+            "implement", "test_implement", "documentation", "documentation_c",
             "scaffold", "function_implement",
             "change_point_enum", "part_grouping", "part_grouping_binary", "part_dependency",
             "symbol_targeting", "step_dependency", "step_design",

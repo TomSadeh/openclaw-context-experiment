@@ -9,6 +9,7 @@ from clean_room_agent.execute.dataclasses import (
     MetaPlan,
     PartPlan,
     PlanAdjustment,
+    RoadmapPRD,
     StepResult,
     ValidationResult,
 )
@@ -113,6 +114,27 @@ class TestExecutePlanMetaPlan:
         user_prompt = llm.complete.call_args[0][0]
         assert "src/main.py" in user_prompt
         assert "Add validation" in user_prompt
+
+
+class TestExecutePlanRoadmapPRD:
+    def test_valid_roadmap(self, context_package):
+        response = json.dumps({
+            "problem": "Add validation",
+            "goals": ["Validate input"],
+            "non_goals": [],
+            "constraints": ["No schema changes"],
+            "assumptions": [],
+            "acceptance_criteria": ["Invalid input rejected"],
+            "risks": [],
+            "open_questions": [],
+        })
+        llm = _make_llm(response)
+        result = execute_plan(
+            context_package, "Add validation", llm,
+            pass_type="roadmap_prd",
+        )
+        assert isinstance(result, RoadmapPRD)
+        assert result.problem == "Add validation"
 
 
 class TestExecutePlanPartPlan:

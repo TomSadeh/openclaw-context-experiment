@@ -111,6 +111,15 @@ def _run_interface_enum(
     return result, response.text
 
 
+def _ensure_header_ext(path: str) -> str:
+    """Normalize a file path to a .h extension for scaffold header generation."""
+    if path.endswith(".c"):
+        return path[:-2] + ".h"
+    if not path.endswith(".h"):
+        return path + ".h"
+    return path
+
+
 def _run_header_generation(
     enum_result: InterfaceEnumeration,
     context: ContextPackage,
@@ -124,15 +133,19 @@ def _run_header_generation(
         header_contents: dict mapping header_path -> file content.
         header_raw_responses: dict mapping header_path -> raw LLM response text.
     """
-    # Group types and functions by header file
+    # Group types and functions by header file.
+    # Normalize .c paths to .h — the model often assigns types/functions to .c
+    # files, but the scaffold needs headers for struct/function declarations.
     header_files: dict[str, dict] = {}
     for t in enum_result.types:
-        header_files.setdefault(t.file_path, {"types": [], "functions": []})
-        header_files[t.file_path]["types"].append(t.to_dict())
+        h = _ensure_header_ext(t.file_path)
+        header_files.setdefault(h, {"types": [], "functions": []})
+        header_files[h]["types"].append(t.to_dict())
 
     for f in enum_result.functions:
-        header_files.setdefault(f.file_path, {"types": [], "functions": []})
-        header_files[f.file_path]["functions"].append(f.to_dict())
+        h = _ensure_header_ext(f.file_path)
+        header_files.setdefault(h, {"types": [], "functions": []})
+        header_files[h]["functions"].append(f.to_dict())
 
     header_contents: dict[str, str] = {}
     header_raw_responses: dict[str, str] = {}

@@ -23,8 +23,9 @@ def _db_path(repo_path: Path, role: str, task_id: str | None) -> Path:
         return base / "curated.sqlite"
     if role == "raw":
         return base / "raw.sqlite"
-    # session
-    return base / "sessions" / f"session_{task_id}.sqlite"
+    # session — sanitize task_id for filesystem (colons are illegal on Windows)
+    safe_id = task_id.replace(":", "_")
+    return base / "sessions" / f"session_{safe_id}.sqlite"
 
 
 def get_connection(

@@ -238,6 +238,43 @@ class PlanAdjustment(_SerializableMixin):
     _NON_EMPTY = ("rationale",)
 
 
+# -- Planning pre-pass data structures --
+
+
+@dataclass
+class RoadmapPRD(_SerializableMixin):
+    """Structured planning contract produced before decomposition."""
+    problem: str
+    goals: list[str]
+    non_goals: list[str]
+    constraints: list[str]
+    assumptions: list[str]
+    acceptance_criteria: list[str]
+    risks: list[str]
+    open_questions: list[str]
+
+    _REQUIRED = (
+        "problem",
+        "goals",
+        "non_goals",
+        "constraints",
+        "assumptions",
+        "acceptance_criteria",
+        "risks",
+        "open_questions",
+    )
+    _VALIDATE_LISTS = (
+        "goals",
+        "non_goals",
+        "constraints",
+        "assumptions",
+        "acceptance_criteria",
+        "risks",
+        "open_questions",
+    )
+    _NON_EMPTY = ("problem", "goals", "acceptance_criteria")
+
+
 # -- Decomposed adjustment data structures --
 
 
@@ -311,15 +348,16 @@ class InterfaceEnumeration(_SerializableMixin):
 class PlanArtifact(_SerializableMixin):
     """User-facing plan output (per pipeline-and-modes.md Section 3.3)."""
     task_summary: str
+    roadmap: dict[str, Any]
     affected_files: list[dict[str, Any]]
     execution_order: list[str]
     rationale: str
 
-    _REQUIRED = ("task_summary", "affected_files", "execution_order", "rationale")
+    _REQUIRED = ("task_summary", "roadmap", "affected_files", "execution_order", "rationale")
     _NON_EMPTY = ("task_summary",)
 
     @classmethod
-    def from_meta_plan(cls, meta_plan: MetaPlan) -> PlanArtifact:
+    def from_meta_plan(cls, meta_plan: MetaPlan, roadmap: RoadmapPRD) -> PlanArtifact:
         """Convert internal MetaPlan to user-facing PlanArtifact."""
         affected_files = []
         seen_files: set[str] = set()
@@ -333,6 +371,7 @@ class PlanArtifact(_SerializableMixin):
 
         return cls(
             task_summary=meta_plan.task_summary,
+            roadmap=roadmap.to_dict(),
             affected_files=affected_files,
             execution_order=execution_order,
             rationale=meta_plan.rationale,
@@ -349,7 +388,7 @@ class PatchEdit(_SerializableMixin):
     replacement: str
 
     _REQUIRED = ("file_path", "search", "replacement")
-    _NON_EMPTY = ("file_path", "search")
+    _NON_EMPTY = ("file_path",)
 
 
 @dataclass
@@ -369,6 +408,8 @@ class PatchResult(_SerializableMixin):
     """Result of applying edits to the filesystem."""
     success: bool
     files_modified: list[str] = field(default_factory=list)
+    files_created: list[str] = field(default_factory=list)
+    directories_created: list[str] = field(default_factory=list)
     error_info: str | None = None
     original_contents: dict[str, str] = field(default_factory=dict)
 

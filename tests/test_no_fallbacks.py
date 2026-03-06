@@ -62,7 +62,7 @@ def _rel(path: Path) -> str:
 # Pattern A: getattr with 3 args (silent default) in core logic.
 GETATTR_ALLOWLIST: list[tuple[str, int, str]] = [
     # -- llm/client.py: interpreter-shutdown-safe stderr lookup in __del__ --
-    ("llm/client.py", 116, "Cleanup: __del__ uses stderr if available during interpreter shutdown"),
+    ("llm/client.py", 121, "Cleanup: __del__ uses stderr if available during interpreter shutdown"),
 ]
 
 # Pattern B: except blocks that catch and continue/return without re-raise.
@@ -97,7 +97,7 @@ CATCH_CONTINUE_ALLOWLIST: list[tuple[str, int, str]] = [
     # -- execute/scaffold.py: compiler timeout is a structured result, not a crash --
     ("execute/scaffold.py", -1, "Boundary: compiler subprocess timeout translated to structured result"),
     # -- retrieval/kb_stage.py: malformed date parse falls back to unknown age bucket --
-    ("retrieval/kb_stage.py", 192, "Boundary: malformed external date metadata treated as unknown age"),
+    ("retrieval/kb_stage.py", 191, "Boundary: budget-exceeded candidates dropped before LLM judgment"),
     # -- report/orchestrator.py: bounded retry loops and prompt-fit probes --
     ("report/orchestrator.py", -1, "Boundary: report generation retries and budget probes use catch-and-continue"),
     # -- report/review_orchestrator.py: bounded verification retries and prompt-fit probes --

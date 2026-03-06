@@ -40,6 +40,8 @@ def resolve_dependencies(
             targets = _resolve_python_import(imp, file_path, file_index)
         elif language in ("typescript", "javascript"):
             targets = _resolve_ts_js_import(imp, file_path, file_index, repo_path)
+        elif language == "c":
+            targets = _resolve_c_include(imp, file_path, file_index)
         else:
             raise ValueError(f"Unsupported language for dependency resolution: {language!r}")
 
@@ -225,3 +227,35 @@ def _read_tsconfig_paths(repo_path: Path) -> tuple[str, dict]:
     base_url = opts.get("baseUrl", "")
     paths = opts.get("paths", {})
     return base_url, paths
+
+
+def _resolve_c_include(
+    imp: ExtractedImport,
+    file_path: str,
+    file_index: set[str],
+) -> list[str]:
+    """Resolve a C #include to file paths.
+
+    Local includes (#include "foo.h") resolve relative to the including file
+    and then at the repo root. System includes (#include <foo.h>) only resolve
+    at the repo root (standard library headers are external, not in file_index).
+    """
+    header = imp.module  # e.g. "myheader.h" or "stdio.h"
+    candidates = []
+
+    if imp.is_relative:
+        # Local include: resolve relative to the including file's directory first
+        current_dir = PurePosixPath(file_path).parent
+        rel_path = str(current_dir / header).replace("\\", "/")
+        if rel_path.startswith("./"):
+            rel_path = rel_path[2:]
+        candidates.append(rel_path)
+
+    # Try from repo root (both local and system includes)
+    candidates.append(header)
+
+    # Also try common C project layouts: src/, include/
+    candidates.append(f"src/{header}")
+    candidates.append(f"include/{header}")
+
+    return [c for c in candidates if c in file_index]

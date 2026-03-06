@@ -15,17 +15,18 @@ from clean_room_agent.execute.dataclasses import (
     PatchEdit,
     PlanAdjustment,
     PlanStep,
+    RoadmapPRD,
     SymbolTargetEnumeration,
 )
 from clean_room_agent.retrieval.utils import parse_json_response
 
 
-def parse_plan_response(text: str, pass_type: str) -> MetaPlan | PartPlan | PlanAdjustment:
+def parse_plan_response(text: str, pass_type: str) -> MetaPlan | PartPlan | PlanAdjustment | RoadmapPRD:
     """Parse an LLM plan response into a typed dataclass.
 
     Args:
         text: Raw LLM response text (must be plain JSON, no markdown fencing).
-        pass_type: One of "meta_plan", "part_plan", "adjustment".
+        pass_type: One of "roadmap_prd", "meta_plan", "part_plan", "adjustment".
 
     Raises:
         ValueError: On malformed JSON or missing required fields.
@@ -34,7 +35,9 @@ def parse_plan_response(text: str, pass_type: str) -> MetaPlan | PartPlan | Plan
     if not isinstance(data, dict):
         raise ValueError(f"Expected JSON object for {pass_type}, got {type(data).__name__}")
 
-    if pass_type == "meta_plan":
+    if pass_type == "roadmap_prd":
+        return RoadmapPRD.from_dict(data)
+    elif pass_type == "meta_plan":
         return MetaPlan.from_dict(data)
     elif pass_type == "part_plan":
         return PartPlan.from_dict(data)
@@ -159,8 +162,6 @@ def parse_implement_response(text: str) -> list[PatchEdit]:
         if not file_path:
             raise ValueError("Empty file path in <edit> block")
         search, replacement = _parse_edit_block(block, file_path)
-        if not search:
-            raise ValueError(f"Empty <search> block for file {file_path!r}")
         edits.append(PatchEdit(file_path=file_path, search=search, replacement=replacement))
 
     return edits

@@ -275,7 +275,7 @@ def run_run(
             out_path.write_text(report_content, encoding="utf-8")
             click.echo(f"Report written to {out_path}")
 
-        if missing_working_doc:
+        if missing_working_doc and result.status not in ("failed",):
             raise click.ClickException(
                 "Workflow contract violated: working_doc artifact missing."
             )

@@ -11,6 +11,7 @@ from clean_room_agent.execute.dataclasses import (
     PartPlan,
     PlanAdjustment,
     PlanStep,
+    RoadmapPRD,
     SymbolTargetEnumeration,
 )
 from clean_room_agent.execute.parsers import (
@@ -54,6 +55,22 @@ class TestParsePlanResponseMetaPlan:
         with pytest.raises(ValueError, match="Expected JSON object"):
             parse_plan_response("[1, 2, 3]", "meta_plan")
 
+
+class TestParsePlanResponseRoadmapPRD:
+    def test_valid(self):
+        text = '''{
+            "problem": "Add validation",
+            "goals": ["Validate incoming payload"],
+            "non_goals": ["Refactor unrelated modules"],
+            "constraints": ["No schema changes"],
+            "assumptions": ["Validation library is available"],
+            "acceptance_criteria": ["Invalid payload returns 400"],
+            "risks": ["False positives on edge cases"],
+            "open_questions": ["Should warnings be surfaced to clients?"]
+        }'''
+        result = parse_plan_response(text, "roadmap_prd")
+        assert isinstance(result, RoadmapPRD)
+        assert result.problem == "Add validation"
 
 class TestParsePlanResponsePartPlan:
     def test_valid(self):
@@ -159,6 +176,17 @@ def hello():
         edits = parse_implement_response(text)
         assert len(edits) == 1
         assert edits[0].replacement == ""
+
+    def test_empty_search_block(self):
+        text = '''<edit file="new_file.py">
+<search></search>
+<replacement>value = 1</replacement>
+</edit>'''
+        edits = parse_implement_response(text)
+        assert len(edits) == 1
+        assert edits[0].file_path == "new_file.py"
+        assert edits[0].search == ""
+        assert edits[0].replacement == "value = 1"
 
     def test_no_edits_raises(self):
         with pytest.raises(ValueError, match="No valid <edit> blocks"):
