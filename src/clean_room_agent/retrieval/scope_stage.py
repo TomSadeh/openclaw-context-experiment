@@ -49,6 +49,7 @@ def expand_scope(
     plan_file_ids: list[int] | None = None,
     *,
     max_deps: int = MAX_DEPS,
+    target_language: str | None = None,
 ) -> list[ScopedFile]:
     """Deterministic tiered expansion from project-file seeds.
 
@@ -58,6 +59,8 @@ def expand_scope(
     seen: dict[int, ScopedFile] = {}
 
     def _add(file_id: int, path: str, language: str, tier: int, reason: str) -> None:
+        if target_language is not None and language != target_language:
+            return
         if file_id not in seen:
             seen[file_id] = ScopedFile(
                 file_id=file_id, path=path, language=language,
@@ -240,6 +243,9 @@ class ScopeStage:
         candidates = expand_scope(
             task, kb, context.repo_id, plan_file_ids,
             max_deps=resolve_retrieval_param(rp, "max_deps"),
+            target_language=(
+                context.primary_language if context.enforce_single_language else None
+            ),
         )
 
         judged = judge_scope(candidates, task, llm, kb=kb)

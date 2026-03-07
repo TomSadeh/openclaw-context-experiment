@@ -11,7 +11,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from clean_room_agent.config import require_models_config
+from clean_room_agent.config import require_models_config, resolve_project_language_policy
+from clean_room_agent.constants import language_from_extension
 
 if TYPE_CHECKING:
     from clean_room_agent.trace import TraceLogger
@@ -45,6 +46,7 @@ from clean_room_agent.retrieval.task_analysis import analyze_task
 
 logger = logging.getLogger(__name__)
 _CONTEXT_PACKAGE_SCHEMA_VERSION = 1
+_LANGUAGE_LOCKED_CODE_LANGUAGES = frozenset({"c", "python"})
 
 
 def run_pipeline(
@@ -71,6 +73,9 @@ def run_pipeline(
     """
     # 1. Preflight
     run_preflight_checks(config, repo_path, mode)
+    language_policy = resolve_project_language_policy(config)
+    enforce_single_language = language_policy["enforce_single_language"]
+    primary_language = language_policy["primary_language"]
 
     # 2. Validate all stage names and instantiate once
     stages = {name: get_stage(name) for name in stage_names}
@@ -220,11 +225,23 @@ def run_pipeline(
                 "error_patterns": task_query.error_patterns,
             })
 
+        _enforce_task_language_policy(
+            task_query=task_query,
+            kb=kb,
+            primary_language=primary_language,
+            enforce_single_language=enforce_single_language,
+        )
+
         # 7b. Stage routing
         available_for_routing = {
             name: desc for name, desc in get_stage_descriptions().items()
             if name in stages  # only stages the config authorized
         }
+        available_for_routing = _filter_stages_for_language_policy(
+            available_for_routing,
+            primary_language=primary_language,
+            enforce_single_language=enforce_single_language,
+        )
         routing_config = router.resolve("reasoning", "stage_routing")
         with LoggedLLMClient(routing_config) as base_routing_llm:
             routing_llm = EnvironmentLLMClient(base_routing_llm, brief_text)
@@ -271,21 +288,21 @@ def run_pipeline(
         stages = {name: stages[name] for name in selected}
 
         # 8. Plan artifact
-        plan_file_ids = []
-        if plan_artifact_path and plan_artifact_path.exists():
-            plan_data = json.loads(plan_artifact_path.read_text(encoding="utf-8"))
-            affected_files = plan_data["affected_files"]
-            for fp in affected_files:
-                fp_path = fp["path"] if isinstance(fp, dict) else fp
-                f = kb.get_file_by_path(repo_id, fp_path)
-                if f:
-                    plan_file_ids.append(f.id)
+        plan_file_ids = _resolve_plan_artifact_file_ids(
+            kb=kb,
+            repo_id=repo_id,
+            plan_artifact_path=plan_artifact_path,
+            primary_language=primary_language,
+            enforce_single_language=enforce_single_language,
+        )
 
         # Initialize stage context
         context = StageContext(
             task=task_query,
             repo_id=repo_id,
             repo_path=str(repo_path),
+            primary_language=primary_language,
+            enforce_single_language=enforce_single_language,
         )
         context.retrieval_params = config["retrieval"]
         # Seed tier 0 files from plan
@@ -469,6 +486,123 @@ def run_pipeline(
             )
         finally:
             raw_conn.close()
+
+
+def _filter_stages_for_language_policy(
+    available_stages: dict[str, str],
+    *,
+    primary_language: str | None,
+    enforce_single_language: bool,
+) -> dict[str, str]:
+    """Apply language-policy stage gates before LLM routing."""
+    if not enforce_single_language:
+        return available_stages
+    if primary_language != "python":
+        return available_stages
+    if "kb_retrieval" not in available_stages:
+        return available_stages
+    logger.info(
+        "Project language lock is python; excluding kb_retrieval from routing candidates."
+    )
+    filtered = dict(available_stages)
+    filtered.pop("kb_retrieval", None)
+    return filtered
+
+
+def _enforce_task_language_policy(
+    *,
+    task_query: TaskQuery,
+    kb: KnowledgeBase,
+    primary_language: str | None,
+    enforce_single_language: bool,
+) -> None:
+    """Fail-fast on task signals that conflict with the project language lock."""
+    if not enforce_single_language:
+        return
+    if primary_language not in _LANGUAGE_LOCKED_CODE_LANGUAGES:
+        raise RuntimeError(
+            "project.enforce_single_language=true requires project.primary_language "
+            "to be one of {'c', 'python'}."
+        )
+
+    violations: list[str] = []
+
+    for path in sorted(set(task_query.mentioned_files)):
+        language = language_from_extension(path)
+        if language in _LANGUAGE_LOCKED_CODE_LANGUAGES and language != primary_language:
+            violations.append(
+                f"mentioned file {path!r} resolves to {language!r}"
+            )
+
+    for file_id in sorted(set(task_query.seed_file_ids)):
+        f = kb.get_file_by_id(file_id)
+        if (
+            f is not None
+            and f.language in _LANGUAGE_LOCKED_CODE_LANGUAGES
+            and f.language != primary_language
+        ):
+            violations.append(
+                f"seed file {f.path!r} is {f.language!r}"
+            )
+
+    for symbol_id in sorted(set(task_query.seed_symbol_ids)):
+        sym = kb.get_symbol_by_id(symbol_id)
+        if sym is None:
+            continue
+        f = kb.get_file_by_id(sym.file_id)
+        if (
+            f is not None
+            and f.language in _LANGUAGE_LOCKED_CODE_LANGUAGES
+            and f.language != primary_language
+        ):
+            violations.append(
+                f"seed symbol {sym.name!r} is in {f.path!r} ({f.language!r})"
+            )
+
+    if violations:
+        raise RuntimeError(
+            "Project language lock violation: "
+            f"primary language is {primary_language!r}, but task signals include "
+            + "; ".join(violations)
+        )
+
+
+def _resolve_plan_artifact_file_ids(
+    *,
+    kb: KnowledgeBase,
+    repo_id: int,
+    plan_artifact_path: Path | None,
+    primary_language: str | None,
+    enforce_single_language: bool,
+) -> list[int]:
+    """Resolve plan artifact affected files to file IDs with language-lock checks."""
+    if plan_artifact_path is None or not plan_artifact_path.exists():
+        return []
+
+    plan_data = json.loads(plan_artifact_path.read_text(encoding="utf-8"))
+    affected_files = plan_data["affected_files"]
+
+    plan_file_ids: list[int] = []
+    seen_file_ids: set[int] = set()
+    for file_entry in affected_files:
+        file_path = file_entry["path"] if isinstance(file_entry, dict) else file_entry
+        db_file = kb.get_file_by_path(repo_id, file_path)
+        language = db_file.language if db_file is not None else language_from_extension(file_path)
+        if (
+            enforce_single_language
+            and primary_language is not None
+            and language in _LANGUAGE_LOCKED_CODE_LANGUAGES
+            and language != primary_language
+        ):
+            raise RuntimeError(
+                "Project language lock violation in plan artifact: "
+                f"primary language is {primary_language!r}, but affected file "
+                f"{file_path!r} resolves to {language!r}."
+            )
+        if db_file is not None and db_file.id not in seen_file_ids:
+            seen_file_ids.add(db_file.id)
+            plan_file_ids.append(db_file.id)
+    return plan_file_ids
 
 
 def _mark_task_failed(raw_conn, task_run_id: int | None, total_start: float) -> None:

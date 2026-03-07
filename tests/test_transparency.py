@@ -67,7 +67,7 @@ DISCARDED_OMISSIONS_ALLOWLIST: list[tuple[str, int, str]] = [
     # -- routing.py: binary routing; omitted stages are simply not selected --
     ("retrieval/routing.py", 49, "Binary routing: omitted stages are simply not selected"),
     # -- decomposed_scaffold.py: KB pattern selection; omissions reduce pattern count --
-    ("execute/decomposed_scaffold.py", 1446, "KB pattern selection: omissions reduce available patterns"),
+    ("execute/decomposed_scaffold.py", 1460, "KB pattern selection: omissions reduce available patterns"),
 ]
 
 # T-B: if not <name>: return without logger call in functions using run_binary_judgment.

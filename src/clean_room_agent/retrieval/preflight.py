@@ -3,7 +3,7 @@
 import logging
 from pathlib import Path
 
-from clean_room_agent.config import require_models_config
+from clean_room_agent.config import require_models_config, resolve_project_language_policy
 from clean_room_agent.db.connection import get_connection
 
 logger = logging.getLogger(__name__)
@@ -23,6 +23,8 @@ def run_preflight_checks(config: dict | None, repo_path: Path, mode: str) -> Non
     """
     # 1. Model config
     require_models_config(config)
+    # 1b. Optional project language lock config
+    resolve_project_language_policy(config)
 
     # 2. Curated DB (code modes)
     if mode in CODE_MODES:

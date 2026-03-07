@@ -6,6 +6,7 @@ from pathlib import Path
 
 _DEFAULT_CODING_STYLE = "development"
 _DEFAULT_MAX_CUMULATIVE_DIFF_CHARS = 50_000
+_SUPPORTED_PRIMARY_LANGUAGES = frozenset({"c", "python"})
 logger = logging.getLogger(__name__)
 
 
@@ -53,6 +54,59 @@ def require_models_config(config: dict | None) -> dict:
             "Run 'cra init' to configure model settings."
         )
     return models
+
+
+def resolve_project_language_policy(config: dict | None) -> dict:
+    """Resolve optional single-language project policy.
+
+    Returns:
+        {
+            "enforce_single_language": bool,
+            "primary_language": "c" | "python" | None,
+        }
+
+    Raises:
+        RuntimeError: on malformed [project] configuration.
+    """
+    if config is None:
+        return {"enforce_single_language": False, "primary_language": None}
+
+    section = config.get("project")
+    if section is None:
+        return {"enforce_single_language": False, "primary_language": None}
+    if not isinstance(section, dict):
+        raise RuntimeError(
+            f"[project] in config.toml must be a table, got {type(section).__name__}"
+        )
+
+    enforce = section.get("enforce_single_language", False)
+    if not isinstance(enforce, bool):
+        raise RuntimeError(
+            "project.enforce_single_language must be a boolean "
+            f"(got {type(enforce).__name__})"
+        )
+
+    primary = section.get("primary_language")
+    if primary is not None and not isinstance(primary, str):
+        raise RuntimeError(
+            "project.primary_language must be a string "
+            f"(got {type(primary).__name__})"
+        )
+    if primary is not None and primary not in _SUPPORTED_PRIMARY_LANGUAGES:
+        raise RuntimeError(
+            "project.primary_language must be one of "
+            f"{sorted(_SUPPORTED_PRIMARY_LANGUAGES)}, got {primary!r}"
+        )
+    if enforce and primary is None:
+        raise RuntimeError(
+            "project.enforce_single_language=true requires project.primary_language "
+            "to be set to 'c' or 'python'."
+        )
+
+    return {
+        "enforce_single_language": enforce,
+        "primary_language": primary,
+    }
 
 
 def create_default_config(repo_path: Path) -> Path:
@@ -110,6 +164,10 @@ def create_default_config(repo_path: Path) -> Path:
         '\n'
         '[stages]\n'
         'default = "kb_retrieval,scope,precision"\n'
+        '\n'
+        '# [project]\n'
+        '# primary_language = "python"  # or "c"\n'
+        '# enforce_single_language = true\n'
         '\n'
         '[testing]\n'
         'test_command = "pytest tests/ --basetemp .pytest_tmp"\n'

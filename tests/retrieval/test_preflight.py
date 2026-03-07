@@ -31,6 +31,12 @@ class TestPreflightModelConfig:
         with pytest.raises(RuntimeError, match="Missing \\[models\\]"):
             run_preflight_checks({}, tmp_repo, "plan")
 
+    def test_malformed_project_language_policy_raises(self, tmp_repo):
+        config = _make_config()
+        config["project"] = {"enforce_single_language": True}
+        with pytest.raises(RuntimeError, match="requires project.primary_language"):
+            run_preflight_checks(config, tmp_repo, "plan")
+
 
 class TestPreflightCuratedDB:
     def test_missing_curated_db_raises(self, tmp_repo):

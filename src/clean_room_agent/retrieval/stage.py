@@ -25,6 +25,9 @@ class StageContext:
     stage_timings: dict[str, int] = field(default_factory=dict)
     # Ephemeral per-run config; NOT serialized to session DB.
     retrieval_params: dict = field(default_factory=dict)
+    # Optional repo-level language lock (ephemeral, not persisted).
+    primary_language: str | None = None
+    enforce_single_language: bool = False
 
     def get_relevant_file_ids(self) -> set[int]:
         """Return file IDs of files marked relevant (not excluded)."""

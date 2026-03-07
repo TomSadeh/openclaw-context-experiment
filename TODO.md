@@ -178,6 +178,16 @@ understanding the model's confidence distribution on this task.
 
 ---
 
+## ~~B9. Scaffold: Repetition Loop (Per-Stage Output Caps)~~ ✓ FIXED
+
+**Status:** Fixed — Added `max_tokens` override to `LLMClient.complete()` chain.
+Per-stage caps in `_SCAFFOLD_STAGE_MAX_TOKENS` (type_need: 512, type_fields: 512,
+type_validity: 128, func_return: 128, func_params_shape: 256, func_sig_validity: 128).
+Parser-level defense: `parse_type_need_response()` deduplicates types and filters
+C primitives.
+
+---
+
 ## Summary
 
 | ID | Title | Severity | Category |
@@ -190,3 +200,4 @@ understanding the model's confidence distribution on this task.
 | ~~B6~~ | ~~No full compile+link validation~~ | ~~Design gap~~ | ✓ Fixed |
 | B7 | Generated code: logic bugs | Model quality | Code output |
 | B8 | Deterministic reproduction across runs | Observation | Benchmark |
+| ~~B9~~ | ~~Scaffold: repetition loop (output caps)~~ | ~~Bug~~ | ✓ Fixed |

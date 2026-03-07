@@ -449,7 +449,7 @@ class TestScaffoldRawResponseContainsLLMOutput:
         ]
 
         call_count = -1
-        def _complete(prompt, system=None, *, sub_stage=None):
+        def _complete(prompt, system=None, *, sub_stage=None, max_tokens=None):
             nonlocal call_count
             call_count += 1
             return MagicMock(

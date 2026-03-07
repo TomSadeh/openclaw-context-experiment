@@ -304,6 +304,54 @@ class TestRunOrchestrator:
         assert "test_implement" in pass_types
 
     @patch("clean_room_agent.orchestrator.runner.capture_note")
+    @patch("clean_room_agent.orchestrator.runner.execute_implement")
+    @patch("clean_room_agent.orchestrator.runner.execute_plan")
+    @patch("clean_room_agent.orchestrator.runner.run_pipeline")
+    @patch("clean_room_agent.orchestrator.runner.get_connection")
+    def test_language_lock_rejects_mismatched_part_plan(
+        self,
+        mock_get_conn,
+        mock_pipeline,
+        mock_exec_plan,
+        mock_exec_impl,
+        mock_capture_note,
+        tmp_path,
+    ):
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.execute.return_value.lastrowid = 1
+        mock_raw_conn.execute.return_value.fetchone.return_value = {"id": 1}
+        mock_session_conn = MagicMock()
+        mock_get_conn.side_effect = lambda role, **kw: (
+            mock_raw_conn if role == "raw" else mock_session_conn
+        )
+
+        mock_pipeline.return_value = _make_context()
+        c_part_plan = PartPlan(
+            part_id="p1",
+            task_summary="Part 1",
+            steps=[PlanStep(id="s1", description="Step 1", target_files=["a.c"])],
+            rationale="One C step",
+        )
+        mock_exec_plan.side_effect = [
+            _make_roadmap(),
+            _make_meta_plan(),
+            c_part_plan,
+        ]
+
+        (tmp_path / ".clean_room" / "tmp").mkdir(parents=True)
+        config = _make_config()
+        config["project"] = {
+            "enforce_single_language": True,
+            "primary_language": "python",
+        }
+
+        from clean_room_agent.orchestrator.runner import run_orchestrator
+
+        result = run_orchestrator("Test task", tmp_path, config)
+        assert result.status == "failed"
+        mock_exec_impl.assert_not_called()
+
+    @patch("clean_room_agent.orchestrator.runner.capture_note")
     @patch("clean_room_agent.orchestrator.runner.execute_test_implement")
     @patch("clean_room_agent.orchestrator.runner.run_validation")
     @patch("clean_room_agent.orchestrator.runner.apply_edits")
@@ -748,6 +796,40 @@ class TestRunSinglePass:
 
         assert result.status == "complete"
         assert result.steps_completed == 1
+
+    @patch("clean_room_agent.orchestrator.runner.execute_implement")
+    @patch("clean_room_agent.orchestrator.runner.run_pipeline")
+    @patch("clean_room_agent.orchestrator.runner.get_connection")
+    def test_single_pass_language_lock_rejects_mismatched_artifact(
+        self, mock_get_conn, mock_pipeline, mock_exec_impl, tmp_path,
+    ):
+        mock_raw_conn = MagicMock()
+        mock_raw_conn.execute.return_value.lastrowid = 1
+        mock_raw_conn.execute.return_value.fetchone.return_value = {"id": 1}
+        mock_get_conn.return_value = mock_raw_conn
+
+        plan = PlanArtifact(
+            task_summary="Fix bug",
+            roadmap={"problem": "Fix bug", "goals": ["Fix bug"]},
+            affected_files=[{"path": "a.c"}],
+            execution_order=["p1"],
+            rationale="test",
+        )
+        plan_file = tmp_path / "plan.json"
+        plan_file.write_text(json.dumps(plan.to_dict()))
+
+        config = _make_config()
+        config["project"] = {
+            "enforce_single_language": True,
+            "primary_language": "python",
+        }
+
+        from clean_room_agent.orchestrator.runner import run_single_pass
+
+        result = run_single_pass("Fix bug", tmp_path, config, plan_path=plan_file)
+        assert result.status == "failed"
+        mock_pipeline.assert_not_called()
+        mock_exec_impl.assert_not_called()
 
     @patch("clean_room_agent.orchestrator.runner.run_validation")
     @patch("clean_room_agent.orchestrator.runner.apply_edits")
@@ -2313,4 +2395,3 @@ class TestWorkingDocAndReportIntegration:
         event_types = [call.kwargs.get("event_type") for call in mock_audit.call_args_list]
         assert "generation_started" in event_types
         assert "generation_failed" in event_types
-

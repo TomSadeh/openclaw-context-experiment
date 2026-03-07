@@ -121,25 +121,31 @@ class LLMClient:
             if getattr(sys, "stderr", None) is not None:
                 sys.stderr.write(f"LLMClient.__del__ cleanup failed: {e}\n")
 
-    def complete(self, prompt: str, system: str | None = None) -> LLMResponse:
-        """Send a completion request to Ollama. Fail-fast, no retry."""
+    def complete(self, prompt: str, system: str | None = None, *, max_tokens: int | None = None) -> LLMResponse:
+        """Send a completion request to Ollama. Fail-fast, no retry.
+
+        max_tokens overrides self.config.max_tokens for this call only.
+        Use it for micro-stages that need far less output budget than the
+        global default (e.g. scaffold binary stages needing ~50 tokens).
+        """
+        effective_max_tokens = max_tokens if max_tokens is not None else self.config.max_tokens
         # R3: Budget-validate input before sending
         # Conservative estimate to avoid undercounting (matches batch sizing)
         input_tokens = (len(prompt) + (len(system) if system else 0)) // CHARS_PER_TOKEN_CONSERVATIVE
-        available = self.config.context_window - self.config.max_tokens
+        available = self.config.context_window - effective_max_tokens
         if input_tokens > available:
             raise ValueError(
                 f"Input too large for model context window: ~{input_tokens} tokens "
                 f"estimated, but only {available} tokens available "
                 f"(context_window={self.config.context_window}, "
-                f"max_tokens={self.config.max_tokens}). "
+                f"max_tokens={effective_max_tokens}). "
                 f"Batch or pre-filter the input."
             )
 
-        # Dynamic output budget: capped to max_tokens to prevent runaway generation
+        # Dynamic output budget: capped to effective_max_tokens to prevent runaway generation
         # T69: Clamp to positive to prevent Ollama rejection on estimation error
         remaining = self.config.context_window - input_tokens - OUTPUT_MARGIN_TOKENS
-        num_predict = max(1, min(remaining, self.config.max_tokens))
+        num_predict = max(1, min(remaining, effective_max_tokens))
 
         url = f"{self.config.base_url}/api/generate"
         payload = {
@@ -211,7 +217,7 @@ class LoggedLLMClient:
     def config(self) -> ModelConfig:
         return self._client.config
 
-    def complete(self, prompt: str, system: str | None = None, *, sub_stage: str | None = None) -> LLMResponse:
+    def complete(self, prompt: str, system: str | None = None, *, sub_stage: str | None = None, max_tokens: int | None = None) -> LLMResponse:
         """Send a completion request and record the full I/O.
 
         Failed calls are recorded with error info for traceability (T70),
@@ -219,7 +225,7 @@ class LoggedLLMClient:
         """
         start = time.monotonic()
         try:
-            response = self._client.complete(prompt, system=system)
+            response = self._client.complete(prompt, system=system, max_tokens=max_tokens)
         except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
             elapsed = int((time.monotonic() - start) * 1000)
             self.calls.append({
@@ -283,9 +289,9 @@ class EnvironmentLLMClient:
     def __getattr__(self, name):
         return getattr(self._inner, name)
 
-    def complete(self, prompt: str, system: str | None = None, *, sub_stage: str | None = None) -> LLMResponse:
+    def complete(self, prompt: str, system: str | None = None, *, sub_stage: str | None = None, max_tokens: int | None = None) -> LLMResponse:
         enriched = f"{self._brief}\n\n{prompt}" if self._brief else prompt
-        return self._inner.complete(enriched, system=system, sub_stage=sub_stage)
+        return self._inner.complete(enriched, system=system, sub_stage=sub_stage, max_tokens=max_tokens)
 
     def __enter__(self):
         return self

@@ -52,6 +52,7 @@ def extract_precision_symbols(
     *,
     max_callees: int = MAX_CALLEES,
     max_callers: int = MAX_CALLERS,
+    target_language: str | None = None,
 ) -> list[dict]:
     """Extract candidate symbols from included files with edge info.
 
@@ -66,6 +67,8 @@ def extract_precision_symbols(
     for fid in file_ids:
         f = kb.get_file_by_id(fid)
         if f:
+            if target_language is not None and f.language != target_language:
+                continue
             file_cache[fid] = (f.path, f.language)
             file_source_cache[fid] = f.file_source
 
@@ -308,6 +311,9 @@ class PrecisionStage:
             context.included_file_ids, task, kb,
             max_callees=resolve_retrieval_param(rp, "max_callees"),
             max_callers=resolve_retrieval_param(rp, "max_callers"),
+            target_language=(
+                context.primary_language if context.enforce_single_language else None
+            ),
         )
         classified = classify_symbols(candidates, task, llm, kb=kb)
 

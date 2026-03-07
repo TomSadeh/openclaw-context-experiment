@@ -26,6 +26,17 @@ from clean_room_agent.retrieval.utils import parse_json_response
 _C_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _ALLOWED_TYPE_KINDS = frozenset({"struct", "enum", "typedef", "union"})
 
+# C primitive / builtin types that should never appear in needed_types.
+# A 2B model commonly lists these when hitting a repetition loop.
+_C_PRIMITIVE_TYPES = frozenset({
+    "void", "char", "short", "int", "long", "float", "double",
+    "signed", "unsigned", "bool", "_Bool",
+    "size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t",
+    "int8_t", "int16_t", "int32_t", "int64_t",
+    "uint8_t", "uint16_t", "uint32_t", "uint64_t",
+    "FILE", "va_list", "time_t", "clock_t",
+})
+
 
 def _expect_json_object(text: str, context: str) -> dict:
     data = parse_json_response(text, context=context)
@@ -54,6 +65,7 @@ def parse_type_need_response(text: str) -> dict:
         raise ValueError("type_need.system_includes must be a list")
 
     out_types: list[dict[str, str]] = []
+    seen_names: set[str] = set()
     for i, item in enumerate(needed_types):
         if not isinstance(item, dict):
             raise ValueError(f"type_need.needed_types[{i}] must be an object")
@@ -62,6 +74,12 @@ def parse_type_need_response(text: str) -> dict:
             raise ValueError(f"type_need.needed_types[{i}].name must be a non-empty string")
         if not _C_IDENTIFIER_RE.match(name):
             raise ValueError(f"type_need.needed_types[{i}].name is not a valid C identifier: {name!r}")
+        if name in seen_names:
+            continue
+        if name in _C_PRIMITIVE_TYPES:
+            logger.warning("type_need: filtered primitive type %r from needed_types", name)
+            continue
+        seen_names.add(name)
         out_types.append({"name": name})
 
     out_includes: list[str] = []

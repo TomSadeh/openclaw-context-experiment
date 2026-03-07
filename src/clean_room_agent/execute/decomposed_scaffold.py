@@ -52,6 +52,20 @@ from clean_room_agent.retrieval.dataclasses import ContextPackage
 
 logger = logging.getLogger(__name__)
 
+# Per-stage output caps (tokens).  Scaffold micro-stages need far less output
+# than the global max_tokens (typically 4096).  Without caps, a 2B model hits
+# token generation cliffs and fills the entire output budget with duplicates
+# (e.g. hundreds of {"name": "int"} entries), which truncates mid-JSON and
+# causes parse failures.
+_SCAFFOLD_STAGE_MAX_TOKENS: dict[str, int] = {
+    "type_need": 512,
+    "type_fields": 512,
+    "type_validity": 128,
+    "func_return": 128,
+    "func_params_shape": 256,
+    "func_sig_validity": 128,
+}
+
 _C_FAMILY_SUFFIXES = frozenset({".c", ".h"})
 _C_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -372,7 +386,7 @@ def _run_type_need_stage(
             prior_stage_output=prior_output,
             cumulative_diff=cumulative_diff,
         )
-        response = llm.complete(user, system=system, sub_stage="type_need")
+        response = llm.complete(user, system=system, sub_stage="type_need", max_tokens=_SCAFFOLD_STAGE_MAX_TOKENS["type_need"])
         parsed = parse_type_need_response(response.text)
 
         raw_by_function[seed.name] = response.text
@@ -445,7 +459,7 @@ def _run_type_fields_stage(
             prior_stage_output=prior_output,
             cumulative_diff=cumulative_diff,
         )
-        response = llm.complete(user, system=system, sub_stage="type_fields")
+        response = llm.complete(user, system=system, sub_stage="type_fields", max_tokens=_SCAFFOLD_STAGE_MAX_TOKENS["type_fields"])
         parsed = parse_type_fields_response(response.text)
         raw_by_type[type_name] = response.text
 
@@ -518,7 +532,7 @@ def _run_type_validity_stage(
                 prior_stage_output=prior_output,
                 cumulative_diff=cumulative_diff,
             )
-            response = llm.complete(user, system=system, sub_stage="type_validity")
+            response = llm.complete(user, system=system, sub_stage="type_validity", max_tokens=_SCAFFOLD_STAGE_MAX_TOKENS["type_validity"])
             raw_key = current_type.name if attempt == 0 else f"{current_type.name}#retry{attempt}"
             raw_by_type[raw_key] = response.text
 
@@ -586,7 +600,7 @@ def _regenerate_type_fields_once(
         prior_stage_output=prior_output,
         cumulative_diff=cumulative_diff,
     )
-    response = llm.complete(user, system=system, sub_stage="type_fields")
+    response = llm.complete(user, system=system, sub_stage="type_fields", max_tokens=_SCAFFOLD_STAGE_MAX_TOKENS["type_fields"])
     parsed = parse_type_fields_response(response.text)
     if parsed["name"] != interface_type.name:
         raise ValueError(
@@ -649,7 +663,7 @@ def _run_signature_stage(
                 prior_stage_output=prior_return,
                 cumulative_diff=cumulative_diff,
             )
-            return_response = llm.complete(user, system=system, sub_stage="func_return")
+            return_response = llm.complete(user, system=system, sub_stage="func_return", max_tokens=_SCAFFOLD_STAGE_MAX_TOKENS["func_return"])
             return_type = parse_func_return_response(return_response.text)
             return_key = seed.name if attempt == 0 else f"{seed.name}#retry{attempt}"
             raw_return[return_key] = return_response.text
@@ -672,7 +686,7 @@ def _run_signature_stage(
                 prior_stage_output=prior_shape,
                 cumulative_diff=cumulative_diff,
             )
-            shape_response = llm.complete(user, system=system, sub_stage="func_params_shape")
+            shape_response = llm.complete(user, system=system, sub_stage="func_params_shape", max_tokens=_SCAFFOLD_STAGE_MAX_TOKENS["func_params_shape"])
             shape = parse_func_param_shape_response(shape_response.text)
             raw_shape[return_key] = shape_response.text
 
@@ -697,7 +711,7 @@ def _run_signature_stage(
                 prior_stage_output=prior_validity,
                 cumulative_diff=cumulative_diff,
             )
-            valid_response = llm.complete(user, system=system, sub_stage="func_sig_validity")
+            valid_response = llm.complete(user, system=system, sub_stage="func_sig_validity", max_tokens=_SCAFFOLD_STAGE_MAX_TOKENS["func_sig_validity"])
             raw_validity[return_key] = valid_response.text
 
             if parse_func_signature_validity_response(valid_response.text):

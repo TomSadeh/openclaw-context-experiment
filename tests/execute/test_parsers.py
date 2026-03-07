@@ -1,5 +1,7 @@
 """Tests for Phase 3 response parsers."""
 
+import json
+
 import pytest
 
 from clean_room_agent.execute.dataclasses import (
@@ -45,8 +47,9 @@ class TestParsePlanResponseMetaPlan:
 
     def test_with_markdown_fencing(self):
         text = '```json\n{"task_summary": "t", "parts": [{"id": "p1", "description": "d"}], "rationale": "r"}\n```'
-        with pytest.raises(ValueError, match="markdown code fences are not allowed"):
-            parse_plan_response(text, "meta_plan")
+        result = parse_plan_response(text, "meta_plan")
+        assert result.task_summary == "t"
+        assert result.parts[0].id == "p1"
 
     def test_invalid_json_raises(self):
         with pytest.raises(ValueError, match="Failed to parse"):
@@ -612,6 +615,48 @@ class TestScaffoldStageParsers:
         }"""
         with pytest.raises(ValueError, match="valid C identifier"):
             parse_type_need_response(text)
+
+    def test_parse_type_need_dedup(self):
+        text = json.dumps({
+            "needed_types": [
+                {"name": "TestRunner"},
+                {"name": "TestRunner"},
+                {"name": "TestRunner"},
+            ],
+            "system_includes": ["stdio.h"],
+        })
+        parsed = parse_type_need_response(text)
+        assert len(parsed["needed_types"]) == 1
+        assert parsed["needed_types"][0]["name"] == "TestRunner"
+
+    def test_parse_type_need_filters_primitives(self):
+        text = json.dumps({
+            "needed_types": [
+                {"name": "int"},
+                {"name": "TestRegistry"},
+                {"name": "char"},
+                {"name": "size_t"},
+            ],
+            "system_includes": [],
+        })
+        parsed = parse_type_need_response(text)
+        assert len(parsed["needed_types"]) == 1
+        assert parsed["needed_types"][0]["name"] == "TestRegistry"
+
+    def test_parse_type_need_dedup_and_filter_combined(self):
+        text = json.dumps({
+            "needed_types": [
+                {"name": "int"},
+                {"name": "int"},
+                {"name": "Config"},
+                {"name": "Config"},
+                {"name": "void"},
+            ],
+            "system_includes": ["stdlib.h"],
+        })
+        parsed = parse_type_need_response(text)
+        assert len(parsed["needed_types"]) == 1
+        assert parsed["needed_types"][0]["name"] == "Config"
 
     def test_parse_type_fields_valid(self):
         text = """{

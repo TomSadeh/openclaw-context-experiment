@@ -10,6 +10,7 @@ from clean_room_agent.config import (
     load_config,
     require_environment_config,
     require_models_config,
+    resolve_project_language_policy,
 )
 
 
@@ -61,6 +62,37 @@ class TestRequireModelsConfig:
         result = require_models_config(config)
         assert result["provider"] == "ollama"
         assert result["coding"] == "x"
+
+
+class TestResolveProjectLanguagePolicy:
+    def test_none_config_defaults_to_unlocked(self):
+        result = resolve_project_language_policy(None)
+        assert result == {"enforce_single_language": False, "primary_language": None}
+
+    def test_missing_project_section_defaults_to_unlocked(self):
+        result = resolve_project_language_policy({"models": {}})
+        assert result == {"enforce_single_language": False, "primary_language": None}
+
+    def test_enforce_requires_primary_language(self):
+        with pytest.raises(RuntimeError, match="requires project.primary_language"):
+            resolve_project_language_policy({
+                "project": {"enforce_single_language": True},
+            })
+
+    def test_invalid_primary_language_raises(self):
+        with pytest.raises(RuntimeError, match="must be one of"):
+            resolve_project_language_policy({
+                "project": {"primary_language": "javascript"},
+            })
+
+    def test_valid_locked_policy(self):
+        result = resolve_project_language_policy({
+            "project": {
+                "enforce_single_language": True,
+                "primary_language": "python",
+            },
+        })
+        assert result == {"enforce_single_language": True, "primary_language": "python"}
 
 
 class TestCreateDefaultConfig:
@@ -128,6 +160,13 @@ class TestCreateDefaultConfig:
         config = load_config(tmp_path)
         assert "review" in config
         assert config["review"] == {}
+
+    def test_default_config_mentions_project_language_lock(self, tmp_path):
+        path = create_default_config(tmp_path)
+        content = path.read_text(encoding="utf-8")
+        assert "# [project]" in content
+        assert '# primary_language = "python"  # or "c"' in content
+        assert "# enforce_single_language = true" in content
 
 
 class TestRequireEnvironmentConfig:

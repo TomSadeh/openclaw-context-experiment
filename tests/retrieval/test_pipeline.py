@@ -114,7 +114,7 @@ def _make_mock_llm_instance():
     mock_instance.__enter__ = MagicMock(return_value=mock_instance)
     mock_instance.__exit__ = MagicMock(return_value=False)
 
-    def _recording_complete(prompt, system=None, *, sub_stage=None):
+    def _recording_complete(prompt, system=None, *, sub_stage=None, max_tokens=None):
         response = _mock_llm_complete(prompt, system)
         mock_instance.calls.append({
             "prompt": prompt,
@@ -377,7 +377,7 @@ class TestRunPipeline:
         # First context manager: task analysis succeeds
         # Second context manager: scope stage's LLM call raises
         call_count = 0
-        def _side_effect(prompt, system=None, *, sub_stage=None):
+        def _side_effect(prompt, system=None, *, sub_stage=None, max_tokens=None):
             nonlocal call_count
             call_count += 1
             if call_count <= 1:
@@ -417,7 +417,7 @@ class TestPipelineExceptionHandling:
 
         # Make the scope stage raise a TypeError (unexpected)
         call_count = 0
-        def _side_effect(prompt, system=None, *, sub_stage=None):
+        def _side_effect(prompt, system=None, *, sub_stage=None, max_tokens=None):
             nonlocal call_count
             call_count += 1
             if call_count <= 1:
@@ -454,7 +454,7 @@ class TestPipelineExceptionHandling:
         tmp_path, repo_id, fid1, fid2 = pipeline_repo
 
         call_count = 0
-        def _side_effect(prompt, system=None, *, sub_stage=None):
+        def _side_effect(prompt, system=None, *, sub_stage=None, max_tokens=None):
             nonlocal call_count
             call_count += 1
             if call_count <= 1:
@@ -496,7 +496,7 @@ class TestPipelineExceptionHandling:
 
         call_count = 0
 
-        def _side_effect(prompt, system=None, *, sub_stage=None):
+        def _side_effect(prompt, system=None, *, sub_stage=None, max_tokens=None):
             nonlocal call_count
             call_count += 1
             if call_count <= 1:
@@ -994,7 +994,7 @@ class TestPipelineRouting:
 
         call_count = 0
 
-        def _routing_skips_all(prompt, system=None, *, sub_stage=None):
+        def _routing_skips_all(prompt, system=None, *, sub_stage=None, max_tokens=None):
             nonlocal call_count
             call_count += 1
             response = MagicMock()
@@ -1043,7 +1043,7 @@ class TestPipelineRouting:
         """When routing selects only scope, precision stage is skipped."""
         tmp_path, repo_id, fid1, fid2 = pipeline_repo
 
-        def _routing_scope_only(prompt, system=None, *, sub_stage=None):
+        def _routing_scope_only(prompt, system=None, *, sub_stage=None, max_tokens=None):
             response = MagicMock()
             response.latency_ms = 100
             response.prompt_tokens = 50
@@ -1088,3 +1088,99 @@ class TestPipelineRouting:
         for c in mock_instance.calls:
             sys = c.get("system", "") or ""
             assert "code relevance judge" not in sys.lower(), "Precision stage should not have run"
+
+
+class TestLanguageLocking:
+    @patch("clean_room_agent.retrieval.pipeline.LoggedLLMClient")
+    def test_mismatched_mentioned_file_fails_fast(self, mock_llm_class, pipeline_repo):
+        tmp_path, repo_id, fid1, fid2 = pipeline_repo
+        mock_llm_class.return_value = _make_mock_llm_instance()
+        import clean_room_agent.retrieval.scope_stage  # noqa: F401
+
+        config = _make_config()
+        config["project"] = {
+            "enforce_single_language": True,
+            "primary_language": "python",
+        }
+        budget = BudgetConfig(context_window=32768, reserved_tokens=4096)
+
+        with pytest.raises(RuntimeError, match="Project language lock violation"):
+            run_pipeline(
+                raw_task="Fix src/native.c",
+                repo_path=tmp_path,
+                stage_names=["scope"],
+                budget=budget,
+                mode="plan",
+                task_id="test-lock-mention-001",
+                config=config,
+            )
+
+    @patch("clean_room_agent.retrieval.pipeline.LoggedLLMClient")
+    def test_mismatched_seed_symbol_fails_fast(self, mock_llm_class, pipeline_repo):
+        tmp_path, repo_id, fid1, fid2 = pipeline_repo
+        mock_llm_class.return_value = _make_mock_llm_instance()
+        import clean_room_agent.retrieval.scope_stage  # noqa: F401
+
+        conn = get_connection("curated", repo_path=tmp_path)
+        c_file_id = upsert_file(conn, repo_id, "src/native.c", "c", "hc", 80)
+        insert_symbol(conn, c_file_id, "native_fn", "function", 1, 3, "int native_fn(void)")
+        conn.commit()
+        conn.close()
+
+        config = _make_config()
+        config["project"] = {
+            "enforce_single_language": True,
+            "primary_language": "python",
+        }
+        budget = BudgetConfig(context_window=32768, reserved_tokens=4096)
+
+        with pytest.raises(RuntimeError, match="seed symbol"):
+            run_pipeline(
+                raw_task="Fix native_fn",
+                repo_path=tmp_path,
+                stage_names=["scope"],
+                budget=budget,
+                mode="plan",
+                task_id="test-lock-seed-symbol-001",
+                config=config,
+            )
+
+    @patch("clean_room_agent.retrieval.pipeline.LoggedLLMClient")
+    def test_python_lock_excludes_kb_retrieval_from_routing(self, mock_llm_class, pipeline_repo):
+        tmp_path, repo_id, fid1, fid2 = pipeline_repo
+        mock_llm_class.return_value = _make_mock_llm_instance()
+        import clean_room_agent.retrieval.kb_stage  # noqa: F401
+        import clean_room_agent.retrieval.scope_stage  # noqa: F401
+
+        config = _make_config()
+        config["project"] = {
+            "enforce_single_language": True,
+            "primary_language": "python",
+        }
+        budget = BudgetConfig(context_window=32768, reserved_tokens=4096)
+        task_id = "test-lock-routing-001"
+
+        run_pipeline(
+            raw_task="Fix src/main.py",
+            repo_path=tmp_path,
+            stage_names=["kb_retrieval", "scope"],
+            budget=budget,
+            mode="plan",
+            task_id=task_id,
+            config=config,
+        )
+
+        raw_conn = get_connection("raw", repo_path=tmp_path)
+        try:
+            event = raw_conn.execute(
+                "SELECT detail FROM audit_events WHERE task_id = ? "
+                "AND component = 'retrieval_pipeline' AND event_type = 'routing_decision' "
+                "ORDER BY id DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            assert event is not None
+            detail = json.loads(event["detail"])
+            assert "kb_retrieval" not in detail["available_stages"]
+            assert "kb_retrieval" not in detail["selected_stages"]
+        finally:
+            raw_conn.close()
