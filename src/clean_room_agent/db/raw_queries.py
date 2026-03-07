@@ -70,6 +70,47 @@ def insert_retrieval_decision(
     )
 
 
+def insert_kb_retrieval_decision(
+    conn: sqlite3.Connection,
+    task_id: str,
+    stage: str,
+    kb_build_id: str,
+    section_key: str,
+    included: bool,
+    *,
+    item_keys_json: str | None = None,
+    tier: str | None = None,
+    reason: str | None = None,
+) -> int:
+    """Log a KB retrieval/assembly decision. Returns the decision id."""
+    return _insert_row(
+        conn,
+        "kb_retrieval_decisions",
+        [
+            "task_id",
+            "stage",
+            "kb_build_id",
+            "section_key",
+            "item_keys_json",
+            "included",
+            "tier",
+            "reason",
+            "timestamp",
+        ],
+        [
+            task_id,
+            stage,
+            kb_build_id,
+            section_key,
+            item_keys_json,
+            int(included),
+            tier,
+            reason,
+            _now(),
+        ],
+    )
+
+
 def insert_task_run(
     conn: sqlite3.Connection,
     task_id: str,

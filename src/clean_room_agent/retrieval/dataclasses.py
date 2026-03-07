@@ -140,6 +140,7 @@ class ClassifiedSymbol:
 
 
 VALID_FILE_DETAIL_LEVELS = ("primary", "supporting", "type_context")
+VALID_FILE_ORIGIN_KINDS = ("project", "kb")
 
 
 @dataclass
@@ -153,11 +154,17 @@ class FileContent:
     detail_level: str  # primary, supporting, type_context
     included_symbols: list[str] = field(default_factory=list)
     metadata_summary: str = ""
+    origin_kind: str = "project"
+    origin_key: str = ""
 
     def __post_init__(self):
         if self.detail_level not in VALID_FILE_DETAIL_LEVELS:
             raise ValueError(
                 f"detail_level must be one of {VALID_FILE_DETAIL_LEVELS}, got {self.detail_level!r}"
+            )
+        if self.origin_kind not in VALID_FILE_ORIGIN_KINDS:
+            raise ValueError(
+                f"origin_kind must be one of {VALID_FILE_ORIGIN_KINDS}, got {self.origin_kind!r}"
             )
 
     def to_dict(self) -> dict:
@@ -171,6 +178,8 @@ class FileContent:
             "detail_level": self.detail_level,
             "included_symbols": self.included_symbols,
             "metadata_summary": self.metadata_summary,
+            "origin_kind": self.origin_kind,
+            "origin_key": self.origin_key,
         }
 
     @classmethod
@@ -185,6 +194,8 @@ class FileContent:
             detail_level=data["detail_level"],
             included_symbols=data["included_symbols"],
             metadata_summary=data["metadata_summary"],
+            origin_kind=data.get("origin_kind", "project"),
+            origin_key=data.get("origin_key", ""),
         )
 
 

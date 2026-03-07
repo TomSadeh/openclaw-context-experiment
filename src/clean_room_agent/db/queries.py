@@ -212,19 +212,6 @@ def insert_ref_section_metadata(
     )
 
 
-def upsert_kb_file_bridge(
-    conn: sqlite3.Connection,
-    file_id: int,
-    section_id: int,
-) -> None:
-    """Insert or update the bridge between a KB file row and ref_section."""
-    conn.execute(
-        "INSERT INTO kb_file_bridge (file_id, section_id) VALUES (?, ?) "
-        "ON CONFLICT(file_id) DO UPDATE SET section_id = excluded.section_id",
-        (file_id, section_id),
-    )
-
-
 def delete_ref_sections_for_source(conn: sqlite3.Connection, source_id: int) -> int:
     """Delete all sections (and their metadata) for a source. Returns count deleted."""
     conn.execute(
@@ -234,26 +221,6 @@ def delete_ref_sections_for_source(conn: sqlite3.Connection, source_id: int) -> 
     )
     cursor = conn.execute(
         "DELETE FROM ref_sections WHERE source_id = ?", (source_id,),
-    )
-    return cursor.rowcount
-
-
-def delete_bridge_files_for_source(conn: sqlite3.Connection, source_name: str) -> int:
-    """Delete bridge files and their metadata for a knowledge base source.
-
-    Deletes child-first (file_metadata before files) to maintain referential integrity.
-    Scoped to file_source='knowledge_base' with path prefix 'kb/{source_name}/'.
-    Returns the number of files rows deleted.
-    """
-    pattern = f"kb/{source_name}/%"
-    conn.execute(
-        "DELETE FROM file_metadata WHERE file_id IN "
-        "(SELECT id FROM files WHERE file_source = 'knowledge_base' AND path LIKE ?)",
-        (pattern,),
-    )
-    cursor = conn.execute(
-        "DELETE FROM files WHERE file_source = 'knowledge_base' AND path LIKE ?",
-        (pattern,),
     )
     return cursor.rowcount
 
@@ -332,20 +299,6 @@ def get_ref_items_by_ids(
     # Return in requested order
     by_id = {r["id"]: dict(r) for r in rows}
     return [by_id[i] for i in item_ids if i in by_id]
-
-
-def get_ref_section_content_by_file_id(
-    conn: sqlite3.Connection,
-    file_id: int,
-) -> str | None:
-    """Get reference section content via the explicit KB bridge table."""
-    row = conn.execute(
-        "SELECT rs.content FROM kb_file_bridge kfb "
-        "JOIN ref_sections rs ON rs.id = kfb.section_id "
-        "WHERE kfb.file_id = ?",
-        (file_id,),
-    ).fetchone()
-    return row["content"] if row else None
 
 
 def clear_file_children(conn: sqlite3.Connection, file_id: int) -> None:

@@ -1,6 +1,7 @@
 """TOML config loader and validation."""
 
 import logging
+import os
 import tomllib
 from pathlib import Path
 
@@ -109,6 +110,44 @@ def resolve_project_language_policy(config: dict | None) -> dict:
     }
 
 
+def resolve_kb_database_path(
+    repo_path: Path,
+    config: dict | None = None,
+) -> Path:
+    """Resolve the shared KB database path.
+
+    Resolution order:
+    1. [kb].database in project config
+    2. CRA_KB_DATABASE environment variable
+    3. ~/.clean_room/kb.sqlite
+    """
+    if config is None:
+        config = load_config(repo_path)
+
+    kb_section = None
+    if config is not None:
+        kb_section = config.get("kb")
+        if kb_section is not None and not isinstance(kb_section, dict):
+            raise RuntimeError(
+                f"[kb] in config.toml must be a table, got {type(kb_section).__name__}"
+            )
+
+    if isinstance(kb_section, dict):
+        explicit = kb_section.get("database")
+        if explicit is not None:
+            if not isinstance(explicit, str):
+                raise RuntimeError(
+                    "kb.database in config.toml must be a string path"
+                )
+            return Path(explicit).expanduser().resolve()
+
+    env_path = os.environ.get("CRA_KB_DATABASE")
+    if env_path:
+        return Path(env_path).expanduser().resolve()
+
+    return (Path.home() / ".clean_room" / "kb.sqlite").resolve()
+
+
 def create_default_config(repo_path: Path) -> Path:
     """Create a default config.toml in .clean_room/. Returns the path."""
     clean_room = repo_path / ".clean_room"
@@ -168,6 +207,9 @@ def create_default_config(repo_path: Path) -> Path:
         '# [project]\n'
         '# primary_language = "python"  # or "c"\n'
         '# enforce_single_language = true\n'
+        '\n'
+        '# [kb]\n'
+        '# database = "~/.clean_room/kb.sqlite"\n'
         '\n'
         '[testing]\n'
         'test_command = "pytest tests/ --basetemp .pytest_tmp"\n'

@@ -19,6 +19,7 @@ from clean_room_agent.retrieval.dataclasses import (
     TaskQuery,
 )
 from clean_room_agent.retrieval.stage import StageContext
+from clean_room_agent.retrieval.stage import KBSectionSelection
 
 
 @pytest.fixture
@@ -185,18 +186,35 @@ class TestAssembleContext:
     def test_kb_file_renders_selected_items(self, task, source_files):
         budget = BudgetConfig(context_window=32768, reserved_tokens=4096)
         ctx = StageContext(task=task, repo_id=1, repo_path=str(source_files))
-        ctx.scoped_files = [
-            ScopedFile(file_id=10, path="kb/knr2/ch1", language="text",
-                       tier=4, relevance="relevant"),
+        ctx.kb_selections = [
+            KBSectionSelection(
+                section_id=10,
+                section_key="knr2:ch1",
+                source_name="knr2",
+                section_path="ch1",
+                display_path="kb/knr2/ch1",
+                tier=4,
+                reason="kb_retrieval: concept=stdio",
+                selected_item_ids=[101, 102],
+                selected_item_keys=["knr2:ch1#item:0", "knr2:ch1#item:1"],
+            ),
         ]
-        ctx.included_file_ids = {10}
-        ctx.selected_kb_items = {10: [101, 102]}
 
-        kb = MagicMock()
-        kb.get_file_metadata_batch.return_value = {}
-        kb.get_ref_items_for_file.return_value = [
+        kb_access = MagicMock()
+        kb_access.get_section_context_batch.return_value = {
+            10: {
+                "section_id": 10,
+                "source_name": "knr2",
+                "source_type": "book",
+                "domain": "stdio",
+                "header": "<stdio.h>",
+                "related_functions": "printf",
+            },
+        }
+        kb_access.get_items_by_keys.return_value = [
             SimpleNamespace(
                 id=101,
+                item_key="knr2:ch1#item:0",
                 item_type="code_snippet",
                 label="hello world",
                 start_line=1,
@@ -205,6 +223,7 @@ class TestAssembleContext:
             ),
             SimpleNamespace(
                 id=102,
+                item_key="knr2:ch1#item:1",
                 item_type="explanation",
                 label="printf explanation",
                 start_line=5,
@@ -213,28 +232,53 @@ class TestAssembleContext:
             ),
         ]
 
-        pkg = assemble_context(ctx, budget, source_files, kb=kb)
+        pkg = assemble_context(ctx, budget, source_files, kb_access=kb_access)
 
         assert len(pkg.files) == 1
         assert pkg.files[0].path == "kb/knr2/ch1"
+        assert pkg.files[0].origin_kind == "kb"
+        assert pkg.files[0].origin_key == "knr2:ch1"
         assert "[code_snippet] hello world" in pkg.files[0].content
         assert "[explanation] printf explanation" in pkg.files[0].content
-        kb.get_ref_items_for_file.assert_called_once_with(10, item_ids=[101, 102])
+        kb_access.get_items_by_keys.assert_called_once_with(
+            ["knr2:ch1#item:0", "knr2:ch1#item:1"]
+        )
 
     def test_kb_file_without_selected_items_default_denied(self, task, source_files):
         budget = BudgetConfig(context_window=32768, reserved_tokens=4096)
         ctx = StageContext(task=task, repo_id=1, repo_path=str(source_files))
-        ctx.scoped_files = [
-            ScopedFile(file_id=10, path="kb/knr2/ch1", language="text",
-                       tier=4, relevance="relevant"),
+        ctx.kb_selections = [
+            KBSectionSelection(
+                section_id=10,
+                section_key="knr2:ch1",
+                source_name="knr2",
+                section_path="ch1",
+                display_path="kb/knr2/ch1",
+                tier=4,
+                reason="kb_retrieval: concept=stdio",
+                selected_item_ids=[],
+                selected_item_keys=[],
+            ),
         ]
-        ctx.included_file_ids = {10}
 
-        pkg = assemble_context(ctx, budget, source_files)
+        kb_access = MagicMock()
+        kb_access.get_section_context_batch.return_value = {
+            10: {
+                "section_id": 10,
+                "source_name": "knr2",
+                "source_type": "book",
+            },
+        }
+        kb_access.get_items_by_keys.return_value = []
+
+        pkg = assemble_context(ctx, budget, source_files, kb_access=kb_access)
 
         assert pkg.files == []
         decisions = pkg.metadata["assembly_decisions"]
-        assert any("KB file has no selected items" in decision["reason"] for decision in decisions)
+        assert any(
+            "KB selection has no selected items" in decision["reason"]
+            for decision in decisions
+        )
 
     def test_irrelevant_files_excluded(self, task, source_files):
         budget = BudgetConfig(context_window=32768, reserved_tokens=4096)

@@ -49,3 +49,13 @@ def title_to_path(title: str) -> str:
     # Strip leading/trailing underscores, collapse runs
     path = re.sub(r"_+", "_", path).strip("_")
     return path[:60]  # Limit length
+
+def make_section_key(source_name: str, section_path: str) -> str:
+    """Build the stable key for a KB section."""
+    return f"{source_name}:{section_path}"
+
+
+def make_item_key(section_key: str, ordering: int) -> str:
+    """Build the stable key for a KB item."""
+    return f"{section_key}#item:{ordering}"
+

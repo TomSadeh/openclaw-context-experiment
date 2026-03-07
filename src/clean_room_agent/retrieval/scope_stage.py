@@ -5,6 +5,7 @@ from typing import NamedTuple
 
 from clean_room_agent.llm.client import LLMClient
 from clean_room_agent.query.api import KnowledgeBase
+from clean_room_agent.query.kb_access import KBAccess
 from clean_room_agent.retrieval.batch_judgment import run_binary_judgment
 from clean_room_agent.retrieval.dataclasses import ScopedFile, TaskQuery
 from clean_room_agent.retrieval.stage import StageContext, register_stage, resolve_retrieval_param
@@ -225,6 +226,7 @@ class ScopeStage:
         self,
         context: StageContext,
         kb: KnowledgeBase,
+        kb_access: KBAccess | None,
         task: TaskQuery,
         llm: LLMClient,
     ) -> StageContext:

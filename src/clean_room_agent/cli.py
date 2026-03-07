@@ -166,7 +166,7 @@ def index_kb(repo_path, kb_path, sources, verbose):
     click.echo(f"Knowledge base indexing complete")
     click.echo(f"  Sources indexed: {result.sources_indexed}")
     click.echo(f"  Sections total:  {result.sections_total}")
-    click.echo(f"  Bridge files:    {result.bridge_files_created}")
+    click.echo(f"  KB build ID:     {result.kb_build_id}")
     click.echo(f"  Duration:        {result.duration_ms}ms")
     if result.errors:
         click.echo(f"  Errors:          {len(result.errors)}")

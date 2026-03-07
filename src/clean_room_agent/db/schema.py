@@ -13,6 +13,32 @@ def _migrate_add_column(conn: sqlite3.Connection, table: str, column_def: str) -
         raise
 
 
+def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (table,),
+    ).fetchone()
+    return row is not None
+
+
+def _purge_legacy_kb_artifacts(conn: sqlite3.Connection) -> None:
+    """Remove obsolete KB bridge artifacts from curated DBs."""
+    if _table_exists(conn, "file_metadata"):
+        conn.execute(
+            "DELETE FROM file_metadata WHERE file_id IN "
+            "(SELECT id FROM files WHERE file_source = 'knowledge_base')"
+        )
+    if _table_exists(conn, "files"):
+        conn.execute("DELETE FROM files WHERE file_source = 'knowledge_base'")
+    conn.executescript("""
+        DROP TABLE IF EXISTS ref_section_metadata;
+        DROP TABLE IF EXISTS ref_items;
+        DROP TABLE IF EXISTS kb_file_bridge;
+        DROP TABLE IF EXISTS ref_sections;
+        DROP TABLE IF EXISTS ref_sources;
+    """)
+
+
 def create_curated_schema(conn: sqlite3.Connection) -> None:
     """Create curated DB tables and indexes. Idempotent."""
     conn.executescript("""
@@ -98,46 +124,6 @@ def create_curated_schema(conn: sqlite3.Connection) -> None:
             deployed_at TEXT NOT NULL
         );
 
-        -- Knowledge base reference tables
-        CREATE TABLE IF NOT EXISTS ref_sources (
-            id INTEGER PRIMARY KEY,
-            name TEXT NOT NULL UNIQUE,
-            source_type TEXT NOT NULL,
-            path TEXT NOT NULL,
-            format TEXT NOT NULL,
-            indexed_at TEXT NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS ref_sections (
-            id INTEGER PRIMARY KEY,
-            source_id INTEGER NOT NULL REFERENCES ref_sources(id),
-            title TEXT NOT NULL,
-            section_path TEXT NOT NULL,
-            content TEXT NOT NULL,
-            content_hash TEXT NOT NULL,
-            size_bytes INTEGER NOT NULL,
-            section_type TEXT NOT NULL,
-            parent_section_id INTEGER REFERENCES ref_sections(id),
-            source_file TEXT,
-            start_line INTEGER,
-            end_line INTEGER,
-            ordering INTEGER NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS ref_section_metadata (
-            section_id INTEGER PRIMARY KEY REFERENCES ref_sections(id),
-            domain TEXT,
-            concepts TEXT,
-            c_standard TEXT,
-            header TEXT,
-            related_functions TEXT
-        );
-
-        CREATE TABLE IF NOT EXISTS kb_file_bridge (
-            file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
-            section_id INTEGER NOT NULL UNIQUE REFERENCES ref_sections(id) ON DELETE CASCADE
-        );
-
         -- Indexes
         CREATE UNIQUE INDEX IF NOT EXISTS idx_repos_path ON repos(path);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_files_repo_path ON files(repo_id, path);
@@ -150,32 +136,11 @@ def create_curated_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_file_metadata_domain ON file_metadata(domain);
         CREATE INDEX IF NOT EXISTS idx_file_metadata_module ON file_metadata(module);
         CREATE INDEX IF NOT EXISTS idx_adapter_stage_active ON adapter_metadata(stage_name, active);
-        CREATE INDEX IF NOT EXISTS idx_ref_sections_source ON ref_sections(source_id);
-        CREATE INDEX IF NOT EXISTS idx_ref_sections_parent ON ref_sections(parent_section_id);
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_ref_sections_source_path ON ref_sections(source_id, section_path);
-        CREATE INDEX IF NOT EXISTS idx_ref_section_metadata_domain ON ref_section_metadata(domain);
-        CREATE INDEX IF NOT EXISTS idx_kb_file_bridge_section ON kb_file_bridge(section_id);
-
-        -- Knowledge base item extraction (sub-section level)
-        CREATE TABLE IF NOT EXISTS ref_items (
-            id INTEGER PRIMARY KEY,
-            section_id INTEGER NOT NULL REFERENCES ref_sections(id),
-            item_type TEXT NOT NULL,
-            start_line INTEGER NOT NULL,
-            end_line INTEGER NOT NULL,
-            content TEXT NOT NULL,
-            confidence TEXT NOT NULL,
-            label TEXT,
-            needs_review INTEGER NOT NULL DEFAULT 0,
-            ordering INTEGER NOT NULL
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_ref_items_section ON ref_items(section_id);
-        CREATE INDEX IF NOT EXISTS idx_ref_items_type ON ref_items(item_type);
     """)
 
     # Migration: add file_source column for existing DBs
     _migrate_add_column(conn, "files", "file_source TEXT NOT NULL DEFAULT 'project'")
+    _purge_legacy_kb_artifacts(conn)
 
 
 def create_raw_schema(conn: sqlite3.Connection) -> None:
@@ -234,6 +199,19 @@ def create_raw_schema(conn: sqlite3.Connection) -> None:
             detail_level TEXT,
             tier TEXT,
             included INTEGER NOT NULL,
+            reason TEXT,
+            timestamp TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS kb_retrieval_decisions (
+            id INTEGER PRIMARY KEY,
+            task_id TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            kb_build_id TEXT NOT NULL,
+            section_key TEXT NOT NULL,
+            item_keys_json TEXT,
+            included INTEGER NOT NULL,
+            tier TEXT,
             reason TEXT,
             timestamp TEXT NOT NULL
         );
@@ -351,6 +329,8 @@ def create_raw_schema(conn: sqlite3.Connection) -> None:
 
         CREATE INDEX IF NOT EXISTS idx_audit_events_component ON audit_events(component);
         CREATE INDEX IF NOT EXISTS idx_audit_events_task_id ON audit_events(task_id);
+        CREATE INDEX IF NOT EXISTS idx_kb_retrieval_decisions_task
+            ON kb_retrieval_decisions(task_id);
 
         CREATE TABLE IF NOT EXISTS orchestrator_passes (
             id INTEGER PRIMARY KEY,

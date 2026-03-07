@@ -1434,7 +1434,7 @@ def select_kb_patterns_for_function(
     llm: LoggedLLMClient,
 ) -> list[str]:
     """Select relevant KB patterns for implementing a specific function."""
-    kb_files = [f for f in context.files if f.path.startswith("kb/")]
+    kb_files = [f for f in context.files if f.origin_kind == "kb"]
     if not kb_files:
         return []
 

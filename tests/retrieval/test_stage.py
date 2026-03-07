@@ -10,6 +10,7 @@ from clean_room_agent.retrieval.dataclasses import (
     TaskQuery,
 )
 from clean_room_agent.retrieval.stage import (
+    KBSectionSelection,
     StageContext,
     StageInfo,
     _STAGE_REGISTRY,
@@ -33,6 +34,8 @@ class TestStageContext:
         assert ctx.scoped_files == []
         assert ctx.included_file_ids == set()
         assert ctx.classified_symbols == []
+        assert ctx.kb_build_id == ""
+        assert ctx.kb_selections == []
         assert ctx.tokens_used == 0
 
     def test_get_relevant_file_ids(self, sample_task):
@@ -50,12 +53,24 @@ class TestStageContext:
             ScopedFile(file_id=1, path="a.py", language="python", tier=1)
         )
         ctx.included_file_ids.add(1)
-        ctx.selected_kb_items[99] = [7, 8]
+        ctx.kb_build_id = "kb-build-1"
+        ctx.kb_selections.append(KBSectionSelection(
+            section_id=99,
+            section_key="knr2:ch1",
+            source_name="knr2",
+            section_path="ch1",
+            display_path="kb/knr2/ch1",
+            tier=4,
+            reason="kb_retrieval: concept=stdio",
+            selected_item_ids=[7, 8],
+            selected_item_keys=["knr2:ch1#item:0", "knr2:ch1#item:1"],
+        ))
         ctx.tokens_used = 100
         ctx.stage_timings["scope"] = 500
         assert len(ctx.scoped_files) == 1
         assert 1 in ctx.included_file_ids
-        assert ctx.selected_kb_items[99] == [7, 8]
+        assert ctx.kb_build_id == "kb-build-1"
+        assert ctx.kb_selections[0].selected_item_ids == [7, 8]
 
     def test_to_dict(self, sample_task):
         ctx = StageContext(task=sample_task, repo_id=1, repo_path="/repo")
@@ -67,19 +82,36 @@ class TestStageContext:
                              start_line=1, end_line=5, detail_level="primary"),
         ]
         ctx.included_file_ids = {1}
-        ctx.selected_kb_items = {42: [1001, 1002]}
+        ctx.kb_build_id = "kb-build-42"
+        ctx.kb_selections = [
+            KBSectionSelection(
+                section_id=42,
+                section_key="cppreference:memory/malloc",
+                source_name="cppreference",
+                section_path="memory/malloc",
+                display_path="kb/cppreference/memory/malloc",
+                tier=4,
+                reason="kb_retrieval: related_function=malloc",
+                selected_item_ids=[1001, 1002],
+                selected_item_keys=[
+                    "cppreference:memory/malloc#item:0",
+                    "cppreference:memory/malloc#item:1",
+                ],
+            ),
+        ]
         ctx.tokens_used = 200
 
-        d = ctx.to_dict()
-        assert d["repo_id"] == 1
-        assert d["repo_path"] == "/repo"
-        assert len(d["scoped_files"]) == 1
-        assert d["scoped_files"][0]["path"] == "a.py"
-        assert len(d["classified_symbols"]) == 1
-        assert d["classified_symbols"][0]["name"] == "foo"
-        assert d["included_file_ids"] == [1]
-        assert d["selected_kb_items"] == {42: [1001, 1002]}
-        assert d["tokens_used"] == 200
+        data = ctx.to_dict()
+        assert data["repo_id"] == 1
+        assert data["repo_path"] == "/repo"
+        assert len(data["scoped_files"]) == 1
+        assert data["scoped_files"][0]["path"] == "a.py"
+        assert len(data["classified_symbols"]) == 1
+        assert data["classified_symbols"][0]["name"] == "foo"
+        assert data["included_file_ids"] == [1]
+        assert data["kb_build_id"] == "kb-build-42"
+        assert data["kb_selections"][0]["section_key"] == "cppreference:memory/malloc"
+        assert data["tokens_used"] == 200
 
     def test_from_dict_round_trip(self, sample_task):
         ctx = StageContext(task=sample_task, repo_id=1, repo_path="/repo")
@@ -93,33 +125,58 @@ class TestStageContext:
                              reason="context"),
         ]
         ctx.included_file_ids = {5}
-        ctx.selected_kb_items = {5: [200, 201]}
+        ctx.kb_build_id = "kb-build-99"
+        ctx.kb_selections = [
+            KBSectionSelection(
+                section_id=5,
+                section_key="knr2:ch2",
+                source_name="knr2",
+                section_path="ch2",
+                display_path="kb/knr2/ch2",
+                tier=4,
+                reason="kb_retrieval: concept=arrays",
+                selected_item_ids=[200, 201],
+                selected_item_keys=["knr2:ch2#item:0", "knr2:ch2#item:1"],
+            ),
+        ]
         ctx.tokens_used = 500
         ctx.stage_timings = {"scope": 100}
 
-        d = ctx.to_dict()
-        restored = StageContext.from_dict(d, sample_task)
+        restored = StageContext.from_dict(ctx.to_dict(), sample_task)
         assert restored.repo_id == 1
         assert len(restored.scoped_files) == 1
         assert restored.scoped_files[0].path == "x.py"
         assert len(restored.classified_symbols) == 1
         assert restored.classified_symbols[0].name == "bar"
         assert restored.included_file_ids == {5}
-        assert restored.selected_kb_items == {5: [200, 201]}
+        assert restored.kb_build_id == "kb-build-99"
+        assert restored.kb_selections[0].selected_item_ids == [200, 201]
         assert restored.tokens_used == 500
 
     def test_to_json(self, sample_task):
         ctx = StageContext(task=sample_task, repo_id=1, repo_path="/repo")
-        ctx.selected_kb_items = {5: [10]}
-        j = ctx.to_json()
-        data = json.loads(j)
+        ctx.kb_build_id = "kb-build-json"
+        ctx.kb_selections = [
+            KBSectionSelection(
+                section_id=5,
+                section_key="knr2:ch3",
+                source_name="knr2",
+                section_path="ch3",
+                display_path="kb/knr2/ch3",
+                tier=4,
+                reason="kb_retrieval: concept=pointers",
+                selected_item_ids=[10],
+                selected_item_keys=["knr2:ch3#item:0"],
+            ),
+        ]
+        data = json.loads(ctx.to_json())
         assert data["repo_id"] == 1
-        assert data["selected_kb_items"] == {"5": [10]}
+        assert data["kb_build_id"] == "kb-build-json"
+        assert data["kb_selections"][0]["selected_item_keys"] == ["knr2:ch3#item:0"]
 
 
 class TestStageRegistry:
     def test_register_and_get(self):
-        # Clean up after test
         original = dict(_STAGE_REGISTRY)
 
         @register_stage("test_stage_123", description="A test stage for unit tests")
@@ -128,13 +185,12 @@ class TestStageRegistry:
             def name(self):
                 return "test_stage_123"
 
-            def run(self, context, kb, task, llm):
+            def run(self, context, kb, kb_access, task, llm):
                 return context
 
         stage = get_stage("test_stage_123")
         assert stage.name == "test_stage_123"
 
-        # Cleanup
         _STAGE_REGISTRY.clear()
         _STAGE_REGISTRY.update(original)
 
@@ -147,7 +203,7 @@ class TestStageRegistry:
             def name(self):
                 return "test_info_stage"
 
-            def run(self, context, kb, task, llm):
+            def run(self, context, kb, kb_access, task, llm):
                 return context
 
         info = _STAGE_REGISTRY["test_info_stage"]
@@ -169,7 +225,6 @@ class TestStageRegistry:
             get_stage("nonexistent_stage_xyz")
 
     def test_builtin_stages_registered(self):
-        # Import the modules to trigger registration
         import clean_room_agent.retrieval.scope_stage  # noqa: F401
         import clean_room_agent.retrieval.precision_stage  # noqa: F401
 
@@ -180,7 +235,6 @@ class TestStageRegistry:
         assert precision.name == "precision"
 
     def test_stages_registered_via_package_import(self):
-        """B1: importing retrieval package auto-registers stages."""
         import clean_room_agent.retrieval  # noqa: F401
 
         scope = get_stage("scope")
@@ -212,10 +266,8 @@ class TestFromDictMissingKeys:
         data = {
             "repo_id": 1,
             "repo_path": "/repo",
-            # missing scoped_files
             "included_file_ids": [],
             "classified_symbols": [],
-            "selected_kb_items": {},
             "tokens_used": 0,
             "stage_timings": {},
         }
@@ -229,14 +281,12 @@ class TestFromDictMissingKeys:
             "scoped_files": [],
             "included_file_ids": [],
             "classified_symbols": [],
-            "selected_kb_items": {},
-            # missing tokens_used
             "stage_timings": {},
         }
         with pytest.raises(KeyError):
             StageContext.from_dict(data, sample_task)
 
-    def test_missing_selected_kb_items_raises(self, sample_task):
+    def test_missing_kb_fields_defaults_empty(self, sample_task):
         data = {
             "repo_id": 1,
             "repo_path": "/repo",
@@ -246,5 +296,6 @@ class TestFromDictMissingKeys:
             "tokens_used": 0,
             "stage_timings": {},
         }
-        with pytest.raises(KeyError):
-            StageContext.from_dict(data, sample_task)
+        restored = StageContext.from_dict(data, sample_task)
+        assert restored.kb_build_id == ""
+        assert restored.kb_selections == []

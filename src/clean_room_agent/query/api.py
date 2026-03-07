@@ -1,4 +1,4 @@
-"""KnowledgeBase query API — reads exclusively from the curated DB."""
+"""KnowledgeBase query API: reads exclusively from the curated DB."""
 
 import dataclasses
 import sqlite3
@@ -12,20 +12,20 @@ from clean_room_agent.query.models import (
     File,
     FileContext,
     FileMetadata,
-    RefItem,
     RepoOverview,
     Symbol,
 )
-
 
 _T = TypeVar("_T")
 
 
 def _make_row_converter(dc_type: type[_T]) -> Callable[[sqlite3.Row], _T]:
     """Create a row-to-dataclass converter using field introspection."""
-    field_names = [f.name for f in dataclasses.fields(dc_type)]
+    field_names = [field.name for field in dataclasses.fields(dc_type)]
+
     def _convert(row: sqlite3.Row) -> _T:
         return dc_type(**{name: row[name] for name in field_names})
+
     return _convert
 
 
@@ -34,11 +34,8 @@ _row_to_symbol = _make_row_converter(Symbol)
 _row_to_docstring = _make_row_converter(Docstring)
 _row_to_dep = _make_row_converter(Dependency)
 _row_to_file_metadata = _make_row_converter(FileMetadata)
-_row_to_ref_item = _make_row_converter(RefItem)
 _row_to_adapter_info = _make_row_converter(AdapterInfo)
 
-# Conservative chunk size for SQLite IN-clause variables.
-# Keeps us below the common SQLITE_MAX_VARIABLE_NUMBER default (999).
 _IN_CHUNK_SIZE = 900
 
 
@@ -50,27 +47,19 @@ class KnowledgeBase:
 
     # --- File queries ---
 
-    def get_files(
-        self, repo_id: int, language: str | None = None, include_kb: bool = False,
-    ) -> list[File]:
-        """Get indexed files for a repo.
-
-        By default excludes knowledge_base bridge files — those enter the
-        pipeline only through the KB retrieval stage, not file enumeration.
-        Pass include_kb=True to include them (e.g. for KB-specific queries).
-        """
-        source_filter = "" if include_kb else "AND file_source != 'knowledge_base'"
+    def get_files(self, repo_id: int, language: str | None = None) -> list[File]:
+        """Get indexed files for a repo."""
         if language:
             rows = self._conn.execute(
-                f"SELECT * FROM files WHERE repo_id = ? AND language = ? {source_filter}",
+                "SELECT * FROM files WHERE repo_id = ? AND language = ?",
                 (repo_id, language),
             ).fetchall()
         else:
             rows = self._conn.execute(
-                f"SELECT * FROM files WHERE repo_id = ? {source_filter}",
+                "SELECT * FROM files WHERE repo_id = ?",
                 (repo_id,),
             ).fetchall()
-        return [_row_to_file(r) for r in rows]
+        return [_row_to_file(row) for row in rows]
 
     def get_file_by_id(self, file_id: int) -> File | None:
         row = self._conn.execute(
@@ -117,7 +106,7 @@ class KnowledgeBase:
             f"WHERE {' AND '.join(conditions)}"
         )
         rows = self._conn.execute(query, params).fetchall()
-        return [_row_to_file(r) for r in rows]
+        return [_row_to_file(row) for row in rows]
 
     def get_library_files(self, repo_id: int) -> list[File]:
         """Get all files with file_source='library' for a repo."""
@@ -125,7 +114,7 @@ class KnowledgeBase:
             "SELECT * FROM files WHERE repo_id = ? AND file_source = 'library'",
             (repo_id,),
         ).fetchall()
-        return [_row_to_file(r) for r in rows]
+        return [_row_to_file(row) for row in rows]
 
     def get_file_metadata(self, file_id: int) -> FileMetadata | None:
         """Get enrichment metadata for a single file."""
@@ -139,8 +128,8 @@ class KnowledgeBase:
         if not file_ids:
             return {}
         result: dict[int, FileMetadata] = {}
-        for i in range(0, len(file_ids), _IN_CHUNK_SIZE):
-            chunk = file_ids[i:i + _IN_CHUNK_SIZE]
+        for index in range(0, len(file_ids), _IN_CHUNK_SIZE):
+            chunk = file_ids[index:index + _IN_CHUNK_SIZE]
             placeholders = ",".join("?" * len(chunk))
             rows = self._conn.execute(
                 f"SELECT * FROM file_metadata WHERE file_id IN ({placeholders})",
@@ -167,7 +156,7 @@ class KnowledgeBase:
             rows = self._conn.execute(
                 "SELECT * FROM symbols WHERE file_id = ?", (file_id,)
             ).fetchall()
-        return [_row_to_symbol(r) for r in rows]
+        return [_row_to_symbol(row) for row in rows]
 
     def search_symbols_by_name(self, repo_id: int, pattern: str) -> list[Symbol]:
         escaped = pattern.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -177,7 +166,7 @@ class KnowledgeBase:
             "WHERE f.repo_id = ? AND s.name LIKE ? ESCAPE '\\'",
             (repo_id, f"%{escaped}%"),
         ).fetchall()
-        return [_row_to_symbol(r) for r in rows]
+        return [_row_to_symbol(row) for row in rows]
 
     def get_symbol_neighbors(
         self,
@@ -203,9 +192,9 @@ class KnowledgeBase:
         else:
             raise ValueError(f"direction must be 'callers' or 'callees', got {direction!r}")
 
-        symbols = [_row_to_symbol(r) for r in rows]
+        symbols = [_row_to_symbol(row) for row in rows]
         if kinds:
-            symbols = [s for s in symbols if s.kind in kinds]
+            symbols = [symbol for symbol in symbols if symbol.kind in kinds]
         return symbols
 
     # --- Dependency queries ---
@@ -221,7 +210,7 @@ class KnowledgeBase:
             ).fetchall()
         else:
             raise ValueError(f"direction must be 'imports' or 'imported_by', got {direction!r}")
-        return [_row_to_dep(r) for r in rows]
+        return [_row_to_dep(row) for row in rows]
 
     def get_dependency_subgraph(self, file_ids: list[int], depth: int) -> list[Dependency]:
         """BFS expansion from seed files up to `depth` hops."""
@@ -240,16 +229,16 @@ class KnowledgeBase:
                 list(frontier) + list(frontier),
             ).fetchall()
             new_frontier = set()
-            for r in rows:
-                dep = _row_to_dep(r)
+            for row in rows:
+                dep = _row_to_dep(row)
                 if dep.id in seen_dep_ids:
                     continue
                 seen_dep_ids.add(dep.id)
                 all_deps.append(dep)
-                for fid in (dep.source_file_id, dep.target_file_id):
-                    if fid not in seen_files:
-                        seen_files.add(fid)
-                        new_frontier.add(fid)
+                for file_id in (dep.source_file_id, dep.target_file_id):
+                    if file_id not in seen_files:
+                        seen_files.add(file_id)
+                        new_frontier.add(file_id)
             frontier = new_frontier
 
         return all_deps
@@ -260,14 +249,14 @@ class KnowledgeBase:
         rows = self._conn.execute(
             "SELECT * FROM docstrings WHERE file_id = ?", (file_id,)
         ).fetchall()
-        return [_row_to_docstring(r) for r in rows]
+        return [_row_to_docstring(row) for row in rows]
 
     def get_rationale_comments(self, file_id: int) -> list[Comment]:
         rows = self._conn.execute(
             "SELECT * FROM inline_comments WHERE file_id = ? AND is_rationale = 1",
             (file_id,),
         ).fetchall()
-        return [self._row_to_comment(r) for r in rows]
+        return [self._row_to_comment(row) for row in rows]
 
     # --- Composite queries ---
 
@@ -285,37 +274,32 @@ class KnowledgeBase:
         )
 
     def get_repo_overview(self, repo_id: int) -> RepoOverview:
-        # File count (project + library only — KB sections are not project files)
-        _NO_KB = "AND file_source != 'knowledge_base'"
         count = self._conn.execute(
-            f"SELECT COUNT(*) FROM files WHERE repo_id = ? {_NO_KB}", (repo_id,)
+            "SELECT COUNT(*) FROM files WHERE repo_id = ?", (repo_id,)
         ).fetchone()[0]
 
-        # Language distribution
         lang_rows = self._conn.execute(
-            f"SELECT language, COUNT(*) as cnt FROM files WHERE repo_id = ? {_NO_KB} GROUP BY language",
+            "SELECT language, COUNT(*) as cnt FROM files WHERE repo_id = ? GROUP BY language",
             (repo_id,),
         ).fetchall()
-        language_counts = {r["language"]: r["cnt"] for r in lang_rows}
+        language_counts = {row["language"]: row["cnt"] for row in lang_rows}
 
-        # Domain distribution (from enrichment, may be empty)
         domain_rows = self._conn.execute(
             "SELECT m.domain, COUNT(*) as cnt FROM file_metadata m "
             "JOIN files f ON m.file_id = f.id "
-            f"WHERE f.repo_id = ? {_NO_KB} AND m.domain IS NOT NULL GROUP BY m.domain",
+            "WHERE f.repo_id = ? AND m.domain IS NOT NULL GROUP BY m.domain",
             (repo_id,),
         ).fetchall()
-        domain_counts = {r["domain"]: r["cnt"] for r in domain_rows}
+        domain_counts = {row["domain"]: row["cnt"] for row in domain_rows}
 
-        # Most connected files (by dependency count)
         dep_rows = self._conn.execute(
             "SELECT f.path, "
             "(SELECT COUNT(*) FROM dependencies WHERE source_file_id = f.id) + "
             "(SELECT COUNT(*) FROM dependencies WHERE target_file_id = f.id) as dep_count "
-            f"FROM files f WHERE f.repo_id = ? {_NO_KB} ORDER BY dep_count DESC LIMIT 10",
+            "FROM files f WHERE f.repo_id = ? ORDER BY dep_count DESC LIMIT 10",
             (repo_id,),
         ).fetchall()
-        most_connected = [(r["path"], r["dep_count"]) for r in dep_rows]
+        most_connected = [(row["path"], row["dep_count"]) for row in dep_rows]
 
         return RepoOverview(
             repo_id=repo_id,
@@ -334,164 +318,6 @@ class KnowledgeBase:
             (stage_name,),
         ).fetchone()
         return _row_to_adapter_info(row) if row else None
-
-    # --- Knowledge base queries ---
-
-    def get_ref_section_content(self, file_id: int) -> str | None:
-        """Get knowledge base section content by bridge file_id."""
-        from clean_room_agent.db.queries import get_ref_section_content_by_file_id
-
-        return get_ref_section_content_by_file_id(self._conn, file_id)
-
-    def get_ref_items_for_file(
-        self,
-        file_id: int,
-        *,
-        item_ids: list[int] | None = None,
-    ) -> list[RefItem]:
-        """Get curated ref_items for one KB bridge file.
-
-        When `item_ids` is provided, returns only those items and preserves the
-        requested order after filtering out IDs that do not belong to the file.
-        """
-        if item_ids is None:
-            rows = self._conn.execute(
-                "SELECT ri.* FROM ref_items ri "
-                "JOIN kb_file_bridge kfb ON kfb.section_id = ri.section_id "
-                "WHERE kfb.file_id = ? "
-                "ORDER BY ri.ordering",
-                (file_id,),
-            ).fetchall()
-            return [_row_to_ref_item(r) for r in rows]
-
-        if not item_ids:
-            return []
-
-        placeholders = ",".join("?" * len(item_ids))
-        rows = self._conn.execute(
-            "SELECT ri.* FROM ref_items ri "
-            "JOIN kb_file_bridge kfb ON kfb.section_id = ri.section_id "
-            f"WHERE kfb.file_id = ? AND ri.id IN ({placeholders})",
-            [file_id, *item_ids],
-        ).fetchall()
-        items_by_id = {row["id"]: _row_to_ref_item(row) for row in rows}
-        return [items_by_id[item_id] for item_id in item_ids if item_id in items_by_id]
-
-    def search_kb_sections_by_domain(self, repo_id: int, domain: str) -> list[File]:
-        """Search KB bridge files by exact metadata domain."""
-        rows = self._conn.execute(
-            "SELECT f.* FROM files f "
-            "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
-            "JOIN ref_sections rs ON rs.id = kfb.section_id "
-            "JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
-            "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' AND rsm.domain = ?",
-            (repo_id, domain),
-        ).fetchall()
-        return [_row_to_file(r) for r in rows]
-
-    def search_kb_sections_by_related_function(self, repo_id: int, function_name: str) -> list[File]:
-        """Search KB bridge files by related_functions metadata."""
-        escaped = function_name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        rows = self._conn.execute(
-            "SELECT f.* FROM files f "
-            "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
-            "JOIN ref_sections rs ON rs.id = kfb.section_id "
-            "JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
-            "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' "
-            "  AND rsm.related_functions LIKE ? ESCAPE '\\'",
-            (repo_id, f"%{escaped}%"),
-        ).fetchall()
-        return [_row_to_file(r) for r in rows]
-
-    def search_kb_sections_by_header(self, repo_id: int, header: str) -> list[File]:
-        """Search KB bridge files by header metadata."""
-        escaped = header.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        rows = self._conn.execute(
-            "SELECT f.* FROM files f "
-            "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
-            "JOIN ref_sections rs ON rs.id = kfb.section_id "
-            "JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
-            "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' "
-            "  AND rsm.header LIKE ? ESCAPE '\\'",
-            (repo_id, f"%{escaped}%"),
-        ).fetchall()
-        return [_row_to_file(r) for r in rows]
-
-    def search_kb_sections_by_concept(self, repo_id: int, concept: str) -> list[File]:
-        """Search KB bridge files by concepts metadata."""
-        escaped = concept.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        rows = self._conn.execute(
-            "SELECT f.* FROM files f "
-            "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
-            "JOIN ref_sections rs ON rs.id = kfb.section_id "
-            "JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
-            "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' "
-            "  AND rsm.concepts LIKE ? ESCAPE '\\'",
-            (repo_id, f"%{escaped}%"),
-        ).fetchall()
-        return [_row_to_file(r) for r in rows]
-
-    def search_kb_sections_by_source_type(self, repo_id: int, source_type: str) -> list[File]:
-        """Search KB bridge files by source type (book/api_reference/etc)."""
-        rows = self._conn.execute(
-            "SELECT f.* FROM files f "
-            "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
-            "JOIN ref_sections rs ON rs.id = kfb.section_id "
-            "JOIN ref_sources src ON src.id = rs.source_id "
-            "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' AND src.source_type = ?",
-            (repo_id, source_type),
-        ).fetchall()
-        return [_row_to_file(r) for r in rows]
-
-    def get_kb_parent_file_id(self, file_id: int) -> int | None:
-        """Resolve a KB bridge file_id's parent section bridge file_id."""
-        row = self._conn.execute(
-            "SELECT pf.id AS parent_file_id FROM files f "
-            "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
-            "JOIN ref_sections rs ON rs.id = kfb.section_id "
-            "JOIN ref_sections prs ON prs.id = rs.parent_section_id "
-            "JOIN kb_file_bridge pkfb ON pkfb.section_id = prs.id "
-            "JOIN files pf ON pf.id = pkfb.file_id AND pf.repo_id = f.repo_id "
-            "WHERE f.id = ? AND f.file_source = 'knowledge_base'",
-            (file_id,),
-        ).fetchone()
-        return row["parent_file_id"] if row else None
-
-    def get_kb_section_context_batch(self, file_ids: list[int]) -> dict[int, dict]:
-        """Get rich KB section metadata for bridge file_ids."""
-        if not file_ids:
-            return {}
-        out: dict[int, dict] = {}
-        for i in range(0, len(file_ids), _IN_CHUNK_SIZE):
-            chunk = file_ids[i:i + _IN_CHUNK_SIZE]
-            placeholders = ",".join("?" * len(chunk))
-            rows = self._conn.execute(
-                "SELECT f.id AS file_id, rs.id AS section_id, rs.title, rs.section_type, rs.content, "
-                "src.name AS source_name, src.source_type, "
-                "rsm.domain, rsm.concepts, rsm.related_functions, rsm.header, rsm.c_standard "
-                "FROM files f "
-                "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
-                "JOIN ref_sections rs ON rs.id = kfb.section_id "
-                "JOIN ref_sources src ON src.id = rs.source_id "
-                "LEFT JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
-                f"WHERE f.file_source = 'knowledge_base' AND f.id IN ({placeholders})",
-                chunk,
-            ).fetchall()
-            for row in rows:
-                out[row["file_id"]] = {
-                    "section_id": row["section_id"],
-                    "title": row["title"],
-                    "section_type": row["section_type"],
-                    "content": row["content"],
-                    "source_name": row["source_name"],
-                    "source_type": row["source_type"],
-                    "domain": row["domain"],
-                    "concepts": row["concepts"],
-                    "related_functions": row["related_functions"],
-                    "header": row["header"],
-                    "c_standard": row["c_standard"],
-                }
-        return out
 
     # --- Row converters ---
 

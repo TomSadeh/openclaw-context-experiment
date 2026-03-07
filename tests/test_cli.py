@@ -80,19 +80,24 @@ class TestCLI:
         assert "--verbose" in result.output
 
     def test_index_libraries_invokes_orchestrator(self, tmp_path):
+        import sys
+        from types import ModuleType
+
         runner = CliRunner()
-        with patch("clean_room_agent.indexer.orchestrator.index_libraries") as mock_index_libraries:
-            mock_index_libraries.return_value = type(
-                "R", (), {
-                    "libraries_found": 2,
-                    "files_scanned": 10,
-                    "files_new": 4,
-                    "files_unchanged": 6,
-                    "parse_errors": 0,
-                    "duration_ms": 123,
-                }
-            )()
-            result = runner.invoke(cli, ["index-libraries", str(tmp_path)])
+        fake_module = ModuleType("clean_room_agent.indexer.orchestrator")
+        with patch.dict(sys.modules, {"clean_room_agent.indexer.orchestrator": fake_module}):
+            with patch.object(fake_module, "index_libraries", create=True) as mock_index_libraries:
+                mock_index_libraries.return_value = type(
+                    "R", (), {
+                        "libraries_found": 2,
+                        "files_scanned": 10,
+                        "files_new": 4,
+                        "files_unchanged": 6,
+                        "parse_errors": 0,
+                        "duration_ms": 123,
+                    }
+                )()
+                result = runner.invoke(cli, ["index-libraries", str(tmp_path)])
         assert result.exit_code == 0
         mock_index_libraries.assert_called_once()
         assert "Library indexing complete" in result.output

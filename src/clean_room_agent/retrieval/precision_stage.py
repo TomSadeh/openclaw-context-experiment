@@ -14,6 +14,7 @@ import logging
 
 from clean_room_agent.llm.client import LLMClient
 from clean_room_agent.query.api import KnowledgeBase
+from clean_room_agent.query.kb_access import KBAccess
 from clean_room_agent.retrieval.batch_judgment import run_binary_judgment
 from clean_room_agent.retrieval.dataclasses import ClassifiedSymbol, TaskQuery
 from clean_room_agent.retrieval.stage import StageContext, register_stage, resolve_retrieval_param
@@ -198,7 +199,7 @@ def classify_symbols(
     task_header = f"Task: {task.raw_task}\nIntent: {task.intent_summary}\n\n"
 
     # === Pass 1: relevant or excluded? ===
-    pass1_map, _omitted = run_binary_judgment(
+    pass1_map, pass1_omitted = run_binary_judgment(
         project_candidates,
         system_prompt=PRECISION_PASS1_SYSTEM,
         task_context=task_header,
@@ -208,6 +209,13 @@ def classify_symbols(
         item_key=_symbol_key,
         default_action="excluded",
     )
+    if pass1_omitted:
+        logger.info(
+            "Precision pass1 default-denied %d/%d project symbols after parse failures: %s",
+            len(pass1_omitted),
+            len(project_candidates),
+            sorted(str(key) for key in pass1_omitted),
+        )
 
     relevant = [c for c in project_candidates if pass1_map[_symbol_key(c)]]
     for c in project_candidates:
@@ -222,7 +230,7 @@ def classify_symbols(
         return results
 
     # === Pass 2: primary or not? (only relevant symbols) ===
-    pass2_map, _omitted = run_binary_judgment(
+    pass2_map, pass2_omitted = run_binary_judgment(
         relevant,
         system_prompt=PRECISION_PASS2_SYSTEM,
         task_context=task_header,
@@ -232,6 +240,13 @@ def classify_symbols(
         item_key=_symbol_key,
         default_action="non-primary",
     )
+    if pass2_omitted:
+        logger.info(
+            "Precision pass2 defaulted %d/%d relevant symbols to non-primary after parse failures: %s",
+            len(pass2_omitted),
+            len(relevant),
+            sorted(str(key) for key in pass2_omitted),
+        )
 
     primary = [c for c in relevant if pass2_map[_symbol_key(c)]]
     non_primary = [c for c in relevant if not pass2_map[_symbol_key(c)]]
@@ -247,7 +262,7 @@ def classify_symbols(
         return results
 
     # === Pass 3: supporting or type_context? (only non-primary relevant symbols) ===
-    pass3_map, _omitted = run_binary_judgment(
+    pass3_map, pass3_omitted = run_binary_judgment(
         non_primary,
         system_prompt=PRECISION_PASS3_SYSTEM,
         task_context=task_header,
@@ -257,6 +272,13 @@ def classify_symbols(
         item_key=_symbol_key,
         default_action="type_context",
     )
+    if pass3_omitted:
+        logger.info(
+            "Precision pass3 defaulted %d/%d non-primary symbols to type_context after parse failures: %s",
+            len(pass3_omitted),
+            len(non_primary),
+            sorted(str(key) for key in pass3_omitted),
+        )
 
     for c in non_primary:
         if pass3_map[_symbol_key(c)]:
@@ -303,6 +325,7 @@ class PrecisionStage:
         self,
         context: StageContext,
         kb: KnowledgeBase,
+        kb_access: KBAccess | None,
         task: TaskQuery,
         llm: LLMClient,
     ) -> StageContext:

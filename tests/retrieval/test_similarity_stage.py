@@ -334,7 +334,7 @@ class TestSimilarityStageIntegration:
         kb = MagicMock()
 
         stage = SimilarityStage()
-        result = stage.run(context, kb, task, llm)
+        result = stage.run(context, kb, None, task, llm)
         assert result is context
         # LLM should not have been called
         llm.complete.assert_not_called()
@@ -378,7 +378,6 @@ class TestGroupIdSerialization:
                 "start_line": 1, "end_line": 10, "detail_level": "primary",
                 "reason": "", "signature": "",
             }],
-            "selected_kb_items": {},
             "tokens_used": 0,
             "stage_timings": {},
         }

@@ -541,6 +541,8 @@ class TestKBPatternSelection:
                     content="Hash tables use chaining for collision resolution...",
                     token_estimate=50,
                     detail_level="supporting",
+                    origin_kind="kb",
+                    origin_key="knr2:ch6_structures",
                 ),
                 FileContent(
                     file_id=3,
@@ -549,6 +551,8 @@ class TestKBPatternSelection:
                     content="Ensure buffer sizes are consistent...",
                     token_estimate=30,
                     detail_level="supporting",
+                    origin_kind="kb",
+                    origin_key="cert_c:arr32",
                 ),
             ],
             total_token_estimate=90,

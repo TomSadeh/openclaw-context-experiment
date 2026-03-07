@@ -21,6 +21,7 @@ from clean_room_agent.db.connection import _db_path, get_connection
 from clean_room_agent.db.raw_queries import (
     insert_audit_event,
     insert_context_package,
+    insert_kb_retrieval_decision,
     insert_retrieval_decision,
     insert_retrieval_llm_call,
     insert_session_archive,
@@ -31,6 +32,7 @@ from clean_room_agent.db.session_helpers import get_state, set_state
 from clean_room_agent.llm.client import EnvironmentLLMClient, LoggedLLMClient
 from clean_room_agent.llm.router import ModelRouter
 from clean_room_agent.query.api import KnowledgeBase
+from clean_room_agent.query.kb_access import KBAccess
 from clean_room_agent.retrieval.context_assembly import assemble_context
 from clean_room_agent.retrieval.dataclasses import (
     BudgetConfig,
@@ -102,6 +104,14 @@ def run_pipeline(
     # Curated DB is read-only here — no cross-DB atomicity risk in Phase 2/3.
     curated_conn = get_connection("curated", repo_path=repo_path, read_only=True)
     raw_conn = get_connection("raw", repo_path=repo_path)
+    try:
+        kb_conn = get_connection("kb", repo_path=repo_path, read_only=True)
+    except FileNotFoundError:
+        kb_conn = None
+        logger.warning(
+            "Shared KB database not found; continuing without KB retrieval. "
+            "Run 'cra index-kb' to enable KB context."
+        )
 
     # For refinement re-entry, restore session from the source task's archive
     # before opening the session connection (which would create an empty one).
@@ -115,6 +125,7 @@ def run_pipeline(
 
     try:
         kb = KnowledgeBase(curated_conn)
+        kb_access = KBAccess(kb_conn) if kb_conn is not None else None
 
         # 5. Resolve repo_id
         repo_row = curated_conn.execute(
@@ -240,6 +251,8 @@ def run_pipeline(
             name: desc for name, desc in get_stage_descriptions().items()
             if name in stages and name != "kb_retrieval"
         }
+        if kb_access is None:
+            stages.pop("kb_retrieval", None)
         available_for_routing = _filter_stages_for_language_policy(
             available_for_routing,
             primary_language=primary_language,
@@ -295,7 +308,8 @@ def run_pipeline(
         )
         if ("kb_retrieval" not in stage_names
                 and "kb_retrieval" in stages
-                and not _kb_excluded_by_policy):
+                and not _kb_excluded_by_policy
+                and kb_access is not None):
             stage_names = stage_names + ["kb_retrieval"]
         stages = {name: stages[name] for name in stage_names}
 
@@ -329,6 +343,7 @@ def run_pipeline(
         # 9. Stage loop
         logged_file_ids: set[int] = set()
         logged_symbol_ids: set[int] = set()
+        logged_kb_section_keys: set[str] = set()
         for stage_name in stage_names:
             stage = stages[stage_name]
             # Role was validated at startup — no fallback needed.
@@ -341,7 +356,7 @@ def run_pipeline(
             with LoggedLLMClient(stage_config) as base_llm:
                 llm = EnvironmentLLMClient(base_llm, brief_text)
                 start = time.monotonic()
-                context = stage.run(context, kb, task_query, llm)
+                context = stage.run(context, kb, kb_access, task_query, llm)
                 elapsed = int((time.monotonic() - start) * 1000)
                 context.stage_timings[stage_name] = elapsed
 
@@ -382,6 +397,21 @@ def run_pipeline(
                         detail_level=sym.detail_level,
                     )
                     logged_symbol_ids.add(sym.symbol_id)
+
+            for selection in context.kb_selections:
+                if selection.section_key not in logged_kb_section_keys:
+                    insert_kb_retrieval_decision(
+                        raw_conn,
+                        task_id,
+                        stage_name,
+                        context.kb_build_id,
+                        selection.section_key,
+                        True,
+                        item_keys_json=json.dumps(selection.selected_item_keys),
+                        tier=str(selection.tier),
+                        reason=selection.reason,
+                    )
+                    logged_kb_section_keys.add(selection.section_key)
             raw_conn.commit()
 
             # Save stage output to session
@@ -395,7 +425,14 @@ def run_pipeline(
         assembly_config = router.resolve("reasoning")
         with LoggedLLMClient(assembly_config) as base_assembly_llm:
             assembly_llm = EnvironmentLLMClient(base_assembly_llm, brief_text)
-            package = assemble_context(context, budget, repo_path, llm=assembly_llm, kb=kb)
+            package = assemble_context(
+                context,
+                budget,
+                repo_path,
+                llm=assembly_llm,
+                kb=kb,
+                kb_access=kb_access,
+            )
 
             calls = assembly_llm.flush()
             if trace_logger is not None:
@@ -416,11 +453,26 @@ def run_pipeline(
 
         # Log assembly-stage file decisions to raw DB
         for decision in package.metadata["assembly_decisions"]:
-            insert_retrieval_decision(
-                raw_conn, task_id, "assembly", decision["file_id"],
-                included=decision["included"],
-                reason=decision["reason"],
-            )
+            if decision["origin_kind"] == "project":
+                file_id = decision["file_id"]
+                if file_id is None:
+                    raise RuntimeError("Project assembly decision is missing file_id")
+                insert_retrieval_decision(
+                    raw_conn, task_id, "assembly", file_id,
+                    included=decision["included"],
+                    reason=decision["reason"],
+                )
+            else:
+                insert_kb_retrieval_decision(
+                    raw_conn,
+                    task_id,
+                    "assembly",
+                    context.kb_build_id,
+                    decision["origin_key"],
+                    decision["included"],
+                    item_keys_json=json.dumps(decision.get("item_keys", [])),
+                    reason=decision["reason"],
+                )
         raw_conn.commit()
 
         package.environment_brief = brief_text
@@ -482,6 +534,8 @@ def run_pipeline(
         primary_exc = sys.exc_info()[1]
 
         curated_conn.close()
+        if kb_conn is not None:
+            kb_conn.close()
         session_conn.close()
 
         # Archive session DB to raw, then delete the file.

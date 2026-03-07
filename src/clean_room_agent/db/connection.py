@@ -3,21 +3,26 @@
 import sqlite3
 from pathlib import Path
 
+from clean_room_agent.config import resolve_kb_database_path
+from clean_room_agent.db.kb_schema import create_kb_schema
 from clean_room_agent.db.schema import (
     create_curated_schema,
     create_raw_schema,
     create_session_schema,
 )
 
-_VALID_ROLES = ("curated", "raw", "session")
+_VALID_ROLES = ("curated", "raw", "session", "kb")
 
 _SCHEMA_CREATORS = {
     "curated": create_curated_schema,
     "raw": create_raw_schema,
     "session": create_session_schema,
+    "kb": create_kb_schema,
 }
 
 def _db_path(repo_path: Path, role: str, task_id: str | None) -> Path:
+    if role == "kb":
+        return resolve_kb_database_path(repo_path)
     base = repo_path / ".clean_room"
     if role == "curated":
         return base / "curated.sqlite"
@@ -38,7 +43,7 @@ def get_connection(
     """Open a connection to the specified database.
 
     Args:
-        role: One of "curated", "raw", or "session".
+        role: One of "curated", "raw", "session", or "kb".
         repo_path: Root of the target repository.
         task_id: Required when role is "session".
         read_only: Open in read-only mode (URI ?mode=ro).
@@ -57,6 +62,10 @@ def get_connection(
 
     if read_only:
         if not db_file.exists():
+            if role == "kb":
+                raise FileNotFoundError(
+                    f"kb database not found at {db_file}. Run 'cra index-kb' first."
+                )
             raise FileNotFoundError(
                 f"{role} database not found at {db_file}. Run 'cra index' first."
             )

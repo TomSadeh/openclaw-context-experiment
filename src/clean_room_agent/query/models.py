@@ -70,6 +70,7 @@ class FileMetadata:
 class RefItem:
     id: int
     section_id: int
+    item_key: str
     item_type: str
     start_line: int
     end_line: int
@@ -89,6 +90,41 @@ class AdapterInfo:
     version: int
     performance_notes: str | None = None
     deployed_at: str = ""
+
+
+@dataclass
+class KBManifest:
+    id: int
+    schema_version: int
+    kb_build_id: str
+    source_catalog_json: str
+    extractor_versions_json: str
+    built_at: str
+
+
+@dataclass
+class KBSection:
+    id: int
+    source_id: int
+    section_key: str
+    title: str
+    section_path: str
+    content: str
+    content_hash: str
+    size_bytes: int
+    section_type: str
+    parent_section_id: int | None = None
+    source_file: str | None = None
+    start_line: int | None = None
+    end_line: int | None = None
+    ordering: int = 0
+    source_name: str | None = None
+    source_type: str | None = None
+    domain: str | None = None
+    concepts: str | None = None
+    c_standard: str | None = None
+    header: str | None = None
+    related_functions: str | None = None
 
 
 @dataclass

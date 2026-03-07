@@ -9,19 +9,71 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 if TYPE_CHECKING:
     from clean_room_agent.llm.client import LLMClient
     from clean_room_agent.query.api import KnowledgeBase
-    from clean_room_agent.retrieval.dataclasses import ClassifiedSymbol, ScopedFile, TaskQuery
+    from clean_room_agent.query.kb_access import KBAccess
+    from clean_room_agent.retrieval.dataclasses import (
+        ClassifiedSymbol,
+        ScopedFile,
+        TaskQuery,
+    )
+
+
+@dataclass
+class KBSectionSelection:
+    """KB section selected by retrieval and item curation."""
+
+    section_id: int
+    section_key: str
+    source_name: str
+    section_path: str
+    display_path: str
+    tier: int
+    reason: str
+    parent_section_key: str | None = None
+    selected_item_ids: list[int] = field(default_factory=list)
+    selected_item_keys: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "section_id": self.section_id,
+            "section_key": self.section_key,
+            "source_name": self.source_name,
+            "section_path": self.section_path,
+            "display_path": self.display_path,
+            "tier": self.tier,
+            "reason": self.reason,
+            "parent_section_key": self.parent_section_key,
+            "selected_item_ids": list(self.selected_item_ids),
+            "selected_item_keys": list(self.selected_item_keys),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> KBSectionSelection:
+        return cls(
+            section_id=data["section_id"],
+            section_key=data["section_key"],
+            source_name=data["source_name"],
+            section_path=data["section_path"],
+            display_path=data["display_path"],
+            tier=data["tier"],
+            reason=data["reason"],
+            parent_section_key=data.get("parent_section_key"),
+            selected_item_ids=list(data.get("selected_item_ids", [])),
+            selected_item_keys=list(data.get("selected_item_keys", [])),
+        )
 
 
 @dataclass
 class StageContext:
     """Mutable context threaded through retrieval stages."""
+
     task: TaskQuery
     repo_id: int
     repo_path: str
     scoped_files: list[ScopedFile] = field(default_factory=list)
     included_file_ids: set[int] = field(default_factory=set)
     classified_symbols: list[ClassifiedSymbol] = field(default_factory=list)
-    selected_kb_items: dict[int, list[int]] = field(default_factory=dict)
+    kb_build_id: str = ""
+    kb_selections: list[KBSectionSelection] = field(default_factory=list)
     tokens_used: int = 0
     stage_timings: dict[str, int] = field(default_factory=dict)
     # Ephemeral per-run config; NOT serialized to session DB.
@@ -31,7 +83,7 @@ class StageContext:
     enforce_single_language: bool = False
 
     def get_relevant_file_ids(self) -> set[int]:
-        """Return file IDs of files marked relevant (not excluded)."""
+        """Return project file IDs of files marked relevant (not excluded)."""
         return {
             sf.file_id for sf in self.scoped_files
             if sf.relevance == "relevant"
@@ -69,10 +121,10 @@ class StageContext:
                 }
                 for cs in self.classified_symbols
             ],
-            "selected_kb_items": {
-                file_id: list(item_ids)
-                for file_id, item_ids in sorted(self.selected_kb_items.items())
-            },
+            "kb_build_id": self.kb_build_id,
+            "kb_selections": [
+                selection.to_dict() for selection in self.kb_selections
+            ],
             "tokens_used": self.tokens_used,
             "stage_timings": self.stage_timings,
         }
@@ -82,9 +134,9 @@ class StageContext:
         """Deserialize from dict (session DB recovery).
 
         Required keys: repo_id, repo_path, scoped_files, included_file_ids,
-        classified_symbols, selected_kb_items, tokens_used, stage_timings.
-        Missing required keys raise KeyError — corrupt data must not silently
-        produce an incomplete context.
+        classified_symbols, kb_build_id, kb_selections, tokens_used,
+        stage_timings.
+        Missing required keys raise KeyError.
         """
         from clean_room_agent.retrieval.dataclasses import ClassifiedSymbol, ScopedFile
 
@@ -93,17 +145,16 @@ class StageContext:
             repo_id=data["repo_id"],
             repo_path=data["repo_path"],
         )
-        ctx.scoped_files = [
-            ScopedFile(**sf) for sf in data["scoped_files"]
-        ]
+        ctx.scoped_files = [ScopedFile(**sf) for sf in data["scoped_files"]]
         ctx.included_file_ids = set(data["included_file_ids"])
         ctx.classified_symbols = [
             ClassifiedSymbol(**cs) for cs in data["classified_symbols"]
         ]
-        ctx.selected_kb_items = {
-            int(file_id): list(item_ids)
-            for file_id, item_ids in data["selected_kb_items"].items()
-        }
+        ctx.kb_build_id = data.get("kb_build_id", "")
+        ctx.kb_selections = [
+            KBSectionSelection.from_dict(selection)
+            for selection in data.get("kb_selections", [])
+        ]
         ctx.tokens_used = data["tokens_used"]
         ctx.stage_timings = data["stage_timings"]
         return ctx
@@ -122,17 +173,14 @@ class RetrievalStage(Protocol):
 
     @property
     def preferred_role(self) -> str:
-        """Model role this stage prefers for its LLM calls.
-
-        Every stage must explicitly declare its role — no default.
-        Common values: "reasoning", "classifier".
-        """
+        """Model role this stage prefers for its LLM calls."""
         ...
 
     def run(
         self,
         context: StageContext,
         kb: KnowledgeBase,
+        kb_access: KBAccess | None,
         task: TaskQuery,
         llm: LLMClient,
     ) -> StageContext: ...
@@ -141,21 +189,23 @@ class RetrievalStage(Protocol):
 @dataclass
 class StageInfo:
     """Registry entry for a retrieval stage."""
+
     cls: type
     description: str
 
 
-# Module-level stage registry
 _STAGE_REGISTRY: dict[str, StageInfo] = {}
 
 
 def register_stage(name: str, *, description: str):
     """Decorator to register a stage class by name with a description."""
+
     def decorator(cls):
         if not description:
             raise ValueError(f"Stage {name!r} must have a non-empty description")
         _STAGE_REGISTRY[name] = StageInfo(cls=cls, description=description)
         return cls
+
     return decorator
 
 
@@ -173,8 +223,6 @@ def get_stage_descriptions() -> dict[str, str]:
     return {name: info.description for name, info in _STAGE_REGISTRY.items()}
 
 
-# Documented defaults for all retrieval parameters (Optional classification).
-# These are tuning knobs, not behavioral switches. Override via [retrieval] config.
 _RETRIEVAL_DEFAULTS: dict[str, int | float] = {
     "max_deps": 30,
     "max_metadata": 20,
@@ -194,10 +242,12 @@ _RETRIEVAL_DEFAULTS: dict[str, int | float] = {
 
 
 def resolve_retrieval_param(params: dict, key: str) -> int | float:
-    """Resolve retrieval parameter with documented default. Optional classification."""
+    """Resolve retrieval parameter with documented default."""
     if key not in _RETRIEVAL_DEFAULTS:
         raise KeyError(f"Unknown retrieval parameter: {key!r}")
     value = params.get(key, _RETRIEVAL_DEFAULTS[key])
     if not isinstance(value, (int, float)):
-        raise TypeError(f"Retrieval param {key!r} must be numeric, got {type(value).__name__}")
+        raise TypeError(
+            f"Retrieval param {key!r} must be numeric, got {type(value).__name__}"
+        )
     return value
