@@ -144,7 +144,8 @@ def test_run_uses_fallback_paper_when_solve_fails(monkeypatch, tmp_path):
 
     runner = CliRunner()
     result = runner.invoke(cli, ["run", "do task", "--repo", str(tmp_path)])
-    assert result.exit_code == 0
+    # Failed orchestrator runs must exit non-zero (fail-fast)
+    assert result.exit_code == 1
     paper = (tmp_path / ".clean_room" / "reports" / "TASK-3" / "paper.md").read_text(encoding="utf-8")
     assert "fallback paper" in paper.lower()
     assert "Report ID: 301" in result.output

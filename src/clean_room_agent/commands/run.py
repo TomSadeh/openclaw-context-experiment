@@ -279,5 +279,8 @@ def run_run(
             raise click.ClickException(
                 "Workflow contract violated: working_doc artifact missing."
             )
+
+        if result.status == "failed":
+            raise SystemExit(1)
     finally:
         finalize_trace(trace_logger)

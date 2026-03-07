@@ -55,3 +55,6 @@ def run_solve(
     if result.pass_results:
         passes_ok = sum(1 for pr in result.pass_results if pr.success)
         click.echo(f"Passes: {passes_ok}/{len(result.pass_results)} successful")
+
+    if result.status == "failed":
+        raise SystemExit(1)

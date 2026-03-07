@@ -399,10 +399,15 @@ def _run_type_need_stage(
                 },
             )
             if record["kind"] != kind:
-                raise ValueError(
-                    f"Type {name!r} returned with conflicting kinds: "
-                    f"{record['kind']!r} vs {kind!r}"
-                )
+                # struct vs typedef is not a conflict — typedef struct is
+                # the standard C pattern. Prefer typedef as the outer kind.
+                if {record["kind"], kind} == {"struct", "typedef"}:
+                    record["kind"] = "typedef"
+                else:
+                    raise ValueError(
+                        f"Type {name!r} returned with conflicting kinds: "
+                        f"{record['kind']!r} vs {kind!r}"
+                    )
             record["consumers"].add(seed.name)
             record["candidate_headers"].add(seed.header_path)
 
