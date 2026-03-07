@@ -1,4 +1,4 @@
-﻿"""Context assembly: build ContextPackage from stage outputs + disk reads."""
+"""Context assembly: build ContextPackage from stage outputs + disk reads."""
 
 from __future__ import annotations
 
@@ -186,6 +186,21 @@ def _classify_file_inclusions(
         if current is None or _DETAIL_PRIORITY[cs.detail_level] < _DETAIL_PRIORITY[current]:
             file_detail[cs.file_id] = cs.detail_level
         file_symbols.setdefault(cs.file_id, []).append(cs.name)
+
+    # KB bypass: KB files have no AST symbols and never will.  The KB stage
+    # already judged them relevant -- include as primary (full text).
+    _kb_paths: dict[int, str] = {}
+    for sf in context.scoped_files:
+        if sf.path.startswith("kb/") and sf.relevance == "relevant":
+            _kb_paths[sf.file_id] = sf.path
+    for fid in context.included_file_ids:
+        if fid not in file_detail and fid in _kb_paths:
+            file_detail[fid] = "primary"
+            file_symbols[fid] = []
+            decisions.append({
+                "file_id": fid, "included": True,
+                "reason": "KB bypass: KB stage judged relevant, included as primary",
+            })
 
     # R2: files with no classified symbols ג†’ default exclude
     for fid in context.included_file_ids:

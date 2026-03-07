@@ -33,9 +33,11 @@ def populated_kb(tmp_repo):
     fid3 = upsert_file(conn, repo_id, "src/utils.py", "python", "h3", 200)
     fid4 = upsert_file(conn, repo_id, "src/config.py", "python", "h4", 150)
     fid5 = upsert_file(conn, repo_id, "tests/test_auth.py", "python", "h5", 400)
+    fid6 = upsert_file(conn, repo_id, "src/native.c", "c", "h6", 220)
 
     # Dependencies: auth imports models, utils imports config
     insert_dependency(conn, fid1, fid2, "imports")
+    insert_dependency(conn, fid1, fid6, "imports")
     insert_dependency(conn, fid3, fid4, "imports")
     # test_auth imports auth
     insert_dependency(conn, fid5, fid1, "imports")
@@ -43,7 +45,14 @@ def populated_kb(tmp_repo):
     conn.commit()
 
     kb = KnowledgeBase(conn)
-    yield kb, repo_id, {"auth": fid1, "models": fid2, "utils": fid3, "config": fid4, "test_auth": fid5}
+    yield kb, repo_id, {
+        "auth": fid1,
+        "models": fid2,
+        "utils": fid3,
+        "config": fid4,
+        "test_auth": fid5,
+        "native": fid6,
+    }
     conn.close()
 
 
@@ -152,6 +161,34 @@ class TestExpandScope:
         )
         results = expand_scope(task, kb, repo_id)
         assert results == []
+
+    def test_target_language_filters_candidates(self, populated_kb):
+        kb, repo_id, fids = populated_kb
+        task = TaskQuery(
+            raw_task="fix auth", task_id="t1", mode="plan", repo_id=repo_id,
+            seed_file_ids=[fids["auth"]], keywords=[],
+        )
+        results = expand_scope(task, kb, repo_id, target_language="python")
+        assert results
+        assert all(sf.language == "python" for sf in results)
+        assert all(sf.file_id != fids["native"] for sf in results)
+
+    def test_target_language_with_plan_seed(self, populated_kb):
+        kb, repo_id, fids = populated_kb
+        task = TaskQuery(
+            raw_task="fix native code", task_id="t1", mode="plan", repo_id=repo_id,
+            seed_file_ids=[fids["auth"]], keywords=[],
+        )
+        results = expand_scope(
+            task,
+            kb,
+            repo_id,
+            plan_file_ids=[fids["native"]],
+            target_language="c",
+        )
+        assert len(results) == 1
+        assert results[0].file_id == fids["native"]
+        assert results[0].language == "c"
 
 
 def _binary_scope_llm(path_verdicts):
@@ -278,9 +315,9 @@ class TestParseJsonResponse:
         result = parse_json_response('[{"path": "a.py"}]')
         assert result == [{"path": "a.py"}]
 
-    def test_fenced_json(self):
-        with pytest.raises(ValueError, match="code fences are not allowed"):
-            parse_json_response('```json\n[{"path": "a.py"}]\n```')
+    def test_fenced_json_stripped(self):
+        result = parse_json_response('```json\n[{"path": "a.py"}]\n```')
+        assert result == [{"path": "a.py"}]
 
     def test_invalid_json(self):
         with pytest.raises(ValueError, match="Failed to parse"):

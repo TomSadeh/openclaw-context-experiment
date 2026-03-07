@@ -48,15 +48,25 @@ class KnowledgeBase:
 
     # --- File queries ---
 
-    def get_files(self, repo_id: int, language: str | None = None) -> list[File]:
+    def get_files(
+        self, repo_id: int, language: str | None = None, include_kb: bool = False,
+    ) -> list[File]:
+        """Get indexed files for a repo.
+
+        By default excludes knowledge_base bridge files — those enter the
+        pipeline only through the KB retrieval stage, not file enumeration.
+        Pass include_kb=True to include them (e.g. for KB-specific queries).
+        """
+        source_filter = "" if include_kb else "AND file_source != 'knowledge_base'"
         if language:
             rows = self._conn.execute(
-                "SELECT * FROM files WHERE repo_id = ? AND language = ?",
+                f"SELECT * FROM files WHERE repo_id = ? AND language = ? {source_filter}",
                 (repo_id, language),
             ).fetchall()
         else:
             rows = self._conn.execute(
-                "SELECT * FROM files WHERE repo_id = ?", (repo_id,)
+                f"SELECT * FROM files WHERE repo_id = ? {source_filter}",
+                (repo_id,),
             ).fetchall()
         return [_row_to_file(r) for r in rows]
 
@@ -273,14 +283,15 @@ class KnowledgeBase:
         )
 
     def get_repo_overview(self, repo_id: int) -> RepoOverview:
-        # File count
+        # File count (project + library only — KB sections are not project files)
+        _NO_KB = "AND file_source != 'knowledge_base'"
         count = self._conn.execute(
-            "SELECT COUNT(*) FROM files WHERE repo_id = ?", (repo_id,)
+            f"SELECT COUNT(*) FROM files WHERE repo_id = ? {_NO_KB}", (repo_id,)
         ).fetchone()[0]
 
         # Language distribution
         lang_rows = self._conn.execute(
-            "SELECT language, COUNT(*) as cnt FROM files WHERE repo_id = ? GROUP BY language",
+            f"SELECT language, COUNT(*) as cnt FROM files WHERE repo_id = ? {_NO_KB} GROUP BY language",
             (repo_id,),
         ).fetchall()
         language_counts = {r["language"]: r["cnt"] for r in lang_rows}
@@ -289,7 +300,7 @@ class KnowledgeBase:
         domain_rows = self._conn.execute(
             "SELECT m.domain, COUNT(*) as cnt FROM file_metadata m "
             "JOIN files f ON m.file_id = f.id "
-            "WHERE f.repo_id = ? AND m.domain IS NOT NULL GROUP BY m.domain",
+            f"WHERE f.repo_id = ? {_NO_KB} AND m.domain IS NOT NULL GROUP BY m.domain",
             (repo_id,),
         ).fetchall()
         domain_counts = {r["domain"]: r["cnt"] for r in domain_rows}
@@ -299,7 +310,7 @@ class KnowledgeBase:
             "SELECT f.path, "
             "(SELECT COUNT(*) FROM dependencies WHERE source_file_id = f.id) + "
             "(SELECT COUNT(*) FROM dependencies WHERE target_file_id = f.id) as dep_count "
-            "FROM files f WHERE f.repo_id = ? ORDER BY dep_count DESC LIMIT 10",
+            f"FROM files f WHERE f.repo_id = ? {_NO_KB} ORDER BY dep_count DESC LIMIT 10",
             (repo_id,),
         ).fetchall()
         most_connected = [(r["path"], r["dep_count"]) for r in dep_rows]

@@ -122,6 +122,21 @@ class TestExtractPrecisionSymbols:
         candidates = extract_precision_symbols(set(), task, kb)
         assert candidates == []
 
+    def test_target_language_filters_candidates(self, precision_kb):
+        kb, repo_id, fids, sids = precision_kb
+        task = TaskQuery(
+            raw_task="fix login form", task_id="t1", mode="plan", repo_id=repo_id,
+            keywords=["login"], mentioned_symbols=["LoginForm"],
+        )
+        candidates = extract_precision_symbols(
+            {fids["auth"], fids["app"]},
+            task,
+            kb,
+            target_language="python",
+        )
+        assert candidates
+        assert all(c["file_path"].endswith(".py") for c in candidates)
+
 
 class TestClassifySymbols:
     def test_full_cascade(self):
@@ -380,9 +395,8 @@ class TestParseJsonResponse:
     def test_valid_json(self):
         assert parse_json_response('[{"a": 1}]') == [{"a": 1}]
 
-    def test_fenced_json(self):
-        with pytest.raises(ValueError, match="code fences are not allowed"):
-            parse_json_response('```json\n[]\n```')
+    def test_fenced_json_stripped(self):
+        assert parse_json_response('```json\n[{"a": 1}]\n```') == [{"a": 1}]
 
     def test_invalid_json_raises(self):
         with pytest.raises(ValueError, match="Failed to parse"):
