@@ -314,7 +314,7 @@ SYSTEM_PROMPTS: dict[str, str] = {
         "You are Jane, a C API analyst. Given one function objective, identify only the "
         "named C types that this function needs and any system headers likely required.\n\n"
         "Output JSON with exactly:\n"
-        "- needed_types: array of objects {name: string, kind: \"struct\"|\"enum\"|\"typedef\"|\"union\"}\n"
+        "- needed_types: array of objects {name: string}\n"
         "- system_includes: array of strings (e.g. \"stdlib.h\")\n\n"
         "Rules:\n"
         "- Keep output minimal and specific to this function\n"
@@ -329,6 +329,8 @@ SYSTEM_PROMPTS: dict[str, str] = {
         "- kind: \"struct\"|\"enum\"|\"typedef\"|\"union\"\n"
         "- fields: array of objects {name: string, type: string}\n\n"
         "Rules:\n"
+        "- Use kind \"struct\" for named field containers (rendered as typedef struct ... Name;)\n"
+        "- Use kind \"typedef\" only for simple aliases (e.g. typedef unsigned long Count;)\n"
         "- Keep fields minimal but sufficient for described behavior\n"
         "- Field names must be valid C identifiers\n"
         "- Output only valid JSON"
@@ -354,14 +356,6 @@ SYSTEM_PROMPTS: dict[str, str] = {
         "- Parameter names must be valid C identifiers\n"
         "- Keep parameters minimal and task-relevant\n"
         "- Output only valid JSON"
-    ),
-    "func_params_render": (
-        "You are Jane, a C syntax renderer. Given a structured parameter list, render the "
-        "exact C parameter string used in a function declaration.\n\n"
-        "Output JSON with exactly:\n"
-        "- params: string\n\n"
-        "Example: \"const char *key, int value\" or \"void\"\n"
-        "Output only valid JSON"
     ),
     "func_sig_validity": (
         "You are a strict C signature validator. Determine whether the proposed function "
@@ -568,7 +562,6 @@ _SCAFFOLD_PASS_TYPES = frozenset({
     "type_validity",
     "func_return",
     "func_params_shape",
-    "func_params_render",
     "func_sig_validity",
 })
 

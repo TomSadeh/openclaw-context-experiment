@@ -31,7 +31,6 @@ from clean_room_agent.execute.dataclasses import (
 )
 from clean_room_agent.execute.parsers import (
     parse_func_param_shape_response,
-    parse_func_params_response,
     parse_func_return_response,
     parse_func_signature_validity_response,
     parse_scaffold_response,
@@ -124,6 +123,7 @@ def decomposed_scaffold(
     raw_type_validity = _run_type_validity_stage(
         interface_types,
         type_inputs,
+        raw_type_fields,
         seeds,
         context,
         task_description,
@@ -138,13 +138,6 @@ def decomposed_scaffold(
         task_description,
         llm,
         cumulative_diff,
-    )
-
-    _run_consistency_gate(
-        seeds=seeds,
-        interface_types=interface_types,
-        signatures=signatures,
-        param_shapes=param_shapes,
     )
 
     dependency_plan = _resolve_header_dependencies(
@@ -198,7 +191,6 @@ def decomposed_scaffold(
         "type_validity": raw_type_validity,
         "func_return": raw_signature_stages["func_return"],
         "func_params_shape": raw_signature_stages["func_params_shape"],
-        "func_params_render": raw_signature_stages["func_params_render"],
         "func_sig_validity": raw_signature_stages["func_sig_validity"],
     }
 
@@ -388,26 +380,14 @@ def _run_type_need_stage(
 
         for item in parsed["needed_types"]:
             name = item["name"]
-            kind = item["kind"]
             record = type_inputs.setdefault(
                 name,
                 {
                     "name": name,
-                    "kind": kind,
                     "consumers": set(),
                     "candidate_headers": set(),
                 },
             )
-            if record["kind"] != kind:
-                # struct vs typedef is not a conflict — typedef struct is
-                # the standard C pattern. Prefer typedef as the outer kind.
-                if {record["kind"], kind} == {"struct", "typedef"}:
-                    record["kind"] = "typedef"
-                else:
-                    raise ValueError(
-                        f"Type {name!r} returned with conflicting kinds: "
-                        f"{record['kind']!r} vs {kind!r}"
-                    )
             record["consumers"].add(seed.name)
             record["candidate_headers"].add(seed.header_path)
 
@@ -445,7 +425,6 @@ def _run_type_fields_stage(
             {
                 "type": {
                     "name": record["name"],
-                    "kind": record["kind"],
                     "owner_header": record["owner_header"],
                 },
                 "consuming_functions": consumer_seeds,
@@ -454,7 +433,7 @@ def _run_type_fields_stage(
         )
         current_objective = (
             f"{task_description}\n"
-            f"Type: {record['name']} ({record['kind']})\n"
+            f"Type: {record['name']}\n"
             f"Owner header: {record['owner_header']}"
         )
 
@@ -475,11 +454,6 @@ def _run_type_fields_stage(
                 f"type_fields name mismatch for {record['name']!r}: "
                 f"{parsed['name']!r}"
             )
-        if parsed["kind"] != record["kind"]:
-            raise ValueError(
-                f"type_fields kind mismatch for {record['name']!r}: "
-                f"{parsed['kind']!r}"
-            )
 
         fields = [TypeField.from_dict(field) for field in parsed["fields"]]
         fields_description = _build_fields_description(fields)
@@ -487,7 +461,7 @@ def _run_type_fields_stage(
         interface_types.append(
             InterfaceType(
                 name=record["name"],
-                kind=record["kind"],
+                kind=parsed["kind"],
                 fields_description=fields_description,
                 file_path=record["owner_header"],
                 fields=fields,
@@ -500,6 +474,7 @@ def _run_type_fields_stage(
 def _run_type_validity_stage(
     interface_types: list[InterfaceType],
     type_inputs: dict[str, dict],
+    raw_type_fields: dict[str, str],
     seeds: list[FunctionSeed],
     context: ContextPackage,
     task_description: str,
@@ -510,7 +485,9 @@ def _run_type_validity_stage(
     seed_map = {seed.name: seed for seed in seeds}
     raw_by_type: dict[str, str] = {}
 
-    for interface_type in sorted(interface_types, key=lambda t: t.name):
+    sorted_indices = sorted(range(len(interface_types)), key=lambda i: interface_types[i].name)
+    for idx in sorted_indices:
+        interface_type = interface_types[idx]
         record = type_inputs[interface_type.name]
         consumer_seeds = [
             seed_map[name].to_dict()
@@ -518,35 +495,114 @@ def _run_type_validity_stage(
             if name in seed_map
         ]
 
-        prior_output = json.dumps(
-            {
-                "type": interface_type.to_dict(),
-                "consuming_functions": consumer_seeds,
-            },
-            indent=2,
-        )
-        current_objective = (
-            f"{task_description}\n"
-            f"Validate type: {interface_type.name}"
-        )
+        current_type = interface_type
+        for attempt in range(2):
+            prior_output = json.dumps(
+                {
+                    "type": current_type.to_dict(),
+                    "consuming_functions": consumer_seeds,
+                    "attempt": attempt,
+                },
+                indent=2,
+            )
+            current_objective = (
+                f"{task_description}\n"
+                f"Validate type: {current_type.name}"
+            )
 
-        system, user = build_decomposed_scaffold_prompt(
-            context,
-            current_objective,
-            pass_type="type_validity",
-            model_config=llm.config,
-            prior_stage_output=prior_output,
-            cumulative_diff=cumulative_diff,
-        )
-        response = llm.complete(user, system=system, sub_stage="type_validity")
-        raw_by_type[interface_type.name] = response.text
+            system, user = build_decomposed_scaffold_prompt(
+                context,
+                current_objective,
+                pass_type="type_validity",
+                model_config=llm.config,
+                prior_stage_output=prior_output,
+                cumulative_diff=cumulative_diff,
+            )
+            response = llm.complete(user, system=system, sub_stage="type_validity")
+            raw_key = current_type.name if attempt == 0 else f"{current_type.name}#retry{attempt}"
+            raw_by_type[raw_key] = response.text
 
-        if not parse_type_validity_response(response.text):
+            if parse_type_validity_response(response.text):
+                interface_types[idx] = current_type
+                break
+
+            if attempt == 0:
+                logger.warning(
+                    "Type validity returned 'no' for %s. Regenerating type_fields once.",
+                    current_type.name,
+                )
+                current_type, regen_raw = _regenerate_type_fields_once(
+                    current_type,
+                    record,
+                    consumer_seeds,
+                    context=context,
+                    task_description=task_description,
+                    llm=llm,
+                    cumulative_diff=cumulative_diff,
+                    validity_feedback=response.text,
+                )
+                raw_type_fields[f"{current_type.name}#retry{attempt + 1}"] = regen_raw
+                continue
+
             raise ValueError(
-                f"Type validity check failed for {interface_type.name!r}"
+                f"Type validity check failed for {current_type.name!r} after retry"
             )
 
     return raw_by_type
+
+
+def _regenerate_type_fields_once(
+    interface_type: InterfaceType,
+    type_record: dict,
+    consumer_seeds: list[dict],
+    *,
+    context: ContextPackage,
+    task_description: str,
+    llm: LoggedLLMClient,
+    cumulative_diff: str | None,
+    validity_feedback: str,
+) -> tuple[InterfaceType, str]:
+    """Re-run type_fields once after a failed type_validity verdict."""
+    prior_output = json.dumps(
+        {
+            "type": {
+                "name": interface_type.name,
+                "owner_header": type_record["owner_header"],
+            },
+            "consuming_functions": consumer_seeds,
+            "validity_feedback": validity_feedback,
+        },
+        indent=2,
+    )
+    current_objective = (
+        f"{task_description}\n"
+        f"Regenerate type: {interface_type.name}"
+    )
+    system, user = build_decomposed_scaffold_prompt(
+        context,
+        current_objective,
+        pass_type="type_fields",
+        model_config=llm.config,
+        prior_stage_output=prior_output,
+        cumulative_diff=cumulative_diff,
+    )
+    response = llm.complete(user, system=system, sub_stage="type_fields")
+    parsed = parse_type_fields_response(response.text)
+    if parsed["name"] != interface_type.name:
+        raise ValueError(
+            f"type_fields retry name mismatch for {interface_type.name!r}: "
+            f"{parsed['name']!r}"
+        )
+
+    fields = [TypeField.from_dict(field) for field in parsed["fields"]]
+    regenerated = InterfaceType(
+        name=parsed["name"],
+        kind=parsed["kind"],
+        fields_description=_build_fields_description(fields),
+        file_path=type_record["owner_header"],
+        fields=fields,
+    )
+    return regenerated, response.text
 
 
 def _run_signature_stage(
@@ -557,14 +613,13 @@ def _run_signature_stage(
     llm: LoggedLLMClient,
     cumulative_diff: str | None,
 ) -> tuple[list[FunctionSignature], dict[str, list[dict[str, str]]], dict[str, dict[str, str]]]:
-    """Stage 3A/3B1/3B2/3C: per-function signature synthesis + validation."""
+    """Stage 3A/3B1/3C: per-function signature synthesis + validity check."""
     type_catalog = [t.to_dict() for t in sorted(interface_types, key=lambda t: t.name)]
     signatures: list[FunctionSignature] = []
     param_shapes: dict[str, list[dict[str, str]]] = {}
 
     raw_return: dict[str, str] = {}
     raw_shape: dict[str, str] = {}
-    raw_render: dict[str, str] = {}
     raw_validity: dict[str, str] = {}
 
     for seed in seeds:
@@ -574,105 +629,104 @@ def _run_signature_stage(
             f"Source: {seed.file_path}\n"
             f"Header: {seed.header_path}"
         )
+        validity_feedback: str | None = None
 
-        prior_return = json.dumps(
-            {
-                "function": seed.to_dict(),
-                "available_types": type_catalog,
-            },
-            indent=2,
-        )
-        system, user = build_decomposed_scaffold_prompt(
-            context,
-            current_objective,
-            pass_type="func_return",
-            model_config=llm.config,
-            prior_stage_output=prior_return,
-            cumulative_diff=cumulative_diff,
-        )
-        return_response = llm.complete(user, system=system, sub_stage="func_return")
-        return_type = parse_func_return_response(return_response.text)
-        raw_return[seed.name] = return_response.text
-
-        prior_shape = json.dumps(
-            {
-                "function": seed.to_dict(),
-                "return_type": return_type,
-                "available_types": type_catalog,
-            },
-            indent=2,
-        )
-        system, user = build_decomposed_scaffold_prompt(
-            context,
-            current_objective,
-            pass_type="func_params_shape",
-            model_config=llm.config,
-            prior_stage_output=prior_shape,
-            cumulative_diff=cumulative_diff,
-        )
-        shape_response = llm.complete(user, system=system, sub_stage="func_params_shape")
-        shape = parse_func_param_shape_response(shape_response.text)
-        raw_shape[seed.name] = shape_response.text
-
-        prior_render = json.dumps(
-            {
-                "function": seed.to_dict(),
-                "params_shape": shape,
-            },
-            indent=2,
-        )
-        system, user = build_decomposed_scaffold_prompt(
-            context,
-            current_objective,
-            pass_type="func_params_render",
-            model_config=llm.config,
-            prior_stage_output=prior_render,
-            cumulative_diff=cumulative_diff,
-        )
-        render_response = llm.complete(user, system=system, sub_stage="func_params_render")
-        params_rendered = parse_func_params_response(render_response.text)
-        raw_render[seed.name] = render_response.text
-
-        prior_validity = json.dumps(
-            {
-                "function": seed.to_dict(),
-                "return_type": return_type,
-                "params_shape": shape,
-                "params": params_rendered,
-                "available_types": type_catalog,
-            },
-            indent=2,
-        )
-        system, user = build_decomposed_scaffold_prompt(
-            context,
-            current_objective,
-            pass_type="func_sig_validity",
-            model_config=llm.config,
-            prior_stage_output=prior_validity,
-            cumulative_diff=cumulative_diff,
-        )
-        valid_response = llm.complete(user, system=system, sub_stage="func_sig_validity")
-        raw_validity[seed.name] = valid_response.text
-
-        if not parse_func_signature_validity_response(valid_response.text):
-            raise ValueError(f"Signature validity check failed for {seed.name!r}")
-
-        signatures.append(
-            FunctionSignature(
-                name=seed.name,
-                return_type=return_type,
-                params=params_rendered,
-                purpose=seed.description,
-                file_path=seed.header_path,
-                source_file=seed.file_path,
+        for attempt in range(2):
+            prior_return = json.dumps(
+                {
+                    "function": seed.to_dict(),
+                    "available_types": type_catalog,
+                    "attempt": attempt,
+                    "validity_feedback": validity_feedback,
+                },
+                indent=2,
             )
-        )
-        param_shapes[seed.name] = shape
+            system, user = build_decomposed_scaffold_prompt(
+                context,
+                current_objective,
+                pass_type="func_return",
+                model_config=llm.config,
+                prior_stage_output=prior_return,
+                cumulative_diff=cumulative_diff,
+            )
+            return_response = llm.complete(user, system=system, sub_stage="func_return")
+            return_type = parse_func_return_response(return_response.text)
+            return_key = seed.name if attempt == 0 else f"{seed.name}#retry{attempt}"
+            raw_return[return_key] = return_response.text
+
+            prior_shape = json.dumps(
+                {
+                    "function": seed.to_dict(),
+                    "return_type": return_type,
+                    "available_types": type_catalog,
+                    "attempt": attempt,
+                    "validity_feedback": validity_feedback,
+                },
+                indent=2,
+            )
+            system, user = build_decomposed_scaffold_prompt(
+                context,
+                current_objective,
+                pass_type="func_params_shape",
+                model_config=llm.config,
+                prior_stage_output=prior_shape,
+                cumulative_diff=cumulative_diff,
+            )
+            shape_response = llm.complete(user, system=system, sub_stage="func_params_shape")
+            shape = parse_func_param_shape_response(shape_response.text)
+            raw_shape[return_key] = shape_response.text
+
+            params_rendered = _render_params(shape)
+
+            prior_validity = json.dumps(
+                {
+                    "function": seed.to_dict(),
+                    "return_type": return_type,
+                    "params_shape": shape,
+                    "params": params_rendered,
+                    "available_types": type_catalog,
+                    "attempt": attempt,
+                },
+                indent=2,
+            )
+            system, user = build_decomposed_scaffold_prompt(
+                context,
+                current_objective,
+                pass_type="func_sig_validity",
+                model_config=llm.config,
+                prior_stage_output=prior_validity,
+                cumulative_diff=cumulative_diff,
+            )
+            valid_response = llm.complete(user, system=system, sub_stage="func_sig_validity")
+            raw_validity[return_key] = valid_response.text
+
+            if parse_func_signature_validity_response(valid_response.text):
+                signatures.append(
+                    FunctionSignature(
+                        name=seed.name,
+                        return_type=return_type,
+                        params=params_rendered,
+                        purpose=seed.description,
+                        file_path=seed.header_path,
+                        source_file=seed.file_path,
+                    )
+                )
+                param_shapes[seed.name] = shape
+                break
+
+            if attempt == 0:
+                logger.warning(
+                    "Signature validity returned 'no' for %s. Regenerating signature once.",
+                    seed.name,
+                )
+                validity_feedback = valid_response.text
+                continue
+
+            raise ValueError(f"Signature validity check failed for {seed.name!r} after retry")
 
     raw = {
         "func_return": raw_return,
         "func_params_shape": raw_shape,
-        "func_params_render": raw_render,
         "func_sig_validity": raw_validity,
     }
     return signatures, param_shapes, raw
@@ -724,10 +778,20 @@ def _run_consistency_gate(
                 f"({sig.source_file!r}, {sig.file_path!r})"
             )
 
-        unknown_return = _extract_unknown_custom_types(sig.return_type, known_types)
-        if unknown_return:
+        return_typos, return_unresolved = _classify_unresolved_type_tokens(
+            sig.return_type,
+            known_types,
+        )
+        if return_typos:
             raise ValueError(
-                f"Unknown return type references for {sig.name!r}: {sorted(unknown_return)!r}"
+                f"Potential project type typos in return type for {sig.name!r}: "
+                f"{sorted(return_typos)!r}"
+            )
+        if return_unresolved:
+            logger.warning(
+                "Function %s has unresolved external return-type tokens: %s",
+                sig.name,
+                sorted(return_unresolved),
             )
 
         for param in param_shapes.get(sig.name, []):
@@ -737,11 +801,20 @@ def _run_consistency_gate(
                 raise ValueError(
                     f"Invalid parameter identifier for {sig.name!r}: {pname!r}"
                 )
-            unknown_param = _extract_unknown_custom_types(ptype, known_types)
-            if unknown_param:
+            param_typos, param_unresolved = _classify_unresolved_type_tokens(
+                ptype,
+                known_types,
+            )
+            if param_typos:
                 raise ValueError(
-                    f"Unknown parameter type references for {sig.name!r}: "
-                    f"{sorted(unknown_param)!r}"
+                    f"Potential project type typos in parameter type for {sig.name!r}: "
+                    f"{sorted(param_typos)!r}"
+                )
+            if param_unresolved:
+                logger.warning(
+                    "Function %s has unresolved external parameter-type tokens: %s",
+                    sig.name,
+                    sorted(param_unresolved),
                 )
 
     if dependency_plan is not None:
@@ -882,8 +955,26 @@ def _build_fields_description(fields: list[TypeField]) -> str:
     return ", ".join(f"{field.name}: {field.type}" for field in fields)
 
 
-def _extract_unknown_custom_types(type_expr: str, known_types: set[str]) -> set[str]:
-    unknown: set[str] = set()
+def _render_params(shape: list[dict[str, str]]) -> str:
+    """Render function params deterministically from structured shape."""
+    if not shape:
+        return "void"
+    return ", ".join(f"{param['type']} {param['name']}" for param in shape)
+
+
+def _classify_unresolved_type_tokens(
+    type_expr: str,
+    known_types: set[str],
+) -> tuple[set[str], set[str]]:
+    """Classify unresolved tokens in a C type expression.
+
+    Returns:
+        (likely_project_typos, unresolved_external_tokens)
+    """
+    known_lower = {name.lower(): name for name in known_types}
+    typos: set[str] = set()
+    unresolved: set[str] = set()
+
     for token in _TOKEN_RE.findall(type_expr):
         if token in _C_KEYWORDS:
             continue
@@ -893,9 +984,12 @@ def _extract_unknown_custom_types(type_expr: str, known_types: set[str]) -> set[
             continue
         if token.isupper():
             continue
-        if token and token[0].isupper():
-            unknown.add(token)
-    return unknown
+        exact_known = known_lower.get(token.lower())
+        if exact_known is not None:
+            typos.add(f"{token} (expected {exact_known})")
+            continue
+        unresolved.add(token)
+    return typos, unresolved
 
 
 def _extract_domain_type_refs(type_expr: str, domain_types: set[str]) -> set[str]:
@@ -1304,8 +1398,6 @@ def _assemble_scaffold_result(
             "stage_raw": raw_stage_responses,
             "header_count": len(header_files),
             "source_count": len(source_files),
-            "interface_enum_raw": raw_stage_responses,
-            "header_gen_raw": {},
         })
 
     return ScaffoldResult(

@@ -217,7 +217,6 @@ class TestSubStageOnDecomposedCalls:
         for label in (
             "func_return",
             "func_params_shape",
-            "func_params_render",
             "func_sig_validity",
         ):
             assert f'sub_stage="{label}"' in source_sig
@@ -435,7 +434,7 @@ class TestScaffoldRawResponseContainsLLMOutput:
 
         responses = [
             json.dumps({
-                "needed_types": [{"name": "ListNode", "kind": "struct"}],
+                "needed_types": [{"name": "ListNode"}],
                 "system_includes": ["stdlib.h"],
             }),
             json.dumps({
@@ -446,7 +445,6 @@ class TestScaffoldRawResponseContainsLLMOutput:
             "yes",
             json.dumps({"return_type": "void"}),
             json.dumps({"params": [{"name": "data", "type": "int"}]}),
-            json.dumps({"params": "int data"}),
             "yes",
         ]
 

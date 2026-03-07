@@ -16,7 +16,6 @@ from clean_room_agent.execute.dataclasses import (
 )
 from clean_room_agent.execute.parsers import (
     parse_func_param_shape_response,
-    parse_func_params_response,
     parse_func_return_response,
     parse_func_signature_validity_response,
     parse_implement_response,
@@ -599,19 +598,19 @@ class TestPlanDeduplication:
 class TestScaffoldStageParsers:
     def test_parse_type_need_valid(self):
         text = """{
-            "needed_types": [{"name": "HashTable", "kind": "struct"}],
+            "needed_types": [{"name": "HashTable"}],
             "system_includes": ["stdlib.h"]
         }"""
         parsed = parse_type_need_response(text)
         assert parsed["needed_types"][0]["name"] == "HashTable"
         assert parsed["system_includes"] == ["stdlib.h"]
 
-    def test_parse_type_need_invalid_kind(self):
+    def test_parse_type_need_invalid_identifier(self):
         text = """{
-            "needed_types": [{"name": "HashTable", "kind": "class"}],
+            "needed_types": [{"name": "not-valid-name!"}],
             "system_includes": []
         }"""
-        with pytest.raises(ValueError, match="must be one of"):
+        with pytest.raises(ValueError, match="valid C identifier"):
             parse_type_need_response(text)
 
     def test_parse_type_fields_valid(self):
@@ -644,10 +643,6 @@ class TestScaffoldStageParsers:
         parsed = parse_func_param_shape_response(text)
         assert len(parsed) == 2
         assert parsed[0]["name"] == "table"
-
-    def test_parse_func_params_render_valid(self):
-        text = '{"params": "HashTable *table, const char *key"}'
-        assert parse_func_params_response(text) == "HashTable *table, const char *key"
 
     def test_parse_func_signature_validity_yes_no(self):
         assert parse_func_signature_validity_response("yes") is True

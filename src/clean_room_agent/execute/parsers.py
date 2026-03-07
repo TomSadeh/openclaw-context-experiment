@@ -58,17 +58,11 @@ def parse_type_need_response(text: str) -> dict:
         if not isinstance(item, dict):
             raise ValueError(f"type_need.needed_types[{i}] must be an object")
         name = item.get("name")
-        kind = item.get("kind")
         if not isinstance(name, str) or not name.strip():
             raise ValueError(f"type_need.needed_types[{i}].name must be a non-empty string")
         if not _C_IDENTIFIER_RE.match(name):
             raise ValueError(f"type_need.needed_types[{i}].name is not a valid C identifier: {name!r}")
-        if not isinstance(kind, str) or kind not in _ALLOWED_TYPE_KINDS:
-            raise ValueError(
-                f"type_need.needed_types[{i}].kind must be one of "
-                f"{sorted(_ALLOWED_TYPE_KINDS)}, got {kind!r}"
-            )
-        out_types.append({"name": name, "kind": kind})
+        out_types.append({"name": name})
 
     out_includes: list[str] = []
     for i, header in enumerate(system_includes):
@@ -151,15 +145,6 @@ def parse_func_param_shape_response(text: str) -> list[dict[str, str]]:
             raise ValueError(f"func_params_shape.params[{i}].type must be a non-empty string")
         out.append({"name": name.strip(), "type": ptype.strip()})
     return out
-
-
-def parse_func_params_response(text: str) -> str:
-    """Parse Stage 3B2 output: rendered parameter list string."""
-    data = _expect_json_object(text, "func_params_render")
-    params = data.get("params")
-    if not isinstance(params, str) or not params.strip():
-        raise ValueError("func_params_render.params must be a non-empty string")
-    return params.strip()
 
 
 def parse_func_signature_validity_response(text: str) -> bool:
@@ -500,4 +485,3 @@ def validate_part_grouping(grouping: PartGrouping, total_change_points: int) -> 
         warnings.append(f"Unassigned change point indices: {sorted(missing)}")
 
     return warnings
-

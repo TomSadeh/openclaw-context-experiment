@@ -303,10 +303,10 @@ class TestAssembleScaffoldResult:
 @pytest.mark.skipif(not _HAS_TREE_SITTER_C, reason="tree_sitter_c not installed")
 class TestDecomposedScaffoldEndToEnd:
     def test_full_pipeline_v22(self, context_package, part_plan, model_config, tmp_path):
-        # v2.2 for F=1, T=1 => 5F + 2T = 7 calls
+        # v2.2 for F=1, T=1 after P5 => 4F + 2T = 6 calls
         responses = [
             json.dumps({
-                "needed_types": [{"name": "HashTable", "kind": "struct"}],
+                "needed_types": [{"name": "HashTable"}],
                 "system_includes": ["stdlib.h"],
             }),
             json.dumps({
@@ -322,7 +322,6 @@ class TestDecomposedScaffoldEndToEnd:
                     {"name": "key", "type": "const char *"},
                 ],
             }),
-            json.dumps({"params": "HashTable *ht, const char *key"}),
             "yes",
         ]
 
@@ -338,7 +337,7 @@ class TestDecomposedScaffoldEndToEnd:
         assert result.success is True
         assert "src/hash.h" in result.header_files
         assert "src/hash.c" in result.source_files
-        assert llm.complete.call_count == 7
+        assert llm.complete.call_count == 6
 
         assert (tmp_path / "src" / "hash.h").exists()
         assert (tmp_path / "src" / "hash.c").exists()
@@ -347,6 +346,82 @@ class TestDecomposedScaffoldEndToEnd:
         assert parsed["pipeline"] == "v2.2"
         assert "stage_raw" in parsed
         assert "type_need" in parsed["stage_raw"]
+
+    def test_type_validity_retry_once(self, context_package, part_plan, model_config, tmp_path):
+        responses = [
+            json.dumps({
+                "needed_types": [{"name": "HashTable"}],
+                "system_includes": ["stdlib.h"],
+            }),
+            json.dumps({
+                "name": "HashTable",
+                "kind": "struct",
+                "fields": [{"name": "count", "type": "int"}],
+            }),
+            "no",
+            json.dumps({
+                "name": "HashTable",
+                "kind": "struct",
+                "fields": [{"name": "size", "type": "int"}],
+            }),
+            "yes",
+            json.dumps({"return_type": "int"}),
+            json.dumps({
+                "params": [
+                    {"name": "ht", "type": "HashTable *"},
+                    {"name": "key", "type": "const char *"},
+                ],
+            }),
+            "yes",
+        ]
+        llm = _make_mock_llm(model_config, responses)
+        result = decomposed_scaffold(
+            context_package,
+            part_plan,
+            llm,
+            repo_path=tmp_path,
+        )
+        assert result.success is True
+        assert llm.complete.call_count == 8
+
+    def test_signature_validity_retry_once(self, context_package, part_plan, model_config, tmp_path):
+        responses = [
+            json.dumps({
+                "needed_types": [{"name": "HashTable"}],
+                "system_includes": ["stdlib.h"],
+            }),
+            json.dumps({
+                "name": "HashTable",
+                "kind": "struct",
+                "fields": [{"name": "count", "type": "int"}],
+            }),
+            "yes",
+            json.dumps({"return_type": "int"}),
+            json.dumps({
+                "params": [
+                    {"name": "ht", "type": "HashTable *"},
+                    {"name": "key", "type": "const char *"},
+                ],
+            }),
+            "no",
+            json.dumps({"return_type": "int"}),
+            json.dumps({
+                "params": [
+                    {"name": "ht", "type": "HashTable *"},
+                    {"name": "key", "type": "const char *"},
+                ],
+            }),
+            "yes",
+        ]
+        llm = _make_mock_llm(model_config, responses)
+        result = decomposed_scaffold(
+            context_package,
+            part_plan,
+            llm,
+            repo_path=tmp_path,
+        )
+        assert result.success is True
+        assert llm.complete.call_count == 9
 
 
 class TestDecomposedScaffoldPython:
