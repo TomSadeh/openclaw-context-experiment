@@ -188,6 +188,40 @@ C primitives.
 
 ---
 
+## B10. Pipeline Progress Prints
+
+**Severity:** UX
+**Gated on:** Pipeline completing end-to-end
+**Location:** `src/clean_room_agent/orchestrator/runner.py`
+
+No user-visible progress during pipeline runs. The only output is `INFO:httpx` log
+lines on stderr. A 170+ second run gives no indication of where it is or what's slow.
+
+**Design:** Sequential progress lines with hierarchical context, printed to stderr.
+
+```
+[meta_plan] retrieval... 3.2s
+[meta_plan] planning... 1.8s → 3 parts
+[p1] retrieval... 2.1s
+[p1] part plan... 1.5s → 4 steps
+[p1] scaffold... 4.2s
+[p1] step 1/4... 2.0s
+[p1] step 2/4... 1.8s
+[p1] doc pass... 0.9s
+[p1] test plan... 1.2s → 2 steps
+[p1] test 1/2... 1.1s
+[p2] retrieval... 2.4s
+...
+```
+
+Requirements:
+- Plain stderr lines, no ANSI cursor control (must work in log files and benchmark capture)
+- Timing on every line
+- `[part_id]` prefix for grep-ability
+- Arrow notation (`→`) for key outputs (part count, step count)
+
+---
+
 ## Summary
 
 | ID | Title | Severity | Category |
@@ -201,3 +235,4 @@ C primitives.
 | B7 | Generated code: logic bugs | Model quality | Code output |
 | B8 | Deterministic reproduction across runs | Observation | Benchmark |
 | ~~B9~~ | ~~Scaffold: repetition loop (output caps)~~ | ~~Bug~~ | ✓ Fixed |
+| B10 | Pipeline progress prints | UX | Orchestrator |

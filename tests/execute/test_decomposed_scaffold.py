@@ -305,10 +305,7 @@ class TestDecomposedScaffoldEndToEnd:
     def test_full_pipeline_v22(self, context_package, part_plan, model_config, tmp_path):
         # v2.2 for F=1, T=1 after P5 => 4F + 2T = 6 calls
         responses = [
-            json.dumps({
-                "needed_types": [{"name": "HashTable"}],
-                "system_includes": ["stdlib.h"],
-            }),
+            "types: HashTable\nincludes: stdlib.h",
             json.dumps({
                 "name": "HashTable",
                 "kind": "struct",
@@ -349,10 +346,7 @@ class TestDecomposedScaffoldEndToEnd:
 
     def test_type_validity_retry_once(self, context_package, part_plan, model_config, tmp_path):
         responses = [
-            json.dumps({
-                "needed_types": [{"name": "HashTable"}],
-                "system_includes": ["stdlib.h"],
-            }),
+            "types: HashTable\nincludes: stdlib.h",
             json.dumps({
                 "name": "HashTable",
                 "kind": "struct",
@@ -386,10 +380,7 @@ class TestDecomposedScaffoldEndToEnd:
 
     def test_signature_validity_retry_once(self, context_package, part_plan, model_config, tmp_path):
         responses = [
-            json.dumps({
-                "needed_types": [{"name": "HashTable"}],
-                "system_includes": ["stdlib.h"],
-            }),
+            "types: HashTable\nincludes: stdlib.h",
             json.dumps({
                 "name": "HashTable",
                 "kind": "struct",

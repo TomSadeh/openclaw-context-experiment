@@ -150,10 +150,10 @@ class StageContext:
         ctx.classified_symbols = [
             ClassifiedSymbol(**cs) for cs in data["classified_symbols"]
         ]
-        ctx.kb_build_id = data.get("kb_build_id", "")
+        ctx.kb_build_id = data["kb_build_id"]
         ctx.kb_selections = [
             KBSectionSelection.from_dict(selection)
-            for selection in data.get("kb_selections", [])
+            for selection in data["kb_selections"]
         ]
         ctx.tokens_used = data["tokens_used"]
         ctx.stage_timings = data["stage_timings"]

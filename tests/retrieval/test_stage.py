@@ -286,7 +286,7 @@ class TestFromDictMissingKeys:
         with pytest.raises(KeyError):
             StageContext.from_dict(data, sample_task)
 
-    def test_missing_kb_fields_defaults_empty(self, sample_task):
+    def test_missing_kb_fields_raises(self, sample_task):
         data = {
             "repo_id": 1,
             "repo_path": "/repo",
@@ -296,6 +296,5 @@ class TestFromDictMissingKeys:
             "tokens_used": 0,
             "stage_timings": {},
         }
-        restored = StageContext.from_dict(data, sample_task)
-        assert restored.kb_build_id == ""
-        assert restored.kb_selections == []
+        with pytest.raises(KeyError):
+            StageContext.from_dict(data, sample_task)

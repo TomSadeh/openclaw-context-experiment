@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -120,6 +122,29 @@ _COMMON_FLUSH_CALLS = _common.flush_llm_calls
 _COMMON_WRITE_TEMP_PLAN = _common.write_temp_plan
 _COMMON_GET_TASK_RUN_ID = _common.get_task_run_id
 _COMMON_TOPO_SORT = _common.topological_sort
+
+
+class _Progress:
+    """Pipeline progress printer.  Writes to stderr, no ANSI cursor control."""
+
+    def __init__(self) -> None:
+        self._t0 = time.monotonic()
+        self._stage_start: float = 0.0
+
+    def _elapsed(self) -> str:
+        return f"{time.monotonic() - self._stage_start:.1f}s"
+
+    def start(self, prefix: str, label: str) -> None:
+        self._stage_start = time.monotonic()
+        print(f"[{prefix}] {label}...", end="", flush=True, file=sys.stderr)
+
+    def done(self, detail: str = "") -> None:
+        suffix = f" \u2192 {detail}" if detail else ""
+        print(f" {self._elapsed()}{suffix}", flush=True, file=sys.stderr)
+
+    def total(self) -> None:
+        wall = time.monotonic() - self._t0
+        print(f"[total] {wall:.1f}s", flush=True, file=sys.stderr)
 
 
 def _archive_session(raw_conn, repo_path: Path, task_id: str) -> None:
@@ -450,8 +475,11 @@ def run_orchestrator(
         except Exception as note_exc:
             logger.warning("Failed to capture working-doc note: %s", note_exc)
 
+    progress = _Progress()
+
     try:
         # === META-PLAN PASS ===
+        progress.start("meta_plan", "retrieval")
         sub_task_id = f"{task_id}:meta_plan"
         context = run_pipeline(
             raw_task=task,
@@ -463,6 +491,9 @@ def run_orchestrator(
             config=config,
             trace_logger=trace_logger,
         )
+
+        progress.done()
+        progress.start("meta_plan", "planning")
 
         with LoggedLLMClient(reasoning_config) as llm:
             _active_llm = llm
@@ -519,6 +550,8 @@ def run_orchestrator(
             success=True, artifact=meta_plan,
         ))
 
+        progress.done(f"{len(meta_plan.parts)} parts")
+
         set_state(session_conn, "meta_plan", meta_plan.to_dict())
         _record_note(
             category="status",
@@ -544,6 +577,7 @@ def run_orchestrator(
             part_start_sha = git.get_head_sha() if git else None
 
             # --- PART-PLAN PASS ---
+            progress.start(part.id, "retrieval")
             temp_plan_path = _write_temp_plan(part.affected_files, tmp_dir)
             sub_task_id = f"{task_id}:part_plan:{part.id}"
 
@@ -559,6 +593,9 @@ def run_orchestrator(
                     plan_artifact_path=temp_plan_path,
                     trace_logger=trace_logger,
                 )
+
+                progress.done()
+                progress.start(part.id, "part plan")
 
                 with LoggedLLMClient(reasoning_config) as llm:
                     _active_llm = llm
@@ -591,6 +628,8 @@ def run_orchestrator(
                     pass_type="part_plan", task_run_id=part_task_run_id,
                     success=True, artifact=part_plan,
                 ))
+
+                progress.done(f"{len(part_plan.steps)} steps")
 
                 set_state(session_conn, f"part_plan:{part.id}", part_plan.to_dict())
                 _record_note(
@@ -649,6 +688,7 @@ def run_orchestrator(
                 related_files=part.affected_files,
             )
             if scaffold_language is not None:
+                progress.start(part.id, "scaffold retrieval")
                 logger.info(
                     "Scaffold pass: %s part detected for %s",
                     scaffold_language,
@@ -667,6 +707,8 @@ def run_orchestrator(
                     trace_logger=trace_logger,
                 )
 
+                progress.done()
+                progress.start(part.id, "scaffold")
                 use_decomposed = _use_decomposed_scaffold(config)
 
                 with LoggedLLMClient(reasoning_config) as scaffold_llm:
@@ -766,6 +808,7 @@ def run_orchestrator(
                     )
 
                 scaffold_active = True
+                progress.done(f"{len(stubs)} stubs")
                 logger.info(
                     "Scaffold extracted %d function stubs for %s",
                     len(stubs), part.id,
@@ -816,7 +859,9 @@ def run_orchestrator(
                     else "execute_function_implement"
                 )
 
+                total_stubs = len(scaffold_result.function_stubs)
                 for stub_idx, stub in enumerate(scaffold_result.function_stubs):
+                    progress.start(part.id, f"func {stub_idx + 1}/{total_stubs} {stub.name}")
                     sub_task_id = f"{task_id}:func_impl:{part.id}:{stub.name}"
                     step_key = f"{part.id}:func:{stub.name}"
                     func_result = None
@@ -1044,6 +1089,7 @@ def run_orchestrator(
                                 func_success = False
                                 break
 
+                    progress.done("ok" if func_success else "FAILED")
                     step_final_outcomes[step_key] = func_success
                     if not func_success:
                         all_code_steps_ok = False
@@ -1071,6 +1117,7 @@ def run_orchestrator(
                 step_idx = 0
                 while step_idx < len(sorted_steps):
                     step = sorted_steps[step_idx]
+                    progress.start(part.id, f"step {step_idx + 1}/{len(sorted_steps)} {step.id}")
                     step_success = False
                     step_result = None
                     attempt_num = 0
@@ -1168,6 +1215,7 @@ def run_orchestrator(
                             ))
                             # Continue to next retry attempt (don't break the loop)
 
+                    progress.done("ok" if step_success else "FAILED")
                     # Track final outcome for this code step
                     step_key = f"{part.id}:{step.id}"
                     step_final_outcomes[step_key] = step_success
@@ -1326,6 +1374,7 @@ def run_orchestrator(
             doc_patch_results: list[PatchResult] = []
 
             if doc_pass_enabled and all_code_steps_ok and cumulative_diff:
+                progress.start(part.id, "doc pass")
                 try:
                     # Collect unique files modified by code steps
                     doc_modified_files: list[str] = []
@@ -1383,6 +1432,7 @@ def run_orchestrator(
                         "files_processed": len(doc_modified_files),
                         "files_patched": len(doc_patch_results),
                     })
+                    progress.done(f"{len(doc_patch_results)} patched")
                     _record_note(
                         category="status",
                         module="documentation",
@@ -1418,6 +1468,7 @@ def run_orchestrator(
 
             if all_code_steps_ok and cumulative_diff:
                 # TEST PLAN
+                progress.start(part.id, "test plan")
                 try:
                     test_plan_task_id = f"{task_id}:test_plan:{part.id}"
                     test_plan_desc = (
@@ -1470,6 +1521,7 @@ def run_orchestrator(
                     ))
 
                     set_state(session_conn, f"test_plan:{part.id}", test_plan.to_dict())
+                    progress.done(f"{len(test_plan.steps)} test steps")
                     _record_note(
                         category="status",
                         module="test_plan",
@@ -1504,7 +1556,9 @@ def run_orchestrator(
                     test_plan.steps, lambda s: s.id, lambda s: s.depends_on,
                 )
 
-                for test_step in sorted_test_steps:
+                total_test_steps = len(sorted_test_steps)
+                for test_step_idx, test_step in enumerate(sorted_test_steps):
+                    progress.start(part.id, f"test {test_step_idx + 1}/{total_test_steps} {test_step.id}")
                     test_step_success = False
                     test_step_result = None
 
@@ -1603,6 +1657,7 @@ def run_orchestrator(
                             ))
                             # Continue to next retry attempt (don't break the loop)
 
+                    progress.done("ok" if test_step_success else "FAILED")
                     step_key = f"{part.id}:test:{test_step.id}"
                     step_final_outcomes[step_key] = test_step_success
 
@@ -1739,6 +1794,7 @@ def run_orchestrator(
         ctx.finalized = True
 
         if report_on_complete and status in ("complete", "partial"):
+            progress.start("report", "generating")
             try:
                 insert_audit_event(
                     raw_conn,
@@ -1767,7 +1823,9 @@ def run_orchestrator(
                     detail=f"report_id={report_id}",
                 )
                 raw_conn.commit()
+                progress.done()
             except Exception as report_exc:
+                progress.done("FAILED")
                 try:
                     insert_audit_event(
                         raw_conn,
@@ -1780,6 +1838,8 @@ def run_orchestrator(
                 except Exception as audit_exc:
                     logger.warning("Failed to write report failure audit event: %s", audit_exc)
                 logger.warning("Report generation failed: %s", report_exc)
+
+        progress.total()
 
     except (ValueError, RuntimeError, OSError, httpx.HTTPError) as e:
         logger.error("Orchestrator failed: %s", e)

@@ -433,10 +433,7 @@ class TestScaffoldRawResponseContainsLLMOutput:
         )
 
         responses = [
-            json.dumps({
-                "needed_types": [{"name": "ListNode"}],
-                "system_includes": ["stdlib.h"],
-            }),
+            "types: ListNode\nincludes: stdlib.h",
             json.dumps({
                 "name": "ListNode",
                 "kind": "struct",

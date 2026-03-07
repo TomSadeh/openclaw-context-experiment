@@ -55,38 +55,55 @@ def _parse_yes_no(text: str, *, context: str) -> bool:
 
 
 def parse_type_need_response(text: str) -> dict:
-    """Parse Stage 2A output: per-function type need discovery."""
-    data = _expect_json_object(text, "type_need")
-    needed_types = data.get("needed_types")
-    system_includes = data.get("system_includes")
-    if not isinstance(needed_types, list):
-        raise ValueError("type_need.needed_types must be a list")
-    if not isinstance(system_includes, list):
-        raise ValueError("type_need.system_includes must be a list")
+    """Parse Stage 2A output: flat two-line type need discovery.
+
+    Expected format:
+        types: TestResult, TestRegistry
+        includes: stdio.h, stdlib.h
+
+    Or when none needed:
+        types: NONE
+        includes: stdio.h
+    """
+    types_line: str | None = None
+    includes_line: str | None = None
+
+    for line in text.strip().splitlines():
+        stripped = line.strip()
+        lower = stripped.lower()
+        if lower.startswith("types:"):
+            types_line = stripped[len("types:"):].strip()
+        elif lower.startswith("includes:"):
+            includes_line = stripped[len("includes:"):].strip()
+
+    if types_line is None:
+        raise ValueError(f"type_need: missing 'types:' line in response.\nRaw: {text}")
+    if includes_line is None:
+        raise ValueError(f"type_need: missing 'includes:' line in response.\nRaw: {text}")
 
     out_types: list[dict[str, str]] = []
     seen_names: set[str] = set()
-    for i, item in enumerate(needed_types):
-        if not isinstance(item, dict):
-            raise ValueError(f"type_need.needed_types[{i}] must be an object")
-        name = item.get("name")
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError(f"type_need.needed_types[{i}].name must be a non-empty string")
-        if not _C_IDENTIFIER_RE.match(name):
-            raise ValueError(f"type_need.needed_types[{i}].name is not a valid C identifier: {name!r}")
-        if name in seen_names:
-            continue
-        if name in _C_PRIMITIVE_TYPES:
-            logger.warning("type_need: filtered primitive type %r from needed_types", name)
-            continue
-        seen_names.add(name)
-        out_types.append({"name": name})
+    if types_line.upper() != "NONE":
+        for name in types_line.split(","):
+            name = name.strip()
+            if not name:
+                continue
+            if not _C_IDENTIFIER_RE.match(name):
+                raise ValueError(f"type_need: {name!r} is not a valid C identifier")
+            if name in seen_names:
+                continue
+            if name in _C_PRIMITIVE_TYPES:
+                logger.warning("type_need: filtered primitive type %r", name)
+                continue
+            seen_names.add(name)
+            out_types.append({"name": name})
 
     out_includes: list[str] = []
-    for i, header in enumerate(system_includes):
-        if not isinstance(header, str) or not header.strip():
-            raise ValueError(f"type_need.system_includes[{i}] must be a non-empty string")
-        out_includes.append(header.strip())
+    if includes_line.upper() != "NONE":
+        for header in includes_line.split(","):
+            header = header.strip()
+            if header:
+                out_includes.append(header)
 
     return {"needed_types": out_types, "system_includes": out_includes}
 
