@@ -4,8 +4,9 @@ import logging
 
 from clean_room_agent.llm.client import ModelConfig
 
-# Supplementary: deterministic by default when temperature section absent
-_DEFAULT_TEMPERATURE = 0.0
+# Supplementary: moderate temperature when section absent.
+# 0.0 is greedy and causes repetition loops on small models (B9).
+_DEFAULT_TEMPERATURE = 0.6
 logger = logging.getLogger(__name__)
 
 

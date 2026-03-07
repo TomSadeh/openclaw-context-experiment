@@ -23,6 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -243,20 +244,49 @@ def run_proto_jane(
         # Record initial SHA for diff
         initial_sha = _git(jane_dir, "rev-parse", "HEAD").stdout.strip()
 
-        # Run cra
+        # Run cra — tee stderr to terminal (progress prints) and capture it.
+        # Stderr is drained in a background thread so progress prints show
+        # live while stdout is read in a second thread. The main thread
+        # waits on the process with the configured timeout.
         jane_abs = str(jane_dir.resolve())
-        result = subprocess.run(
+        proc = subprocess.Popen(
             [sys.executable, "-m", "clean_room_agent", "run", prompt, "--repo", jane_abs],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=config.proto_jane_timeout,
             cwd=jane_abs,
         )
+        stderr_lines: list[str] = []
+        stdout_chunks: list[str] = []
+
+        def _drain_stderr():
+            for line in proc.stderr:
+                sys.stderr.write(line)
+                sys.stderr.flush()
+                stderr_lines.append(line)
+
+        def _drain_stdout():
+            stdout_chunks.append(proc.stdout.read())
+
+        t_err = threading.Thread(target=_drain_stderr, daemon=True)
+        t_out = threading.Thread(target=_drain_stdout, daemon=True)
+        t_err.start()
+        t_out.start()
+        try:
+            proc.wait(timeout=config.proto_jane_timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raise
+        t_out.join(timeout=5)
+        t_err.join(timeout=5)
+        stdout_text = "".join(stdout_chunks)
+        captured_stderr = "".join(stderr_lines)
 
         wall = time.monotonic() - t0
 
         # Parse task ID from stdout
-        cra_task_id = _parse_cra_task_id(result.stdout)
+        cra_task_id = _parse_cra_task_id(stdout_text)
 
         # Capture diff
         diff_result = _git(jane_dir, "diff", f"{initial_sha}..HEAD", check=False)
@@ -281,15 +311,15 @@ def run_proto_jane(
                     artifacts[fname] = artifact_path.read_text(encoding="utf-8")
 
         return ConditionResult(
-            status="ok" if result.returncode == 0 else "error",
+            status="ok" if proc.returncode == 0 else "error",
             wall_sec=round(wall, 2),
-            exit_code=result.returncode,
-            output=result.stdout,
-            stderr=result.stderr,
+            exit_code=proc.returncode,
+            output=stdout_text,
+            stderr=captured_stderr,
             code_diff=diff or None,
             artifacts=artifacts,
             source_files=source_files,
-            error_detail=result.stderr if result.returncode != 0 else None,
+            error_detail=captured_stderr if proc.returncode != 0 else None,
         )
 
     except subprocess.TimeoutExpired:
@@ -346,34 +376,40 @@ def _ensure_jane_repo(jane_dir: Path, config: RunConfig) -> None:
     The result is a clean git repo with one commit containing .gitignore,
     .clean_room/ excluded from tracking, and curated.sqlite populated.
     """
-    if (jane_dir / ".git").exists() and (jane_dir / ".clean_room" / "curated.sqlite").exists():
+    from clean_room_agent.config import resolve_kb_database_path
+
+    has_git = (jane_dir / ".git").exists()
+    has_curated = (jane_dir / ".clean_room" / "curated.sqlite").exists()
+
+    if has_git and has_curated:
         print(f"  Jane repo already set up at {jane_dir}")
-        return
+    else:
+        print(f"  Setting up jane repo at {jane_dir}...")
+        jane_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"  Setting up jane repo at {jane_dir}...")
-    jane_dir.mkdir(parents=True, exist_ok=True)
+        # 1. git init
+        _git(jane_dir, "init")
 
-    # 1. git init
-    _git(jane_dir, "init")
+        # 2. Create .gitignore that excludes .clean_room/ (must exist before first commit)
+        (jane_dir / ".gitignore").write_text(".clean_room/\n", encoding="utf-8")
+        _git(jane_dir, "add", ".gitignore")
+        _git(jane_dir, "commit", "-m", "initial: empty jane project")
 
-    # 2. Create .gitignore that excludes .clean_room/ (must exist before first commit)
-    (jane_dir / ".gitignore").write_text(".clean_room/\n", encoding="utf-8")
-    _git(jane_dir, "add", ".gitignore")
-    _git(jane_dir, "commit", "-m", "initial: empty jane project")
+        # 3. cra init + patch config
+        _cra(jane_dir, "init")
+        _patch_jane_config(jane_dir)
 
-    # 3. cra init + patch config
-    _cra(jane_dir, "init")
-    _patch_jane_config(jane_dir)
+        # 4. cra index (creates curated.sqlite — empty repo, but needed for pipeline)
+        print("  Running cra index on jane repo...")
+        _cra(jane_dir, "index")
 
-    # 4. cra index (creates curated.sqlite — empty repo, but needed for pipeline)
-    print("  Running cra index on jane repo...")
-    _cra(jane_dir, "index")
-
-    # 5. cra index-kb (populate KB from C reference materials)
-    kb_path = str((Path(__file__).parent.parent / "knowledge_base" / "c_references").resolve())
-    kb_sources = "knr2,cert_c,crafting_interpreters,cppreference"
-    print(f"  Running cra index-kb ({kb_sources})...")
-    _cra(jane_dir, "index-kb", extra_args=["--kb-path", kb_path, "--sources", kb_sources])
+    # 5. cra index-kb — always check, KB database may be missing after architecture changes
+    kb_db_path = resolve_kb_database_path(jane_dir)
+    if not kb_db_path.exists():
+        kb_path = str((Path(__file__).parent.parent / "knowledge_base" / "c_references").resolve())
+        kb_sources = "knr2,cert_c,crafting_interpreters,cppreference"
+        print(f"  Running cra index-kb ({kb_sources})...")
+        _cra(jane_dir, "index-kb", extra_args=["--kb-path", kb_path, "--sources", kb_sources])
 
     print("  Jane repo setup complete.")
 
@@ -781,7 +817,7 @@ def main() -> None:
                 completed += 1
                 continue
 
-            print(f"{pair_label}running...", end="", flush=True)
+            print(f"{pair_label}running...", flush=True)
             result = _run_condition(cond, prompt, tid, config, jane_dir)
             _save_result(run_dir, cond, tid, result)
 
@@ -795,8 +831,7 @@ def main() -> None:
                 status_msg = f"ERROR ({result.wall_sec:.1f}s)"
                 errors += 1
 
-            # Overwrite the "running..." text
-            print(f"\r{pair_label}{status_msg}          ")
+            print(f"{pair_label}{status_msg}")
             completed += 1
 
     # Generate summary

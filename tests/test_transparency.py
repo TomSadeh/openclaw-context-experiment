@@ -95,7 +95,7 @@ CURATED_UPDATE_ALLOWLIST: list[tuple[str, int, str]] = [
 # .get(key, False) silently hides missing data.
 VERDICT_GET_FALSE_ALLOWLIST: list[tuple[str, int, str]] = [
     # -- llm/router.py: thinking mode is Supplementary, defaults to False --
-    ("llm/router.py", 120, "config flag: thinking is Supplementary, defaults to False"),
+    ("llm/router.py", 121, "config flag: thinking is Supplementary, defaults to False"),
 ]
 
 # T-F: %.Ns format specifier in string constants — silent truncation of audit data.

@@ -12,33 +12,35 @@ Transparency is not a safety feature bolted on top. It is the mechanism by which
 
 Every LLM call is a fresh instance — if context isn't explicit, the call fails. If reasoning isn't logged, there's no training data for the self-improvement loop. If retrieval isn't deterministic, the next stage gets garbage. This is the same relationship as a methodology section in a paper: remove it and what remains isn't a less transparent paper — it's not a paper. It doesn't replicate, it doesn't build, nobody can extend it.
 
-**The traceability test:** a human must be able to trace any output back through every decision that produced it using only the logs. If they can't, something is broken — fix the transparency, don't patch around it. The Three-Database Architecture, Context Curation Rules, and Coding Style below are all load-bearing implementations of this principle.
+**The traceability test:** a human must be able to trace any output back through every decision that produced it using only the logs. If they can't, something is broken — fix the transparency, don't patch around it. The Four-Database Architecture, Context Curation Rules, and Coding Style below are all load-bearing implementations of this principle.
 
 ## Core Architecture: The N-Prompt Pipeline
 
 Instead of stuffing a 200K context window and hoping the model finds what matters, use a multi-stage pipeline where each prompt starts clean with curated context:
 
-1. **Three-Database Architecture** - raw (append-only log of all activity and training corpus), curated (verified signals the model reads from), and session (ephemeral per-task working memory). Cold-startable from git history.
+1. **Four-Database Architecture** - raw (append-only log of all activity and training corpus), curated (verified signals the model reads from), session (ephemeral per-task working memory), and kb (shared knowledge base of reference materials). Cold-startable from git history.
 2. **Deterministic Pre-filtering + LLM Judgment** - deterministic methods (AST, deps, metadata queries) narrow candidates, then an LLM call per stage evaluates relevance. Not embedding similarity.
 3. **Mode-Parameterized Pipeline** - variable-length sequence of retrieval stages followed by a terminal execute stage. The pipeline structure is constant; what changes per mode is the data source, retrieval stages, and execute output. Modes: Plan (structured plans), Implement (code edits), Train-Plan (training plans), Curate-Data (training datasets).
-4. **Model Architecture** - Qwen3-1.7B for reasoning (coding, planning, review) and Qwen3-0.6B for binary classification (scope judgments, relevance filtering), with per-task LoRA adapters on both. Qwen3.5 (0.8B, 2B) under evaluation as replacements — hybrid Gated DeltaNet architecture with 262K native context enables 8x context compression on the reasoning model (see `protocols/design_records/qwen35_model_evaluation.md`). A/B testing via `cra audit` before committing to either family. Config-only routing via three roles (`coding`, `reasoning`, `classifier`), no CLI model flags.
-5. **Per-Stage LoRA Adapters** (Phase 4) - one per pipeline stage, fine-tuned via teacher-student distillation (Qwen3.5-397B as primary teacher) and from logged activity. Planning decomposition (atomic binary sub-tasks via `run_binary_judgment()`) reduces cognitive load per call, enabling 1.7B to handle planning. Self-improvement guardrails: plateaus after ~2 iterations at small scale, but planning decomposition may lower the effective complexity threshold — 1.7B self-improvement is plausible given the reduced per-call demands.
+4. **Model Architecture** - Qwen3.5-2B for reasoning (coding, planning, review) and Qwen3.5-0.8B for binary classification (scope judgments, relevance filtering), with per-task LoRA adapters on both. Hybrid Gated DeltaNet architecture with 262K native context. Config-only routing via three roles (`coding`, `reasoning`, `classifier`), no CLI model flags.
+5. **Per-Stage LoRA Adapters** (Phase 4) - one per pipeline stage, fine-tuned via teacher-student distillation and from logged activity. Planning decomposition (atomic binary sub-tasks via `run_binary_judgment()`) reduces cognitive load per call. Self-improvement guardrails: plateaus after ~2 iterations at small scale, but planning decomposition may lower the effective complexity threshold.
 
 Target: a 32K window at ~100% signal relevance, beating a 200K window at 10-15% utilization.
 
-## Data Architecture: Three-Database Model
+## Data Architecture: Four-Database Model
 
-Three separate SQLite files, not three schemas in one file. Independent WAL journals, backups, and lifecycles.
+Four separate SQLite files, not schemas in one file. Independent WAL journals, backups, and lifecycles.
 
-1. **Raw DB** (`raw.sqlite`) - append-only log of everything: indexing runs, LLM enrichment outputs, retrieval decisions, stage LLM call results, solve attempts, validation results, training plans, curated datasets, adapter registry. This IS the training corpus. Every LLM call with full I/O is traceable to a final task outcome via `task_id`. Writers: runtime components from all phases. Readers: analysis and Phase 4 training pipeline.
+1. **Raw DB** (`raw.sqlite`) - per-repo, append-only log of everything: indexing runs, LLM enrichment outputs, retrieval decisions, stage LLM call results, solve attempts, validation results, training plans, curated datasets, adapter registry. This IS the training corpus. Every LLM call with full I/O is traceable to a final task outcome via `task_id`. Writers: runtime components from all phases. Readers: analysis and Phase 4 training pipeline.
 
-2. **Curated DB** (`curated.sqlite`) - deterministic indexing output (AST, deps, git metadata) plus explicitly promoted LLM enrichment data plus active adapter metadata. This is the "clean room" the model reads from. Phase 1 indexing populates it directly. Phase 2 reads from it (read-only). Phase 3 has no direct curated DB access -- all context arrives via Phase 2's `ContextPackage`. Phase 4 writes only adapter metadata. Cold-startable from `cra index` alone.
+2. **Curated DB** (`curated.sqlite`) - per-repo, deterministic indexing output (AST, deps, git metadata) plus explicitly promoted LLM enrichment data plus active adapter metadata. This is the "clean room" the model reads from. Phase 1 indexing populates it directly. Phase 2 reads from it (read-only). Phase 3 has no direct curated DB access -- all context arrives via Phase 2's `ContextPackage`. Phase 4 writes only adapter metadata. Cold-startable from `cra index` alone.
 
 3. **Session DB** (`session_<task_id>.sqlite`) - ephemeral per-task working memory. Created per task run, archived to raw DB (`session_archives`) and deleted after pipeline completion. Intentionally minimal: key-value store. Phase 2 creates it, Phase 3 inherits and closes it.
 
-**Connection factory**: `get_connection(role, *, repo_path, task_id=None, read_only=False)` where role is `"curated"`, `"raw"`, or `"session"`. `repo_path` is keyword-only, points to the repository root. `read_only=True` is required for Phase 2 curated reads. Single point of DB management.
+4. **KB DB** (`kb.sqlite`) - **shared across repos**, stores parsed reference materials (C books, standards, API docs, Python references). Lives at `~/.clean_room/kb.sqlite` by default, configurable via `[kb].database` in project config or `CRA_KB_DATABASE` env var. Three-stage population pipeline: `cra index-kb` writes sections + metadata (deterministic), then item extraction (deterministic code/prose segmentation), then item curation (Gemini API labeling). The retrieval pipeline requires all three stages — sections without curated items are excluded.
 
-**Cold start**: `cra index` populates curated DB. Raw DB gets first real data from indexing run metadata. Session DB gets first real data in Phase 2/3.
+**Connection factory**: `get_connection(role, *, repo_path, task_id=None, read_only=False)` where role is `"curated"`, `"raw"`, `"session"`, or `"kb"`. `repo_path` is keyword-only, points to the repository root. `read_only=True` is required for Phase 2 curated reads. Single point of DB management.
+
+**Cold start**: `cra index` populates curated DB. `cra index-kb` populates KB DB. Raw DB gets first real data from indexing run metadata. Session DB gets first real data in Phase 2/3.
 
 **Enrichment data flow**: `cra enrich` writes LLM-generated metadata to raw DB (`enrichment_outputs` table). The `--promote` flag copies enrichment to curated DB (`file_metadata`). Raw entry is the permanent audit trail. Deterministic indexing data (AST, deps, git) writes directly to curated (verified by construction).
 
@@ -52,26 +54,33 @@ The pipeline is mode-parameterized: `[Task Analysis] -> [Retrieval Stage 1, ...,
 
 **Modes**: Plan (`cra plan`), Implement (`cra solve`), Train-Plan (`cra train-plan`), Curate-Data (`cra curate-data`). Plan and Implement are Phase 3 (MVP). Train-Plan and Curate-Data are Phase 4 (post-MVP).
 
-**MVP configuration**: [Task Analysis] -> [Scope, Precision] -> Execute (4 prompts total). Task Analysis (always-run preamble) parses intent and identifies targets. Scope expands from seeds and filters by relevance. Precision extracts symbols and classifies detail levels. This is the initial configuration, not the architecture.
+**MVP configuration**: [Task Analysis] -> [KB Retrieval, Scope, Precision] -> Execute. Task Analysis (always-run preamble) parses intent and identifies targets. KB Retrieval (always-run) finds relevant knowledge-base sections via deterministic signals + binary judgment, then selects specific curated items per section. Scope expands from seeds and filters by relevance. Precision extracts symbols and classifies detail levels. This is the initial configuration, not the architecture.
 
-The pipeline architecture (stages, context curation, budget management) is model-agnostic -- nothing in the retrieval or orchestration layers depends on a specific model or provider. The LLM transport layer (`llm/client.py`) is Ollama-specific for MVP (Phases 1-3). Above it, a `ModelRouter` resolves which model to call based on (role, stage_name) where roles are `coding`, `reasoning`, and `classifier`, reading from config. Both `coding` and `reasoning` resolve to the same model (currently 1.7B, Qwen3.5-2B under evaluation); `classifier` resolves to the smaller model (currently 0.6B, Qwen3.5-0.8B under evaluation) for high-volume binary judgments. Both models get per-task LoRA adapters. Phase 4 shifts to vLLM (or llama-server) for per-request LoRA adapter routing, and adds remote API backends for teacher model distillation. The external `complete()` interface does not change.
+The pipeline architecture (stages, context curation, budget management) is model-agnostic -- nothing in the retrieval or orchestration layers depends on a specific model or provider. The LLM transport layer (`llm/client.py`) is Ollama-specific for MVP (Phases 1-3). Above it, a `ModelRouter` resolves which model to call based on (role, stage_name) where roles are `coding`, `reasoning`, and `classifier`, reading from config. Both `coding` and `reasoning` resolve to Qwen3.5-2B; `classifier` resolves to Qwen3.5-0.8B for high-volume binary judgments. Both models get per-task LoRA adapters. Phase 4 shifts to vLLM (or llama-server) for per-request LoRA adapter routing, and adds remote API backends for teacher model distillation. The external `complete()` interface does not change.
 
 ## Repository Contents
 
 ```
 planning/
   meta-plan.md                   - Single source of truth: phases, architecture, contracts (index to topic files)
-  schemas.md                     - Full DDL for all three databases + session key contracts
+  schemas.md                     - Full DDL for all four databases + session key contracts
   cli-and-config.md              - CLI commands, arguments, config file format, resolution order
   pipeline-and-modes.md          - Retrieval stages, LLM client, budget, pipeline modes, orchestrator
   training-strategy.md           - LoRA training targets, bootstrapping, distillation, guardrails
   phase1-implementation.md       - Phase 1 work items (completed)
+  type-need-decomposition.md     - Design plan for decomposing type_need into binary judgments
 research/
   (literature reviews, technical reports, feasibility studies)
+  python_refs.md                 - Ranked open-license Python resources for KB population
 references/
   (curated catalogs: benchmarks, bibliographies, repo corpuses)
 infrastructure/
   (hardware specs, environment setup, air-gap design)
+knowledge_base/
+  c_references/                  - C reference materials (K&R, CERT C, cppreference, etc.)
+  python_references/             - Python reference materials (scaffold, populating)
+benchmarks/
+  results/                       - Wet benchmark run outputs (proto-jane L0 tasks)
 protocols/
   design_records/                - Architectural decision records
   audits/                        - Transparency and design audits
@@ -88,13 +97,16 @@ archive/
 ```
 .clean_room/
   config.toml                    - project-level settings including model routing (created by `cra init`)
-  curated.sqlite                 - indexed knowledge base + adapter metadata (Phase 1 writes, Phase 2/3 read, Phase 4 writes adapters)
+  curated.sqlite                 - indexed project files + adapter metadata (Phase 1 writes, Phase 2/3 read, Phase 4 writes adapters)
   raw.sqlite                     - append-only activity log + training corpus (written by all phases)
   sessions/
     session_<task_id>.sqlite     - ephemeral per-task working memory (created/destroyed per run)
+
+~/.clean_room/
+  kb.sqlite                      - shared knowledge base (reference materials, cross-repo)
 ```
 
-**Config file** (`.clean_room/config.toml`): Project-level settings created by `cra init`. All model configuration (coding, reasoning, and classifier roles, per-task LoRA overrides) lives here -- no CLI model flags. `coding` and `reasoning` resolve to the reasoning model (Qwen3-1.7B or Qwen3.5-2B); `classifier` resolves to the classifier model (Qwen3-0.6B or Qwen3.5-0.8B). Model family selection pending A/B testing. Missing `[models]` section when an LLM-using command runs is a hard error.
+**Config file** (`.clean_room/config.toml`): Project-level settings created by `cra init`. All model configuration (coding, reasoning, and classifier roles, per-task LoRA overrides) lives here -- no CLI model flags. `coding` and `reasoning` resolve to Qwen3.5-2B; `classifier` resolves to Qwen3.5-0.8B. Missing `[models]` section when an LLM-using command runs is a hard error.
 
 ## Development Principles
 
@@ -138,10 +150,11 @@ Formal benchmarking and thesis validation are intentionally outside the active P
 
 ## Status
 
-Phase 3 complete (code agent with plan + implement modes, decomposed planning, retrieval audit protocol). Next steps:
+Phase 3 complete. Wet benchmarking in progress on L0-010 (test runner task) with proto-jane (Qwen3.5-2B raw base model). Active work on scaffold reliability (type_need decomposition, repetition loop fixes) and knowledge base population (C + Python references).
+
 1. ~~Build the knowledge base and indexer (Phase 1)~~ -- DONE
 2. ~~Build the retrieval pipeline (Phase 2)~~ -- DONE
 3. ~~Build the code agent with plan + implement modes (Phase 3)~~ -- DONE (MVP boundary)
 4. Build the self-improvement loop (Phase 4) -- post-MVP
 
-Pre-deployment: run Layer 0 (47 C infrastructure tasks) on the dev PC with raw base models. Use logged pipeline activity (~15K-25K real training pairs from failures and retries) to full-fine-tune base models for context compression (262K→32K/4K), C coding style, and positional robustness (IN2). Ship fine-tuned models to the air-gapped machine without Layer 0 code or training data -- Jane recreates Layer 0 from scratch as a capability test. Per-task LoRA training (Phase 4) begins post-deployment on recreation data.
+Pre-deployment: run Layer 0 (47 C infrastructure tasks) on the dev PC with raw base models. Use logged pipeline activity (~15K-25K real training pairs from failures and retries) to full-fine-tune base models — separate fine-tunes for Python (self-maintenance) and C (production deliverables) to avoid negative transfer. Per-task LoRA training (Phase 4) begins post-deployment.

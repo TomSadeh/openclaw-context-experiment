@@ -114,12 +114,12 @@ class TestModelRouter:
         mc = router.resolve("coding")
         assert mc.temperature == 0.0
 
-    def test_missing_temperature_defaults_to_zero(self):
-        """C2: config missing 'temperature' key defaults all roles to 0.0."""
+    def test_missing_temperature_defaults_to_moderate(self):
+        """C2: config missing 'temperature' key defaults all roles to 0.6."""
         config = {k: v for k, v in self.config.items() if k != "temperature"}
         router = ModelRouter(config)
-        assert router.resolve("coding").temperature == 0.0
-        assert router.resolve("reasoning").temperature == 0.0
+        assert router.resolve("coding").temperature == 0.6
+        assert router.resolve("reasoning").temperature == 0.6
 
     def test_missing_temperature_logs_default_application(self, caplog):
         config = {k: v for k, v in self.config.items() if k != "temperature"}
@@ -129,14 +129,14 @@ class TestModelRouter:
         assert any("temperature default applied to roles" in r.message for r in caplog.records)
 
     def test_temperature_missing_subkey_defaults(self):
-        """C2: temperature dict missing 'coding' key defaults to 0.0."""
+        """C2: temperature dict missing 'coding' key defaults to 0.6."""
         config = {**self.config, "temperature": {"reasoning": 0.5, "classifier": 0.0}}
         router = ModelRouter(config)
-        assert router.resolve("coding").temperature == 0.0
+        assert router.resolve("coding").temperature == 0.6
         assert router.resolve("reasoning").temperature == 0.5
 
     def test_temperature_missing_classifier_defaults(self):
-        """C2: temperature dict missing 'classifier' key defaults to 0.0."""
+        """C2: temperature dict missing 'classifier' key defaults to 0.6."""
         config = {**self.config, "temperature": {"coding": 0.2, "reasoning": 0.0}}
         router = ModelRouter(config)
         assert router.resolve("coding").temperature == 0.2

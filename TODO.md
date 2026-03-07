@@ -1,3 +1,121 @@
+# TODO
+
+## KB Population — C and Python Reference Materials
+
+Populate the knowledge base with all reference materials from both languages so
+Jane has full offline access for coding, self-maintenance, and fine-tuning data.
+
+### C References — Current State
+
+Already downloaded (in `knowledge_base/c_references/`):
+
+| Source | Format | Indexed | Notes |
+|--------|--------|---------|-------|
+| K&R 2nd ed (`knr2/`) | Text | Yes | Cleaned text, 8ch+3app+172sec |
+| CERT C (`cert_c/`) | Markdown | Yes | 15 categories+119 rules |
+| Crafting Interpreters (`crafting_interpreters/`) | HTML | Yes | 17ch+213sec (C chapters only) |
+| cppreference (`cppreference/`) | HTML | Yes | 626 pages |
+| Beej's C Guide (`beej_c/`) | PDF | No | Needs PDF parser (`opendataloader-pdf`) |
+| Beej's Network Guide (`beej_network/`) | PDF | No | Needs PDF parser |
+| Modern C (`modern_c/`) | PDF | No | Needs PDF parser |
+| OSTEP (`ostep/`) | PDF (58 files) | No | Needs PDF parser |
+| musl libc (`musl/`) | C source (16 dirs) | No | Needs C file indexing pass |
+
+### C References — To Acquire
+
+| Source | Priority | Method | Notes |
+|--------|----------|--------|-------|
+| Expert C Programming (van der Linden) | P1 | Legally obtained PDF/ePub | Deep C, linking, declarations |
+| C Interfaces and Implementations (Hanson) | P1 | Legally obtained PDF | ADT patterns, the closest to what Jane builds |
+| 21st Century C (Klemens) | P2 | Legally obtained PDF | Modern C tooling and idioms |
+| The C Puzzle Book (Feuer) | P2 | Legally obtained PDF | Edge cases, tricky semantics |
+| POSIX/SUS specification | P2 | Open HTML from opengroup.org | System call reference |
+
+### Python References — Current State
+
+Directory scaffold exists (`knowledge_base/python_references/`), no content populated.
+PEP importer script ready (`peps/import_peps.py --defaults` → 13 PEPs).
+
+### Python References — To Populate
+
+Sources from `research/python_refs.md`, prioritized:
+
+**P0 — Immediate:**
+
+| Source | Method | Format |
+|--------|--------|--------|
+| Selected PEPs (13) | `python import_peps.py --defaults` | RST→MD |
+| Official Python docs | HTML archive from docs.python.org/3/archives/ | HTML |
+| Cosmic Python | `git clone cosmicpython/book` | AsciiDoc/HTML |
+| pytest docs | Sphinx source from GitHub | HTML |
+| mypy docs | `/docs` from python/mypy repo | RST |
+| Clean Architectures in Python | PDF from Leanpub ($0) + GitHub source | PDF/HTML |
+| Python Packaging User Guide | `git clone pypa/packaging.python.org` | Sphinx |
+
+**P1 — Soon:**
+
+| Source | Method | Format |
+|--------|--------|--------|
+| CPython source snapshot | `git clone --depth 1 --branch v3.13.3` | Python/C source |
+| Pydantic docs | `/docs` from pydantic/pydantic repo | MkDocs |
+| Hypothesis docs | `/docs` from HypothesisWorks/hypothesis | Sphinx |
+| Scientific Python Dev Guide | GitHub clone | MkDocs |
+| Ruff docs | `/docs` from astral-sh/ruff | MkDocs |
+| Python typing docs | Sphinx source from python/typing | RST |
+| Pyright docs | `/docs` from microsoft/pyright | Markdown |
+
+**P2 — As needed:**
+
+| Source | Method | Format |
+|--------|--------|--------|
+| FastAPI docs | GitHub source or site mirror | MkDocs |
+| SQLAlchemy docs | PDF from docs.sqlalchemy.org | PDF/HTML |
+| Hatch docs | GitHub source | MkDocs |
+| Click docs | Sphinx source from Pallets GitHub | Sphinx |
+| Celery docs | Sphinx source from celery/celery | Sphinx |
+| Obey the Testing Goat 3e | `wget -r obeythetestinggoat.com` | HTML |
+| Hitchhiker's Guide | `git clone realpython/python-guide` | Sphinx |
+
+### KB Pipeline Prerequisites
+
+The full KB pipeline has three stages. Retrieval requires **all three** — sections
+without curated items are silently excluded by the retrieval pipeline
+(`kb_stage.py:_select_kb_items` skips sections with no items).
+
+```
+cra index-kb         →  sections + metadata (deterministic)
+item_extractor       →  items within sections (deterministic, code/prose segmentation)
+item_curator         →  labels + type confirmation (Gemini 2.5 Flash, requires API key)
+```
+
+| Task | Status | Notes |
+|------|--------|-------|
+| CLI command for curation pipeline | Not started | `curate_source()` exists as Python API but no `cra curate-kb` command |
+| Replace Gemini with local model | Not started | `item_curator.py` uses Gemini API — won't work air-gapped. Needs local classifier alternative |
+| PDF parser integration (`opendataloader-pdf`) | Not started | Blocks: Beej C, Beej Net, Modern C, OSTEP, Clean Arch Python PDF |
+| musl C source indexing | Not started | C parser exists, needs indexing pass over musl tree |
+| HTML parser for Python docs | Done | Same parser used for Crafting Interpreters + cppreference |
+| Markdown parser for PEPs | Done | Same parser used for CERT C |
+| MkDocs/Sphinx source parsing | Not started | Many Python sources use these; decide: build HTML first or parse source directly |
+| Python source support in `index-kb` | Not started | `index-kb` defaults to `c_references/`; needs `--kb-path` awareness for `python_references/` |
+| `SOURCE_REGISTRY` entries for Python | Not started | Only C sources registered; Python sources need registry entries + parsers |
+
+### Currently Curated (items populated, retrieval-ready)
+
+Only sources that have been through all three stages are usable by the retrieval
+pipeline. Check with `kb_access.get_items_for_section()` — returns empty for
+uncurated sections.
+
+| Source | Indexed | Items extracted | Items curated |
+|--------|---------|-----------------|---------------|
+| K&R 2nd ed | Yes | Yes | Yes (Gemini) |
+| CERT C | Yes | ? | ? |
+| Crafting Interpreters | Yes | ? | ? |
+| cppreference | Yes | ? | ? |
+| Everything else | No | No | No |
+
+---
+
 # Phase 3 TODO — Wet Benchmark Findings
 
 Bugs and design issues found during L0-010 wet benchmarks (2026-03-06).
