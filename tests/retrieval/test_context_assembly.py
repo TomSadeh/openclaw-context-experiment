@@ -1,6 +1,7 @@
 """Tests for context assembly."""
 
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -180,6 +181,60 @@ class TestAssembleContext:
 
         pkg = assemble_context(ctx, budget, source_files)
         assert len(pkg.files) == 0  # R2: no classification → excluded
+
+    def test_kb_file_renders_selected_items(self, task, source_files):
+        budget = BudgetConfig(context_window=32768, reserved_tokens=4096)
+        ctx = StageContext(task=task, repo_id=1, repo_path=str(source_files))
+        ctx.scoped_files = [
+            ScopedFile(file_id=10, path="kb/knr2/ch1", language="text",
+                       tier=4, relevance="relevant"),
+        ]
+        ctx.included_file_ids = {10}
+        ctx.selected_kb_items = {10: [101, 102]}
+
+        kb = MagicMock()
+        kb.get_file_metadata_batch.return_value = {}
+        kb.get_ref_items_for_file.return_value = [
+            SimpleNamespace(
+                id=101,
+                item_type="code_snippet",
+                label="hello world",
+                start_line=1,
+                end_line=4,
+                content='#include <stdio.h>\nprintf("hello");',
+            ),
+            SimpleNamespace(
+                id=102,
+                item_type="explanation",
+                label="printf explanation",
+                start_line=5,
+                end_line=8,
+                content="printf writes formatted output.",
+            ),
+        ]
+
+        pkg = assemble_context(ctx, budget, source_files, kb=kb)
+
+        assert len(pkg.files) == 1
+        assert pkg.files[0].path == "kb/knr2/ch1"
+        assert "[code_snippet] hello world" in pkg.files[0].content
+        assert "[explanation] printf explanation" in pkg.files[0].content
+        kb.get_ref_items_for_file.assert_called_once_with(10, item_ids=[101, 102])
+
+    def test_kb_file_without_selected_items_default_denied(self, task, source_files):
+        budget = BudgetConfig(context_window=32768, reserved_tokens=4096)
+        ctx = StageContext(task=task, repo_id=1, repo_path=str(source_files))
+        ctx.scoped_files = [
+            ScopedFile(file_id=10, path="kb/knr2/ch1", language="text",
+                       tier=4, relevance="relevant"),
+        ]
+        ctx.included_file_ids = {10}
+
+        pkg = assemble_context(ctx, budget, source_files)
+
+        assert pkg.files == []
+        decisions = pkg.metadata["assembly_decisions"]
+        assert any("KB file has no selected items" in decision["reason"] for decision in decisions)
 
     def test_irrelevant_files_excluded(self, task, source_files):
         budget = BudgetConfig(context_window=32768, reserved_tokens=4096)

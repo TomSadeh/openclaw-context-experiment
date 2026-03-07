@@ -12,6 +12,7 @@ from clean_room_agent.query.models import (
     File,
     FileContext,
     FileMetadata,
+    RefItem,
     RepoOverview,
     Symbol,
 )
@@ -33,6 +34,7 @@ _row_to_symbol = _make_row_converter(Symbol)
 _row_to_docstring = _make_row_converter(Docstring)
 _row_to_dep = _make_row_converter(Dependency)
 _row_to_file_metadata = _make_row_converter(FileMetadata)
+_row_to_ref_item = _make_row_converter(RefItem)
 _row_to_adapter_info = _make_row_converter(AdapterInfo)
 
 # Conservative chunk size for SQLite IN-clause variables.
@@ -341,13 +343,46 @@ class KnowledgeBase:
 
         return get_ref_section_content_by_file_id(self._conn, file_id)
 
+    def get_ref_items_for_file(
+        self,
+        file_id: int,
+        *,
+        item_ids: list[int] | None = None,
+    ) -> list[RefItem]:
+        """Get curated ref_items for one KB bridge file.
+
+        When `item_ids` is provided, returns only those items and preserves the
+        requested order after filtering out IDs that do not belong to the file.
+        """
+        if item_ids is None:
+            rows = self._conn.execute(
+                "SELECT ri.* FROM ref_items ri "
+                "JOIN kb_file_bridge kfb ON kfb.section_id = ri.section_id "
+                "WHERE kfb.file_id = ? "
+                "ORDER BY ri.ordering",
+                (file_id,),
+            ).fetchall()
+            return [_row_to_ref_item(r) for r in rows]
+
+        if not item_ids:
+            return []
+
+        placeholders = ",".join("?" * len(item_ids))
+        rows = self._conn.execute(
+            "SELECT ri.* FROM ref_items ri "
+            "JOIN kb_file_bridge kfb ON kfb.section_id = ri.section_id "
+            f"WHERE kfb.file_id = ? AND ri.id IN ({placeholders})",
+            [file_id, *item_ids],
+        ).fetchall()
+        items_by_id = {row["id"]: _row_to_ref_item(row) for row in rows}
+        return [items_by_id[item_id] for item_id in item_ids if item_id in items_by_id]
+
     def search_kb_sections_by_domain(self, repo_id: int, domain: str) -> list[File]:
         """Search KB bridge files by exact metadata domain."""
         rows = self._conn.execute(
             "SELECT f.* FROM files f "
-            "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
-            "JOIN ref_sections rs ON rs.source_id = src.id "
-            "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+            "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
+            "JOIN ref_sections rs ON rs.id = kfb.section_id "
             "JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
             "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' AND rsm.domain = ?",
             (repo_id, domain),
@@ -359,9 +394,8 @@ class KnowledgeBase:
         escaped = function_name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         rows = self._conn.execute(
             "SELECT f.* FROM files f "
-            "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
-            "JOIN ref_sections rs ON rs.source_id = src.id "
-            "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+            "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
+            "JOIN ref_sections rs ON rs.id = kfb.section_id "
             "JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
             "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' "
             "  AND rsm.related_functions LIKE ? ESCAPE '\\'",
@@ -374,9 +408,8 @@ class KnowledgeBase:
         escaped = header.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         rows = self._conn.execute(
             "SELECT f.* FROM files f "
-            "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
-            "JOIN ref_sections rs ON rs.source_id = src.id "
-            "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+            "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
+            "JOIN ref_sections rs ON rs.id = kfb.section_id "
             "JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
             "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' "
             "  AND rsm.header LIKE ? ESCAPE '\\'",
@@ -389,9 +422,8 @@ class KnowledgeBase:
         escaped = concept.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         rows = self._conn.execute(
             "SELECT f.* FROM files f "
-            "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
-            "JOIN ref_sections rs ON rs.source_id = src.id "
-            "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+            "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
+            "JOIN ref_sections rs ON rs.id = kfb.section_id "
             "JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
             "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' "
             "  AND rsm.concepts LIKE ? ESCAPE '\\'",
@@ -403,9 +435,9 @@ class KnowledgeBase:
         """Search KB bridge files by source type (book/api_reference/etc)."""
         rows = self._conn.execute(
             "SELECT f.* FROM files f "
-            "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
-            "JOIN ref_sections rs ON rs.source_id = src.id "
-            "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+            "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
+            "JOIN ref_sections rs ON rs.id = kfb.section_id "
+            "JOIN ref_sources src ON src.id = rs.source_id "
             "WHERE f.repo_id = ? AND f.file_source = 'knowledge_base' AND src.source_type = ?",
             (repo_id, source_type),
         ).fetchall()
@@ -415,13 +447,11 @@ class KnowledgeBase:
         """Resolve a KB bridge file_id's parent section bridge file_id."""
         row = self._conn.execute(
             "SELECT pf.id AS parent_file_id FROM files f "
-            "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
-            "JOIN ref_sections rs ON rs.source_id = src.id "
-            "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+            "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
+            "JOIN ref_sections rs ON rs.id = kfb.section_id "
             "JOIN ref_sections prs ON prs.id = rs.parent_section_id "
-            "JOIN files pf ON pf.repo_id = f.repo_id "
-            "  AND pf.file_source = 'knowledge_base' "
-            "  AND pf.path = ('kb/' || src.name || '/' || prs.section_path) "
+            "JOIN kb_file_bridge pkfb ON pkfb.section_id = prs.id "
+            "JOIN files pf ON pf.id = pkfb.file_id AND pf.repo_id = f.repo_id "
             "WHERE f.id = ? AND f.file_source = 'knowledge_base'",
             (file_id,),
         ).fetchone()
@@ -436,19 +466,20 @@ class KnowledgeBase:
             chunk = file_ids[i:i + _IN_CHUNK_SIZE]
             placeholders = ",".join("?" * len(chunk))
             rows = self._conn.execute(
-                "SELECT f.id AS file_id, rs.title, rs.section_type, rs.content, "
+                "SELECT f.id AS file_id, rs.id AS section_id, rs.title, rs.section_type, rs.content, "
                 "src.name AS source_name, src.source_type, "
                 "rsm.domain, rsm.concepts, rsm.related_functions, rsm.header, rsm.c_standard "
                 "FROM files f "
-                "JOIN ref_sources src ON f.path LIKE ('kb/' || src.name || '/%') "
-                "JOIN ref_sections rs ON rs.source_id = src.id "
-                "  AND f.path = ('kb/' || src.name || '/' || rs.section_path) "
+                "JOIN kb_file_bridge kfb ON kfb.file_id = f.id "
+                "JOIN ref_sections rs ON rs.id = kfb.section_id "
+                "JOIN ref_sources src ON src.id = rs.source_id "
                 "LEFT JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
                 f"WHERE f.file_source = 'knowledge_base' AND f.id IN ({placeholders})",
                 chunk,
             ).fetchall()
             for row in rows:
                 out[row["file_id"]] = {
+                    "section_id": row["section_id"],
                     "title": row["title"],
                     "section_type": row["section_type"],
                     "content": row["content"],

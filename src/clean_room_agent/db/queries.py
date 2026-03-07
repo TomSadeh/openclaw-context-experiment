@@ -212,6 +212,19 @@ def insert_ref_section_metadata(
     )
 
 
+def upsert_kb_file_bridge(
+    conn: sqlite3.Connection,
+    file_id: int,
+    section_id: int,
+) -> None:
+    """Insert or update the bridge between a KB file row and ref_section."""
+    conn.execute(
+        "INSERT INTO kb_file_bridge (file_id, section_id) VALUES (?, ?) "
+        "ON CONFLICT(file_id) DO UPDATE SET section_id = excluded.section_id",
+        (file_id, section_id),
+    )
+
+
 def delete_ref_sections_for_source(conn: sqlite3.Connection, source_id: int) -> int:
     """Delete all sections (and their metadata) for a source. Returns count deleted."""
     conn.execute(
@@ -245,36 +258,92 @@ def delete_bridge_files_for_source(conn: sqlite3.Connection, source_name: str) -
     return cursor.rowcount
 
 
+def insert_ref_item(
+    conn: sqlite3.Connection,
+    section_id: int,
+    item_type: str,
+    start_line: int,
+    end_line: int,
+    content: str,
+    confidence: str,
+    ordering: int,
+    label: str | None = None,
+    needs_review: bool = False,
+) -> int:
+    """Insert a curated item for a reference section. Returns the item id."""
+    return _insert_row(conn, "ref_items",
+        ["section_id", "item_type", "start_line", "end_line", "content",
+         "confidence", "label", "needs_review", "ordering"],
+        [section_id, item_type, start_line, end_line, content,
+         confidence, label, int(needs_review), ordering],
+    )
+
+
+def delete_ref_items_for_section(conn: sqlite3.Connection, section_id: int) -> int:
+    """Delete all items for a section. Returns count deleted."""
+    cursor = conn.execute(
+        "DELETE FROM ref_items WHERE section_id = ?", (section_id,),
+    )
+    return cursor.rowcount
+
+
+def delete_ref_items_for_source(conn: sqlite3.Connection, source_id: int) -> int:
+    """Delete all items for all sections of a source. Returns count deleted."""
+    cursor = conn.execute(
+        "DELETE FROM ref_items WHERE section_id IN "
+        "(SELECT id FROM ref_sections WHERE source_id = ?)",
+        (source_id,),
+    )
+    return cursor.rowcount
+
+
+def get_ref_items_for_section(
+    conn: sqlite3.Connection,
+    section_id: int,
+    item_type: str | None = None,
+) -> list[dict]:
+    """Get all items for a section, optionally filtered by type."""
+    if item_type:
+        rows = conn.execute(
+            "SELECT * FROM ref_items WHERE section_id = ? AND item_type = ? "
+            "ORDER BY ordering",
+            (section_id, item_type),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM ref_items WHERE section_id = ? ORDER BY ordering",
+            (section_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_ref_items_by_ids(
+    conn: sqlite3.Connection,
+    item_ids: list[int],
+) -> list[dict]:
+    """Get items by their IDs. Returns them in the requested order."""
+    if not item_ids:
+        return []
+    placeholders = ",".join("?" for _ in item_ids)
+    rows = conn.execute(
+        f"SELECT * FROM ref_items WHERE id IN ({placeholders})",
+        item_ids,
+    ).fetchall()
+    # Return in requested order
+    by_id = {r["id"]: dict(r) for r in rows}
+    return [by_id[i] for i in item_ids if i in by_id]
+
+
 def get_ref_section_content_by_file_id(
     conn: sqlite3.Connection,
     file_id: int,
 ) -> str | None:
-    """Get reference section content by looking up the bridge file's virtual path.
-
-    The bridge links files.path (kb/{source}/{section_path}) to ref_sections.
-    Returns the section content, or None if not found.
-    """
-    file_row = conn.execute(
-        "SELECT path FROM files WHERE id = ?", (file_id,),
-    ).fetchone()
-    if not file_row:
-        return None
-    path = file_row["path"]
-    if not path.startswith("kb/"):
-        return None
-
-    # Parse: kb/{source_name}/{section_path}
-    parts = path.split("/", 2)
-    if len(parts) < 3:
-        return None
-    source_name = parts[1]
-    section_path = parts[2]
-
+    """Get reference section content via the explicit KB bridge table."""
     row = conn.execute(
-        "SELECT rs.content FROM ref_sections rs "
-        "JOIN ref_sources src ON rs.source_id = src.id "
-        "WHERE src.name = ? AND rs.section_path = ?",
-        (source_name, section_path),
+        "SELECT rs.content FROM kb_file_bridge kfb "
+        "JOIN ref_sections rs ON rs.id = kfb.section_id "
+        "WHERE kfb.file_id = ?",
+        (file_id,),
     ).fetchone()
     return row["content"] if row else None
 

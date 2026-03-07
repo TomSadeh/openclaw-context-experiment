@@ -50,10 +50,12 @@ class TestStageContext:
             ScopedFile(file_id=1, path="a.py", language="python", tier=1)
         )
         ctx.included_file_ids.add(1)
+        ctx.selected_kb_items[99] = [7, 8]
         ctx.tokens_used = 100
         ctx.stage_timings["scope"] = 500
         assert len(ctx.scoped_files) == 1
         assert 1 in ctx.included_file_ids
+        assert ctx.selected_kb_items[99] == [7, 8]
 
     def test_to_dict(self, sample_task):
         ctx = StageContext(task=sample_task, repo_id=1, repo_path="/repo")
@@ -65,6 +67,7 @@ class TestStageContext:
                              start_line=1, end_line=5, detail_level="primary"),
         ]
         ctx.included_file_ids = {1}
+        ctx.selected_kb_items = {42: [1001, 1002]}
         ctx.tokens_used = 200
 
         d = ctx.to_dict()
@@ -75,6 +78,7 @@ class TestStageContext:
         assert len(d["classified_symbols"]) == 1
         assert d["classified_symbols"][0]["name"] == "foo"
         assert d["included_file_ids"] == [1]
+        assert d["selected_kb_items"] == {42: [1001, 1002]}
         assert d["tokens_used"] == 200
 
     def test_from_dict_round_trip(self, sample_task):
@@ -89,6 +93,7 @@ class TestStageContext:
                              reason="context"),
         ]
         ctx.included_file_ids = {5}
+        ctx.selected_kb_items = {5: [200, 201]}
         ctx.tokens_used = 500
         ctx.stage_timings = {"scope": 100}
 
@@ -100,13 +105,16 @@ class TestStageContext:
         assert len(restored.classified_symbols) == 1
         assert restored.classified_symbols[0].name == "bar"
         assert restored.included_file_ids == {5}
+        assert restored.selected_kb_items == {5: [200, 201]}
         assert restored.tokens_used == 500
 
     def test_to_json(self, sample_task):
         ctx = StageContext(task=sample_task, repo_id=1, repo_path="/repo")
+        ctx.selected_kb_items = {5: [10]}
         j = ctx.to_json()
         data = json.loads(j)
         assert data["repo_id"] == 1
+        assert data["selected_kb_items"] == {"5": [10]}
 
 
 class TestStageRegistry:
@@ -207,6 +215,7 @@ class TestFromDictMissingKeys:
             # missing scoped_files
             "included_file_ids": [],
             "classified_symbols": [],
+            "selected_kb_items": {},
             "tokens_used": 0,
             "stage_timings": {},
         }
@@ -220,7 +229,21 @@ class TestFromDictMissingKeys:
             "scoped_files": [],
             "included_file_ids": [],
             "classified_symbols": [],
+            "selected_kb_items": {},
             # missing tokens_used
+            "stage_timings": {},
+        }
+        with pytest.raises(KeyError):
+            StageContext.from_dict(data, sample_task)
+
+    def test_missing_selected_kb_items_raises(self, sample_task):
+        data = {
+            "repo_id": 1,
+            "repo_path": "/repo",
+            "scoped_files": [],
+            "included_file_ids": [],
+            "classified_symbols": [],
+            "tokens_used": 0,
             "stage_timings": {},
         }
         with pytest.raises(KeyError):

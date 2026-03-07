@@ -378,6 +378,7 @@ class TestGroupIdSerialization:
                 "start_line": 1, "end_line": 10, "detail_level": "primary",
                 "reason": "", "signature": "",
             }],
+            "selected_kb_items": {},
             "tokens_used": 0,
             "stage_timings": {},
         }

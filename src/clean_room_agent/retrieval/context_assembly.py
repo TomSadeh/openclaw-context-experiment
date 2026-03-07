@@ -188,22 +188,34 @@ def _classify_file_inclusions(
         file_symbols.setdefault(cs.file_id, []).append(cs.name)
 
     # KB bypass: KB files have no AST symbols and never will.  The KB stage
-    # already judged them relevant -- include as primary (full text).
+    # already judged them relevant — include as supporting.  Runtime item
+    # selection (via ref_items) will replace full text with curated items.
     _kb_paths: dict[int, str] = {}
+    kb_default_denied: set[int] = set()
     for sf in context.scoped_files:
         if sf.path.startswith("kb/") and sf.relevance == "relevant":
             _kb_paths[sf.file_id] = sf.path
     for fid in context.included_file_ids:
         if fid not in file_detail and fid in _kb_paths:
-            file_detail[fid] = "primary"
-            file_symbols[fid] = []
-            decisions.append({
-                "file_id": fid, "included": True,
-                "reason": "KB bypass: KB stage judged relevant, included as primary",
-            })
+            selected_items = context.selected_kb_items.get(fid, [])
+            if selected_items:
+                file_detail[fid] = "supporting"
+                file_symbols[fid] = []
+                decisions.append({
+                    "file_id": fid, "included": True,
+                    "reason": "KB bypass: item-selected KB file included as supporting",
+                })
+            else:
+                kb_default_denied.add(fid)
+                decisions.append({
+                    "file_id": fid, "included": False,
+                    "reason": "R2: KB file has no selected items; default exclude",
+                })
 
     # R2: files with no classified symbols ג†’ default exclude
     for fid in context.included_file_ids:
+        if fid in kb_default_denied:
+            continue
         if fid not in file_detail:
             logger.warning("R2: file_id=%d has no classified symbols ג€” excluding from context", fid)
             decisions.append({
@@ -262,9 +274,22 @@ def _read_and_render_files(
             continue
         detail = file_detail[fid]
 
-        # Knowledge base files: read content from ref_sections table, not disk
-        source = _read_file_source(fid, info, detail, repo_path, kb)
-        rendered = _render_at_level(source, detail, fid, context, kb=kb)
+        if info["path"].startswith("kb/"):
+            selected_item_ids = context.selected_kb_items.get(fid, [])
+            if not selected_item_ids:
+                decisions.append({
+                    "file_id": fid, "included": False,
+                    "reason": "R2: KB file has no selected items at assembly time; default exclude",
+                })
+                continue
+            if kb is None:
+                raise RuntimeError(
+                    f"R1: cannot render KB file '{info['path']}' without KnowledgeBase access."
+                )
+            rendered = _render_selected_kb_items(fid, selected_item_ids, kb)
+        else:
+            source = _read_file_source(fid, info, detail, repo_path, kb)
+            rendered = _render_at_level(source, detail, fid, context, kb=kb)
         content_tokens = estimate_tokens(rendered)
         # Build metadata summary from enrichment data (before framing estimate)
         metadata_summary = ""
@@ -296,6 +321,30 @@ def _read_and_render_files(
         })
 
     return rendered_files, decisions
+
+
+def _kb_item_label(item) -> str:
+    if item.label:
+        return item.label
+    return f"lines {item.start_line}-{item.end_line}"
+
+
+def _render_selected_kb_items(
+    file_id: int,
+    selected_item_ids: list[int],
+    kb: "KnowledgeBase",
+) -> str:
+    """Render selected KB ref_items for one bridge file."""
+    items = kb.get_ref_items_for_file(file_id, item_ids=selected_item_ids)
+    if len(items) != len(selected_item_ids):
+        raise RuntimeError(
+            f"R1: KB item selection for file_id={file_id} is inconsistent with curated DB."
+        )
+
+    parts = []
+    for item in items:
+        parts.append(f"[{item.item_type}] {_kb_item_label(item)}\n{item.content}")
+    return "\n\n".join(parts)
 
 
 def _trim_to_budget(
@@ -495,6 +544,7 @@ def _read_file_source(
             f"R1: cannot read file '{path}' (detail={detail}): {e}. "
             f"File was classified by precision stage but cannot be read."
         ) from e
+
 
 
 def _render_at_level(

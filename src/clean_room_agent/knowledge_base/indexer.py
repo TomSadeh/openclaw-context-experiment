@@ -15,6 +15,7 @@ from clean_room_agent.db.queries import (
     delete_ref_sections_for_source,
     insert_ref_section,
     insert_ref_section_metadata,
+    upsert_kb_file_bridge,
     upsert_file,
     upsert_file_metadata,
     upsert_ref_source,
@@ -353,6 +354,7 @@ def _insert_source(
                 domain=meta.domain,
                 concepts=meta.concepts,
             )
+            upsert_kb_file_bridge(conn, file_id, section_id)
             n_bridge += 1
 
         conn.commit()

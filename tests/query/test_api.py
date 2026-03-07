@@ -411,9 +411,33 @@ def kb_refs(curated_conn):
         curated_conn, rid, "kb/cppreference/library/memory", "text", "hparent", 100,
         file_source="knowledge_base",
     )
+    queries.upsert_kb_file_bridge(curated_conn, f_parent, parent_section_id)
     f_child = queries.upsert_file(
         curated_conn, rid, "kb/cppreference/library/memory/malloc", "text", "hchild", 120,
         file_source="knowledge_base",
+    )
+    queries.upsert_kb_file_bridge(curated_conn, f_child, child_section_id)
+    queries.insert_ref_item(
+        curated_conn,
+        child_section_id,
+        "code_snippet",
+        1,
+        3,
+        "void *p = malloc(16);",
+        "high",
+        0,
+        label="malloc example",
+    )
+    queries.insert_ref_item(
+        curated_conn,
+        child_section_id,
+        "explanation",
+        4,
+        8,
+        "malloc allocates memory and returns a pointer.",
+        "high",
+        1,
+        label="malloc semantics",
     )
 
     source2_id = queries.upsert_ref_source(
@@ -434,6 +458,7 @@ def kb_refs(curated_conn):
         curated_conn, rid, "kb/knr2/ch5", "text", "hknr", 200,
         file_source="knowledge_base",
     )
+    queries.upsert_kb_file_bridge(curated_conn, f_knr, knr_section)
 
     curated_conn.commit()
     return KnowledgeBase(curated_conn), rid, f_parent, f_child, f_knr
@@ -481,3 +506,18 @@ class TestKnowledgeBaseQueries:
         assert ctx[f_child]["title"] == "malloc"
         assert "child content" in ctx[f_child]["content"]
         assert ctx[f_knr]["source_name"] == "knr2"
+
+    def test_get_ref_items_for_file(self, kb_refs):
+        api, rid, f_parent, f_child, f_knr = kb_refs
+        items = api.get_ref_items_for_file(f_child)
+        assert [item.label for item in items] == ["malloc example", "malloc semantics"]
+        assert items[0].item_type == "code_snippet"
+
+    def test_get_ref_items_for_file_filters_to_requested_ids(self, kb_refs):
+        api, rid, f_parent, f_child, f_knr = kb_refs
+        items = api.get_ref_items_for_file(f_child)
+        filtered = api.get_ref_items_for_file(
+            f_child,
+            item_ids=[items[1].id, items[0].id, 999999],
+        )
+        assert [item.id for item in filtered] == [items[1].id, items[0].id]

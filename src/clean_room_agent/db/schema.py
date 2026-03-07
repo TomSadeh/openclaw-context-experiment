@@ -133,6 +133,11 @@ def create_curated_schema(conn: sqlite3.Connection) -> None:
             related_functions TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS kb_file_bridge (
+            file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+            section_id INTEGER NOT NULL UNIQUE REFERENCES ref_sections(id) ON DELETE CASCADE
+        );
+
         -- Indexes
         CREATE UNIQUE INDEX IF NOT EXISTS idx_repos_path ON repos(path);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_files_repo_path ON files(repo_id, path);
@@ -149,6 +154,24 @@ def create_curated_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_ref_sections_parent ON ref_sections(parent_section_id);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_ref_sections_source_path ON ref_sections(source_id, section_path);
         CREATE INDEX IF NOT EXISTS idx_ref_section_metadata_domain ON ref_section_metadata(domain);
+        CREATE INDEX IF NOT EXISTS idx_kb_file_bridge_section ON kb_file_bridge(section_id);
+
+        -- Knowledge base item extraction (sub-section level)
+        CREATE TABLE IF NOT EXISTS ref_items (
+            id INTEGER PRIMARY KEY,
+            section_id INTEGER NOT NULL REFERENCES ref_sections(id),
+            item_type TEXT NOT NULL,
+            start_line INTEGER NOT NULL,
+            end_line INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            confidence TEXT NOT NULL,
+            label TEXT,
+            needs_review INTEGER NOT NULL DEFAULT 0,
+            ordering INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_ref_items_section ON ref_items(section_id);
+        CREATE INDEX IF NOT EXISTS idx_ref_items_type ON ref_items(item_type);
     """)
 
     # Migration: add file_source column for existing DBs

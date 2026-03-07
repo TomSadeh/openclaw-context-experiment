@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ from clean_room_agent.query.api import KnowledgeBase
 from clean_room_agent.retrieval.batch_judgment import run_binary_judgment
 from clean_room_agent.retrieval.dataclasses import ScopedFile, TaskQuery
 from clean_room_agent.retrieval.stage import StageContext, register_stage, resolve_retrieval_param
+from clean_room_agent.retrieval.utils import parse_json_response
 from clean_room_agent.token_estimation import validate_prompt_budget
 
 logger = logging.getLogger(__name__)
@@ -30,6 +32,13 @@ KB_BINARY_SYSTEM = (
     "You are a C knowledge-base relevance classifier. Given a coding task and one "
     "knowledge-base section, answer whether this section is needed to complete the task. "
     "Respond with ONLY \"yes\" or \"no\"."
+)
+
+KB_ITEM_SELECTION_SYSTEM = (
+    "You are a C knowledge-base item selector. Given a coding task and a catalog of "
+    "curated items from one knowledge-base section, choose the item numbers needed for the task. "
+    "Respond with ONLY a JSON object of the form "
+    "{\"selected_indices\": [0, 2]}."
 )
 
 
@@ -220,6 +229,161 @@ def _merge_scoped_files(existing: list[ScopedFile], additions: list[ScopedFile])
     return sorted(merged.values(), key=lambda s: (s.tier, s.path, s.file_id))
 
 
+def _require_logged_client(llm, caller: str) -> None:
+    """Enforce LoggedLLMClient at runtime so LLM I/O logging cannot be forgotten."""
+    if not hasattr(llm, "flush"):
+        raise TypeError(
+            f"{caller} requires a logging-capable LLM client (with flush()), "
+            f"got {type(llm).__name__}"
+        )
+
+
+def _item_label(item) -> str:
+    if item.label:
+        return item.label
+    return f"lines {item.start_line}-{item.end_line}"
+
+
+def _parse_item_selection_response(
+    response_text: str,
+    *,
+    item_count: int,
+    section_path: str,
+) -> list[int]:
+    try:
+        parsed = parse_json_response(response_text, "kb_item_selection")
+    except ValueError:
+        logger.warning(
+            "R2: kb_item_selection returned invalid JSON for %s; excluding section. Response: %s",
+            section_path,
+            response_text,
+        )
+        return []
+
+    if not isinstance(parsed, dict):
+        logger.warning(
+            "R2: kb_item_selection returned %s for %s; excluding section.",
+            type(parsed).__name__,
+            section_path,
+        )
+        return []
+
+    raw_indices = parsed.get("selected_indices")
+    if not isinstance(raw_indices, list):
+        logger.warning(
+            "R2: kb_item_selection missing selected_indices list for %s; excluding section. Response: %s",
+            section_path,
+            json.dumps(parsed, sort_keys=True),
+        )
+        return []
+
+    seen: set[int] = set()
+    dropped_values: list[object] = []
+    for raw_index in raw_indices:
+        if isinstance(raw_index, bool) or not isinstance(raw_index, int):
+            dropped_values.append(raw_index)
+            continue
+        if raw_index < 0 or raw_index >= item_count:
+            dropped_values.append(raw_index)
+            continue
+        if raw_index in seen:
+            dropped_values.append(raw_index)
+            continue
+        seen.add(raw_index)
+
+    if dropped_values:
+        logger.warning(
+            "KB item selection dropped invalid indices for %s: %s",
+            section_path,
+            dropped_values,
+        )
+
+    return [idx for idx in range(item_count) if idx in seen]
+
+
+def _select_kb_items(
+    candidates: list[KBCandidate],
+    task: TaskQuery,
+    llm: LLMClient,
+    kb: KnowledgeBase,
+) -> tuple[list[KBCandidate], dict[int, list[int]]]:
+    if not candidates:
+        return [], {}
+
+    _require_logged_client(llm, "_select_kb_items")
+
+    selected_candidates: list[KBCandidate] = []
+    selected_items: dict[int, list[int]] = {}
+    section_context = kb.get_kb_section_context_batch([candidate.file_id for candidate in candidates])
+
+    for candidate in candidates:
+        section = section_context.get(candidate.file_id)
+        if section is None:
+            raise RuntimeError(
+                f"KB candidate {candidate.path!r} is missing section context in curated DB."
+            )
+
+        items = kb.get_ref_items_for_file(candidate.file_id)
+        if not items:
+            logger.info(
+                "KB item selection excluded uncurated section: %s",
+                candidate.path,
+            )
+            continue
+
+        item_lines = [
+            f"  [{idx}] {item.item_type}: {_item_label(item)}"
+            for idx, item in enumerate(items)
+        ]
+        prompt = (
+            f"Task: {task.raw_task}\n"
+            f"Intent: {task.intent_summary}\n\n"
+            f"Section: {section['title']}\n"
+            f"Source: {section['source_name']} ({section['source_type']})\n"
+            f"Section type: {section['section_type']}\n"
+            "Items:\n"
+            + "\n".join(item_lines)
+            + "\n\nReturn JSON only."
+        )
+
+        try:
+            validate_prompt_budget(
+                prompt,
+                KB_ITEM_SELECTION_SYSTEM,
+                llm.config.context_window,
+                llm.config.max_tokens,
+                "kb_item_selection",
+            )
+        except ValueError:
+            logger.info(
+                "KB item selection excluded over-budget section catalog: %s",
+                candidate.path,
+            )
+            continue
+
+        response = llm.complete(
+            prompt,
+            system=KB_ITEM_SELECTION_SYSTEM,
+            sub_stage="kb_item_selection",
+        )
+        selected_indices = _parse_item_selection_response(
+            response.text,
+            item_count=len(items),
+            section_path=candidate.path,
+        )
+        if not selected_indices:
+            logger.info(
+                "KB item selection excluded section with no valid items: %s",
+                candidate.path,
+            )
+            continue
+
+        selected_candidates.append(candidate)
+        selected_items[candidate.file_id] = [items[idx].id for idx in selected_indices]
+
+    return selected_candidates, selected_items
+
+
 @register_stage("kb_retrieval", description=(
     "Finds relevant knowledge-base sections using deterministic signals "
     "(domain, related functions, headers, concepts), then performs per-section "
@@ -257,7 +421,7 @@ class KBRetrievalStage:
         if not included:
             return context
 
-        included_ids = {c.file_id for c in included}
+        candidate_by_id: dict[int, KBCandidate] = {c.file_id: c for c in included}
         additions: list[ScopedFile] = []
         for c in included:
             additions.append(ScopedFile(
@@ -272,7 +436,7 @@ class KBRetrievalStage:
         # Parent coherence: include parent sections as supporting context.
         for c in included:
             parent_id = kb.get_kb_parent_file_id(c.file_id)
-            if parent_id is None or parent_id in included_ids:
+            if parent_id is None or parent_id in candidate_by_id:
                 continue
             parent_file = kb.get_file_by_id(parent_id)
             if parent_file is None:
@@ -289,8 +453,27 @@ class KBRetrievalStage:
                 relevance="relevant",
                 reason=f"kb_retrieval: parent of {c.path}",
             ))
-            included_ids.add(parent_file.id)
+            candidate_by_id[parent_file.id] = KBCandidate(
+                file_id=parent_file.id,
+                path=parent_file.path,
+                language=parent_file.language,
+                score=0,
+                reason=f"parent of {c.path}",
+            )
+
+        selected_candidates, selected_kb_items = _select_kb_items(
+            list(candidate_by_id.values()),
+            task,
+            llm,
+            kb,
+        )
+        if not selected_candidates:
+            return context
+
+        selected_ids = {candidate.file_id for candidate in selected_candidates}
+        additions = [scoped_file for scoped_file in additions if scoped_file.file_id in selected_ids]
 
         context.scoped_files = _merge_scoped_files(context.scoped_files, additions)
-        context.included_file_ids |= included_ids
+        context.included_file_ids |= selected_ids
+        context.selected_kb_items.update(selected_kb_items)
         return context

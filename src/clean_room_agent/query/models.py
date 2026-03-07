@@ -67,6 +67,20 @@ class FileMetadata:
 
 
 @dataclass
+class RefItem:
+    id: int
+    section_id: int
+    item_type: str
+    start_line: int
+    end_line: int
+    content: str
+    confidence: str
+    label: str | None = None
+    needs_review: int = 0
+    ordering: int = 0
+
+
+@dataclass
 class AdapterInfo:
     id: int
     stage_name: str

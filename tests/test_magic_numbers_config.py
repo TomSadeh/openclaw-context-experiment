@@ -269,6 +269,7 @@ class TestStageContextRetrievalParams:
             "scoped_files": [],
             "included_file_ids": [],
             "classified_symbols": [],
+            "selected_kb_items": {},
             "tokens_used": 0,
             "stage_timings": {},
         }

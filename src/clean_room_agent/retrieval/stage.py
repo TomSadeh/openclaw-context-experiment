@@ -21,6 +21,7 @@ class StageContext:
     scoped_files: list[ScopedFile] = field(default_factory=list)
     included_file_ids: set[int] = field(default_factory=set)
     classified_symbols: list[ClassifiedSymbol] = field(default_factory=list)
+    selected_kb_items: dict[int, list[int]] = field(default_factory=dict)
     tokens_used: int = 0
     stage_timings: dict[str, int] = field(default_factory=dict)
     # Ephemeral per-run config; NOT serialized to session DB.
@@ -68,6 +69,10 @@ class StageContext:
                 }
                 for cs in self.classified_symbols
             ],
+            "selected_kb_items": {
+                file_id: list(item_ids)
+                for file_id, item_ids in sorted(self.selected_kb_items.items())
+            },
             "tokens_used": self.tokens_used,
             "stage_timings": self.stage_timings,
         }
@@ -77,7 +82,7 @@ class StageContext:
         """Deserialize from dict (session DB recovery).
 
         Required keys: repo_id, repo_path, scoped_files, included_file_ids,
-        classified_symbols, tokens_used, stage_timings.
+        classified_symbols, selected_kb_items, tokens_used, stage_timings.
         Missing required keys raise KeyError — corrupt data must not silently
         produce an incomplete context.
         """
@@ -95,6 +100,10 @@ class StageContext:
         ctx.classified_symbols = [
             ClassifiedSymbol(**cs) for cs in data["classified_symbols"]
         ]
+        ctx.selected_kb_items = {
+            int(file_id): list(item_ids)
+            for file_id, item_ids in data["selected_kb_items"].items()
+        }
         ctx.tokens_used = data["tokens_used"]
         ctx.stage_timings = data["stage_timings"]
         return ctx
