@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from clean_room_agent.db.connection import get_connection
+from clean_room_agent.db.kb_queries import refresh_kb_manifest
 from clean_room_agent.db.queries import (
     insert_symbol,
     upsert_file,
@@ -37,8 +38,10 @@ def _make_config():
 
 
 @pytest.fixture
-def pipeline_repo(tmp_path):
+def pipeline_repo(tmp_path, monkeypatch):
     """Set up a repo with curated DB, source files, and config."""
+    monkeypatch.setenv("CRA_KB_DATABASE", str((tmp_path / ".clean_room" / "kb.sqlite").resolve()))
+
     # Create source files
     src = tmp_path / "src"
     src.mkdir()
@@ -69,6 +72,11 @@ def pipeline_repo(tmp_path):
     raw_conn = get_connection("raw", repo_path=tmp_path)
     raw_conn.close()
 
+    kb_conn = get_connection("kb", repo_path=tmp_path)
+    refresh_kb_manifest(kb_conn, extractor_versions={"pipeline_test_fixture": "v1"})
+    kb_conn.commit()
+    kb_conn.close()
+
     return tmp_path, repo_id, fid1, fid2
 
 
@@ -98,8 +106,10 @@ def _mock_llm_complete(prompt, system=None, *, sub_stage=None):
     elif system and "code similarity classifier" in system.lower():
         # Binary similarity judgment
         response.text = "yes"
+    elif system and "knowledge-base item relevance classifier" in system.lower():
+        response.text = "no"
     elif system and "budget optimizer" in system.lower():
-        response.text = "Generic response"
+        response.text = "[]"
     else:
         response.text = "Generic response"
     return response
@@ -1145,12 +1155,24 @@ class TestLanguageLocking:
                 config=config,
             )
 
+    @patch("clean_room_agent.retrieval.pipeline.KBAccess")
     @patch("clean_room_agent.retrieval.pipeline.LoggedLLMClient")
-    def test_python_lock_excludes_kb_retrieval_from_routing(self, mock_llm_class, pipeline_repo):
+    def test_python_lock_threads_kb_language_selector(
+        self, mock_llm_class, mock_kb_access_cls, pipeline_repo,
+    ):
         tmp_path, repo_id, fid1, fid2 = pipeline_repo
         mock_llm_class.return_value = _make_mock_llm_instance()
         import clean_room_agent.retrieval.kb_stage  # noqa: F401
         import clean_room_agent.retrieval.scope_stage  # noqa: F401
+
+        kb_access = MagicMock()
+        kb_access.get_manifest.return_value = MagicMock(kb_build_id="kb-build-test")
+        kb_access.search_by_domain.return_value = []
+        kb_access.search_by_function.return_value = []
+        kb_access.search_by_header.return_value = []
+        kb_access.search_by_concept.return_value = []
+        kb_access.search_by_keywords.return_value = []
+        mock_kb_access_cls.return_value = kb_access
 
         config = _make_config()
         config["project"] = {
@@ -1170,17 +1192,5 @@ class TestLanguageLocking:
             config=config,
         )
 
-        raw_conn = get_connection("raw", repo_path=tmp_path)
-        try:
-            event = raw_conn.execute(
-                "SELECT detail FROM audit_events WHERE task_id = ? "
-                "AND component = 'retrieval_pipeline' AND event_type = 'routing_decision' "
-                "ORDER BY id DESC LIMIT 1",
-                (task_id,),
-            ).fetchone()
-            assert event is not None
-            detail = json.loads(event["detail"])
-            assert "kb_retrieval" not in detail["available_stages"]
-            assert "kb_retrieval" not in detail["selected_stages"]
-        finally:
-            raw_conn.close()
+        _, kwargs = mock_kb_access_cls.call_args
+        assert kwargs["source_languages"] == {"python"}

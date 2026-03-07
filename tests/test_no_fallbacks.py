@@ -96,8 +96,8 @@ CATCH_CONTINUE_ALLOWLIST: list[tuple[str, int, str]] = [
     ("execute/documentation.py", -1, "Boundary: LLM response with no edit blocks is valid (no changes needed)"),
     # -- execute/scaffold.py: compiler timeout is a structured result, not a crash --
     ("execute/scaffold.py", -1, "Boundary: compiler subprocess timeout translated to structured result"),
-    # -- retrieval/kb_stage.py: KB section/item default-deny and prompt-budget gates --
-    ("retrieval/kb_stage.py", -1, "Boundary: budget-exceeded KB prompts are dropped before LLM calls; invalid KB item-selection responses default-deny the section"),
+    # -- retrieval/kb_stage.py: KB item default-deny and prompt-budget gates --
+    ("retrieval/kb_stage.py", -1, "Boundary: budget-exceeded KB item prompts are dropped before LLM calls; invalid KB verdicts default-deny the item"),
     # -- report/orchestrator.py: bounded retry loops and prompt-fit probes --
     ("report/orchestrator.py", -1, "Boundary: report generation retries and budget probes use catch-and-continue"),
     # -- report/review_orchestrator.py: bounded verification retries and prompt-fit probes --
@@ -322,5 +322,4 @@ def test_stage_preferred_roles_are_valid():
             f"Stage {name!r} declares preferred_role={role!r} which is not "
             f"a valid model role. Must be one of {valid_roles}."
         )
-
 

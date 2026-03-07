@@ -29,15 +29,8 @@ def _mock_binary_llm(answer_by_marker: dict[str, str], *, context_window: int = 
 
     def _complete(prompt, system=None, *, sub_stage=None, max_tokens=None):
         response = MagicMock()
-        if sub_stage == "kb_item_selection" or "Items:" in prompt:
-            for marker, answer in sorted(answer_by_marker.items(), key=lambda item: len(item[0]), reverse=True):
-                if "Items:" in marker and marker in prompt:
-                    response.text = answer
-                    return response
-            response.text = '{"selected_indices": [0]}'
-            return response
         for marker, answer in sorted(answer_by_marker.items(), key=lambda item: len(item[0]), reverse=True):
-            if "Items:" not in marker and marker in prompt:
+            if marker in prompt:
                 response.text = answer
                 return response
         response.text = "no"
@@ -59,6 +52,7 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
         kb_conn,
         name="cppreference",
         source_type="api_reference",
+        source_language="c",
         path="/tmp/cpp",
         format_="html",
     )
@@ -142,6 +136,8 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
         confidence="high",
         ordering=0,
         label="memory overview",
+        curation_status="curated",
+        curated_by="gemini-test",
     )
     insert_ref_item(
         kb_conn,
@@ -154,6 +150,8 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
         confidence="high",
         ordering=0,
         label="malloc example",
+        curation_status="curated",
+        curated_by="gemini-test",
     )
     insert_ref_item(
         kb_conn,
@@ -166,6 +164,23 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
         confidence="high",
         ordering=1,
         label="malloc semantics",
+        curation_status="curated",
+        curated_by="gemini-test",
+    )
+    insert_ref_item(
+        kb_conn,
+        section_id=section_malloc,
+        item_key=make_item_key(malloc_key, 2),
+        item_type="explanation",
+        start_line=9,
+        end_line=11,
+        content="flagged item should never be runtime-visible",
+        confidence="needs_review",
+        ordering=2,
+        label="flagged malloc note",
+        needs_review=True,
+        curation_status="flagged",
+        curated_by="gemini-test",
     )
     insert_ref_item(
         kb_conn,
@@ -178,6 +193,8 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
         confidence="high",
         ordering=0,
         label="free example",
+        curation_status="curated",
+        curated_by="gemini-test",
     )
     refresh_kb_manifest(kb_conn, extractor_versions={"kb_test_fixture": "v1"})
     kb_conn.commit()
@@ -196,9 +213,9 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
 
 
 class TestKBRetrievalStage:
-    def test_stage_includes_relevant_kb_sections(self, kb_stage_fixture):
+    def test_stage_includes_relevant_kb_items_grouped_by_section(self, kb_stage_fixture):
         kb, kb_access, repo_id, ids = kb_stage_fixture
-        llm = _mock_binary_llm({"Section: malloc": "yes", "Section: free": "yes"})
+        llm = _mock_binary_llm({"malloc example": "yes", "free example": "yes"})
         task = TaskQuery(
             raw_task="Implement allocator wrappers using malloc and free from <stdlib.h>",
             task_id="kb-1",
@@ -215,17 +232,16 @@ class TestKBRetrievalStage:
         assert ids["malloc_key"] in section_keys
         assert ids["free_key"] in section_keys
         assert out.kb_build_id
+
         malloc_selection = next(selection for selection in out.kb_selections if selection.section_key == ids["malloc_key"])
         free_selection = next(selection for selection in out.kb_selections if selection.section_key == ids["free_key"])
-        assert malloc_selection.selected_item_keys
-        assert free_selection.selected_item_keys
-        paths = {selection.display_path for selection in out.kb_selections}
-        assert "kb/cppreference/memory/malloc" in paths
-        assert "kb/cppreference/memory/free" in paths
+        assert malloc_selection.selected_item_keys == ["cppreference:memory/malloc#item:0"]
+        assert free_selection.selected_item_keys == ["cppreference:memory/free#item:0"]
+        assert all("#item:2" not in key for key in malloc_selection.selected_item_keys)
 
-    def test_parent_coherence_auto_include(self, kb_stage_fixture):
+    def test_stage_does_not_auto_include_parent_sections(self, kb_stage_fixture):
         kb, kb_access, repo_id, ids = kb_stage_fixture
-        llm = _mock_binary_llm({"Section: malloc": "yes", "Section: free": "no", "Section: Memory chapter": "no"})
+        llm = _mock_binary_llm({"malloc example": "yes", "memory overview": "no"})
         task = TaskQuery(
             raw_task="Use malloc safely",
             task_id="kb-2",
@@ -240,11 +256,11 @@ class TestKBRetrievalStage:
         out = KBRetrievalStage().run(ctx, kb, kb_access, task, llm)
         section_keys = {selection.section_key for selection in out.kb_selections}
         assert ids["malloc_key"] in section_keys
-        assert ids["parent_key"] in section_keys
+        assert ids["parent_key"] not in section_keys
 
-    def test_candidate_cap_logs_dropped(self, kb_stage_fixture, caplog):
+    def test_candidate_cap_logs_dropped_items(self, kb_stage_fixture, caplog):
         kb, kb_access, repo_id, ids = kb_stage_fixture
-        llm = _mock_binary_llm({"Section: malloc": "yes", "Section: free": "yes", "Section: Memory chapter": "yes"})
+        llm = _mock_binary_llm({"malloc example": "yes", "free example": "yes", "memory overview": "yes"})
         task = TaskQuery(
             raw_task="malloc free memory allocation chapter",
             task_id="kb-3",
@@ -258,29 +274,24 @@ class TestKBRetrievalStage:
 
         with caplog.at_level("INFO"):
             out = KBRetrievalStage().run(ctx, kb, kb_access, task, llm)
-        assert "KB stage dropped candidates beyond cap" in caplog.text
-        assert len(out.kb_selections) >= 1
+        assert "KB stage dropped item candidates beyond cap" in caplog.text
+        assert len(out.kb_selections) == 1
 
-    def test_invalid_item_selection_response_default_denies_section(self, kb_stage_fixture):
+    def test_flagged_items_are_never_runtime_visible(self, kb_stage_fixture):
         kb, kb_access, repo_id, ids = kb_stage_fixture
-        llm = _mock_binary_llm({
-            "Section: malloc": "yes",
-            "Section: Memory chapter": "yes",
-            "Items:\n  [0] code_snippet: malloc example": "{\"oops\": [0]}",
-            "Items:\n  [0] explanation: memory overview": "{\"selected_indices\": [0]}",
-        })
         task = TaskQuery(
-            raw_task="Use malloc safely",
+            raw_task="malloc flagged note",
             task_id="kb-4",
             mode="plan",
             repo_id=repo_id,
             task_type="feature",
-            keywords=["malloc"],
+            keywords=["malloc", "flagged"],
         )
         ctx = StageContext(task=task, repo_id=repo_id, repo_path="/tmp")
         ctx.retrieval_params = {}
 
-        out = KBRetrievalStage().run(ctx, kb, kb_access, task, llm)
-        section_keys = {selection.section_key for selection in out.kb_selections}
-        assert ids["malloc_key"] not in section_keys
-        assert ids["parent_key"] in section_keys
+        items = kb_access.get_items_for_section(ids["malloc"])
+        assert {item.item_key for item in items} == {
+            "cppreference:memory/malloc#item:0",
+            "cppreference:memory/malloc#item:1",
+        }

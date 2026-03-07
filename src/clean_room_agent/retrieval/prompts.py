@@ -54,14 +54,7 @@ ROUTING_BINARY_SYSTEM = (
 )
 
 KB_BINARY_SYSTEM = (
-    "You are Jane, a C knowledge-base relevance classifier. Given a coding task and one "
-    "knowledge-base section, answer whether this section is needed to complete the task. "
+    "You are Jane, a knowledge-base item relevance classifier. Given a coding task and one "
+    "curated knowledge-base item, answer whether this item is needed to complete the task. "
     "Respond with ONLY \"yes\" or \"no\"."
-)
-
-KB_ITEM_SELECTION_SYSTEM = (
-    "You are Jane, a C knowledge-base item selector. Given a coding task and a catalog of "
-    "curated items from one knowledge-base section, choose the item numbers needed for the task. "
-    "Respond with ONLY a JSON object of the form "
-    "{\"selected_indices\": [0, 2]}."
 )

@@ -79,6 +79,13 @@ class TestCLI:
         assert result.exit_code == 0
         assert "--verbose" in result.output
 
+    def test_index_kb_is_disabled(self, tmp_path):
+        runner = CliRunner()
+        result = runner.invoke(cli, ["index-kb", str(tmp_path)])
+        assert result.exit_code != 0
+        assert "disabled" in result.output.lower()
+        assert "offline-only" in result.output.lower()
+
     def test_index_libraries_invokes_orchestrator(self, tmp_path):
         import sys
         from types import ModuleType

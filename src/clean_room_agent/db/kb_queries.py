@@ -9,12 +9,15 @@ import sqlite3
 from clean_room_agent.db.helpers import _insert_row, _now
 from clean_room_agent.db.kb_schema import KB_SCHEMA_VERSION
 
+_VALID_ITEM_CURATION_STATUSES = frozenset({"pending", "curated", "flagged"})
+
 
 def upsert_ref_source(
     conn: sqlite3.Connection,
     *,
     name: str,
     source_type: str,
+    source_language: str,
     path: str,
     format_: str,
 ) -> int:
@@ -23,16 +26,16 @@ def upsert_ref_source(
     row = conn.execute("SELECT id FROM ref_sources WHERE name = ?", (name,)).fetchone()
     if row:
         conn.execute(
-            "UPDATE ref_sources SET source_type = ?, path = ?, format = ?, indexed_at = ? "
+            "UPDATE ref_sources SET source_type = ?, source_language = ?, path = ?, format = ?, indexed_at = ? "
             "WHERE id = ?",
-            (source_type, path, format_, now, row["id"]),
+            (source_type, source_language, path, format_, now, row["id"]),
         )
         return row["id"]
     return _insert_row(
         conn,
         "ref_sources",
-        ["name", "source_type", "path", "format", "indexed_at"],
-        [name, source_type, path, format_, now],
+        ["name", "source_type", "source_language", "path", "format", "indexed_at"],
+        [name, source_type, source_language, path, format_, now],
     )
 
 
@@ -111,11 +114,71 @@ def insert_ref_section_metadata(
 
 def delete_ref_sections_for_source(conn: sqlite3.Connection, source_id: int) -> int:
     """Delete all sections for a source. Cascades to metadata and items."""
+    conn.execute(
+        "DELETE FROM ref_item_search WHERE rowid IN ("
+        "SELECT ri.id FROM ref_items ri "
+        "JOIN ref_sections rs ON rs.id = ri.section_id "
+        "WHERE rs.source_id = ?"
+        ")",
+        (source_id,),
+    )
     cursor = conn.execute(
         "DELETE FROM ref_sections WHERE source_id = ?",
         (source_id,),
     )
     return cursor.rowcount
+
+
+def _item_search_metadata(conn: sqlite3.Connection, section_id: int) -> sqlite3.Row:
+    row = conn.execute(
+        "SELECT rs.title AS section_title, rs.section_path, rs.section_type, "
+        "src.name AS source_name, src.source_type, src.source_language, "
+        "rsm.domain, rsm.concepts, rsm.related_functions, rsm.header, rsm.c_standard "
+        "FROM ref_sections rs "
+        "JOIN ref_sources src ON src.id = rs.source_id "
+        "LEFT JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
+        "WHERE rs.id = ?",
+        (section_id,),
+    ).fetchone()
+    if row is None:
+        raise RuntimeError(f"KB section {section_id} missing while indexing ref_item_search")
+    return row
+
+
+def _index_ref_item_search(
+    conn: sqlite3.Connection,
+    *,
+    item_id: int,
+    section_id: int,
+    item_key: str,
+    label: str | None,
+    content: str,
+    item_type: str,
+) -> None:
+    meta = _item_search_metadata(conn, section_id)
+    conn.execute(
+        "INSERT INTO ref_item_search "
+        "(rowid, item_key, label, content, item_type, source_name, source_type, "
+        "section_title, section_path, section_type, domain, concepts, related_functions, header, c_standard) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            item_id,
+            item_key,
+            label or "",
+            content,
+            item_type,
+            meta["source_name"] or "",
+            meta["source_type"] or "",
+            meta["section_title"] or "",
+            meta["section_path"] or "",
+            meta["section_type"] or "",
+            meta["domain"] or "",
+            meta["concepts"] or "",
+            meta["related_functions"] or "",
+            meta["header"] or "",
+            meta["c_standard"] or "",
+        ),
+    )
 
 
 def insert_ref_item(
@@ -131,9 +194,22 @@ def insert_ref_item(
     ordering: int,
     label: str | None = None,
     needs_review: bool = False,
+    curation_status: str,
+    curated_by: str | None = None,
+    curated_at: str | None = None,
 ) -> int:
     """Insert a curated KB item. Returns the item id."""
-    return _insert_row(
+    if curation_status not in _VALID_ITEM_CURATION_STATUSES:
+        raise ValueError(
+            f"Invalid curation_status {curation_status!r}. "
+            f"Expected one of {sorted(_VALID_ITEM_CURATION_STATUSES)}."
+        )
+    if curation_status == "curated" and not label:
+        raise ValueError("Curated KB items require a non-empty label.")
+    if curation_status in {"curated", "flagged"} and curated_at is None:
+        curated_at = _now()
+
+    item_id = _insert_row(
         conn,
         "ref_items",
         [
@@ -146,6 +222,9 @@ def insert_ref_item(
             "confidence",
             "label",
             "needs_review",
+            "curation_status",
+            "curated_by",
+            "curated_at",
             "ordering",
         ],
         [
@@ -158,13 +237,31 @@ def insert_ref_item(
             confidence,
             label,
             int(needs_review),
+            curation_status,
+            curated_by,
+            curated_at,
             ordering,
         ],
     )
+    if curation_status == "curated":
+        _index_ref_item_search(
+            conn,
+            item_id=item_id,
+            section_id=section_id,
+            item_key=item_key,
+            label=label,
+            content=content,
+            item_type=item_type,
+        )
+    return item_id
 
 
 def delete_ref_items_for_section(conn: sqlite3.Connection, section_id: int) -> int:
     """Delete all items for one section. Returns count deleted."""
+    conn.execute(
+        "DELETE FROM ref_item_search WHERE rowid IN (SELECT id FROM ref_items WHERE section_id = ?)",
+        (section_id,),
+    )
     cursor = conn.execute(
         "DELETE FROM ref_items WHERE section_id = ?",
         (section_id,),
@@ -174,6 +271,14 @@ def delete_ref_items_for_section(conn: sqlite3.Connection, section_id: int) -> i
 
 def delete_ref_items_for_source(conn: sqlite3.Connection, source_id: int) -> int:
     """Delete all items for all sections in a source. Returns count deleted."""
+    conn.execute(
+        "DELETE FROM ref_item_search WHERE rowid IN ("
+        "SELECT ri.id FROM ref_items ri "
+        "JOIN ref_sections rs ON rs.id = ri.section_id "
+        "WHERE rs.source_id = ?"
+        ")",
+        (source_id,),
+    )
     cursor = conn.execute(
         "DELETE FROM ref_items WHERE section_id IN "
         "(SELECT id FROM ref_sections WHERE source_id = ?)",
@@ -226,7 +331,7 @@ def refresh_kb_manifest(
         merged_versions.update(extractor_versions)
 
     source_rows = conn.execute(
-        "SELECT src.name, src.source_type, src.path, src.format, "
+        "SELECT src.name, src.source_type, src.source_language, src.path, src.format, "
         "(SELECT COUNT(*) FROM ref_sections rs WHERE rs.source_id = src.id) AS section_count, "
         "(SELECT COUNT(*) FROM ref_items ri "
         " JOIN ref_sections rs2 ON rs2.id = ri.section_id "
@@ -237,6 +342,7 @@ def refresh_kb_manifest(
         {
             "name": row["name"],
             "source_type": row["source_type"],
+            "source_language": row["source_language"],
             "path": row["path"],
             "format": row["format"],
             "section_count": row["section_count"],

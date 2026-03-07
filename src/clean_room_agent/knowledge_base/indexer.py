@@ -30,41 +30,49 @@ SOURCE_REGISTRY: dict[str, dict] = {
     "knr2": {
         "format": "text",
         "type": "book",
+        "language": "c",
         "file": "knr2_clean.txt",
     },
     "cert_c": {
         "format": "markdown",
         "type": "coding_standard",
+        "language": "c",
         "file": "cert_c_rules_index.md",
     },
     "crafting_interpreters": {
         "format": "html",
         "type": "book",
+        "language": "c",
         "multi_file": True,
     },
     "cppreference": {
         "format": "html",
         "type": "api_reference",
+        "language": "c",
         "subdir": "reference/en/c",
     },
     "modern_c": {
         "format": "pdf",
         "type": "book",
+        "language": "c",
         "file": "modernC.pdf",
     },
     "beej_c": {
         "format": "pdf",
         "type": "guide",
+        "language": "c",
         "file": "bgc.pdf",
     },
     "beej_network": {
         "format": "pdf",
         "type": "guide",
+        "language": "c",
         "file": "bgnet.pdf",
     },
     "ostep": {
         "format": "pdf",
         "type": "book",
+        "language": "c",
         "multi_file": True,
     },
 }
@@ -290,6 +298,7 @@ def _insert_source(
             conn,
             name=name,
             source_type=config["type"],
+            source_language=config["language"],
             path=str(kb_path / name),
             format_=config["format"],
         )

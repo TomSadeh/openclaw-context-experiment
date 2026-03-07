@@ -10,6 +10,7 @@ from clean_room_agent.config import (
     load_config,
     require_environment_config,
     require_models_config,
+    resolve_kb_language_selector,
     resolve_project_language_policy,
 )
 
@@ -95,6 +96,51 @@ class TestResolveProjectLanguagePolicy:
         assert result == {"enforce_single_language": True, "primary_language": "python"}
 
 
+class TestResolveKBLanguageSelector:
+    def test_defaults_to_none_without_kb_config(self):
+        result = resolve_kb_language_selector({"models": {}}, primary_language=None)
+        assert result is None
+
+    def test_single_language_project_defaults_to_primary_language(self):
+        result = resolve_kb_language_selector(
+            {"project": {"primary_language": "python", "enforce_single_language": True}},
+            primary_language="python",
+            enforce_single_language=True,
+        )
+        assert result == {"python"}
+
+    def test_configured_languages_are_returned(self):
+        result = resolve_kb_language_selector(
+            {"kb": {"languages": ["c", "python"]}},
+            primary_language=None,
+        )
+        assert result == {"c", "python"}
+
+    def test_language_lock_intersects_configured_languages(self):
+        result = resolve_kb_language_selector(
+            {"kb": {"languages": ["c", "python"]}},
+            primary_language="python",
+            enforce_single_language=True,
+        )
+        assert result == {"python"}
+
+    def test_language_lock_can_empty_selector(self):
+        result = resolve_kb_language_selector(
+            {"kb": {"languages": ["c"]}},
+            primary_language="python",
+            enforce_single_language=True,
+        )
+        assert result == set()
+
+    def test_invalid_kb_languages_type_raises(self):
+        with pytest.raises(RuntimeError, match="kb.languages"):
+            resolve_kb_language_selector({"kb": {"languages": "c"}})
+
+    def test_invalid_kb_language_entry_raises(self):
+        with pytest.raises(RuntimeError, match="must be one of"):
+            resolve_kb_language_selector({"kb": {"languages": ["rust"]}})
+
+
 class TestCreateDefaultConfig:
     def test_creates_file(self, tmp_path):
         path = create_default_config(tmp_path)
@@ -167,6 +213,7 @@ class TestCreateDefaultConfig:
         assert "# [project]" in content
         assert '# primary_language = "python"  # or "c"' in content
         assert "# enforce_single_language = true" in content
+        assert '# languages = ["c"]' in content
 
 
 class TestRequireEnvironmentConfig:

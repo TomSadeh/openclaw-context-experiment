@@ -36,6 +36,7 @@ class TestSourceRegistry:
         for name, config in SOURCE_REGISTRY.items():
             assert "format" in config, f"{name} missing format"
             assert "type" in config, f"{name} missing type"
+            assert "language" in config, f"{name} missing language"
 
     def test_known_formats(self):
         valid_formats = {"text", "pdf", "html", "markdown"}
@@ -87,7 +88,7 @@ class TestInsertSource:
             ),
         ]
 
-        config = {"type": "book", "format": "text"}
+        config = {"type": "book", "format": "text", "language": "c"}
         conn = get_connection("kb", repo_path=repo_path)
         try:
             n_sections, kb_build_id = _insert_source(
@@ -138,7 +139,7 @@ class TestInsertSource:
         try:
             _insert_source(
                 "test_ref",
-                {"type": "api_reference", "format": "html"},
+                {"type": "api_reference", "format": "html", "language": "c"},
                 sections,
                 kb_path,
                 conn,
@@ -186,7 +187,7 @@ class TestInsertSource:
             ),
         ]
 
-        config = {"type": "book", "format": "text"}
+        config = {"type": "book", "format": "text", "language": "c"}
         conn = get_connection("kb", repo_path=repo_path)
         try:
             _insert_source("test", config, sections_v1, kb_path, conn)

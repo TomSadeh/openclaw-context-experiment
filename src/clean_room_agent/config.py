@@ -8,6 +8,7 @@ from pathlib import Path
 _DEFAULT_CODING_STYLE = "development"
 _DEFAULT_MAX_CUMULATIVE_DIFF_CHARS = 50_000
 _SUPPORTED_PRIMARY_LANGUAGES = frozenset({"c", "python"})
+_SUPPORTED_KB_LANGUAGES = frozenset({"c", "python"})
 logger = logging.getLogger(__name__)
 
 
@@ -110,6 +111,65 @@ def resolve_project_language_policy(config: dict | None) -> dict:
     }
 
 
+def resolve_kb_language_selector(
+    config: dict | None,
+    *,
+    primary_language: str | None = None,
+    enforce_single_language: bool = False,
+) -> set[str] | None:
+    """Resolve the KB runtime language selector.
+
+    Returns:
+        `None` when KB retrieval should consider all KB languages.
+        An explicit set of languages when KB retrieval should be filtered.
+        The empty set when configured selector and project lock do not overlap.
+
+    Raises:
+        RuntimeError: on malformed [kb] configuration.
+    """
+    kb_section = None
+    if config is not None:
+        kb_section = config.get("kb")
+        if kb_section is not None and not isinstance(kb_section, dict):
+            raise RuntimeError(
+                f"[kb] in config.toml must be a table, got {type(kb_section).__name__}"
+            )
+
+    configured_languages: set[str] | None = None
+    if isinstance(kb_section, dict) and "languages" in kb_section:
+        raw_languages = kb_section["languages"]
+        if not isinstance(raw_languages, list):
+            raise RuntimeError(
+                "kb.languages in config.toml must be a list of language strings"
+            )
+        normalized: set[str] = set()
+        for language in raw_languages:
+            if not isinstance(language, str):
+                raise RuntimeError(
+                    "kb.languages entries must be strings "
+                    f"(got {type(language).__name__})"
+                )
+            if language not in _SUPPORTED_KB_LANGUAGES:
+                raise RuntimeError(
+                    "kb.languages entries must be one of "
+                    f"{sorted(_SUPPORTED_KB_LANGUAGES)}, got {language!r}"
+                )
+            normalized.add(language)
+        configured_languages = normalized
+
+    if enforce_single_language:
+        if primary_language is None:
+            raise RuntimeError(
+                "KB language selector resolution requires primary_language "
+                "when project.enforce_single_language=true."
+            )
+        if configured_languages is None:
+            return {primary_language}
+        return configured_languages & {primary_language}
+
+    return configured_languages
+
+
 def resolve_kb_database_path(
     repo_path: Path,
     config: dict | None = None,
@@ -210,6 +270,7 @@ def create_default_config(repo_path: Path) -> Path:
         '\n'
         '# [kb]\n'
         '# database = "~/.clean_room/kb.sqlite"\n'
+        '# languages = ["c"]\n'
         '\n'
         '[testing]\n'
         'test_command = "pytest tests/ --basetemp .pytest_tmp"\n'

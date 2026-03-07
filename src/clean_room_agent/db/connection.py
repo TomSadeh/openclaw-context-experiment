@@ -1,10 +1,10 @@
-"""Connection factory for all three databases."""
+"""Connection factory for all four databases."""
 
 import sqlite3
 from pathlib import Path
 
 from clean_room_agent.config import resolve_kb_database_path
-from clean_room_agent.db.kb_schema import create_kb_schema
+from clean_room_agent.db.kb_schema import create_kb_schema, validate_kb_schema
 from clean_room_agent.db.schema import (
     create_curated_schema,
     create_raw_schema,
@@ -64,7 +64,8 @@ def get_connection(
         if not db_file.exists():
             if role == "kb":
                 raise FileNotFoundError(
-                    f"kb database not found at {db_file}. Run 'cra index-kb' first."
+                    f"kb database not found at {db_file}. "
+                    "Restore an archived curated kb.sqlite built by the offline KB workflow."
                 )
             raise FileNotFoundError(
                 f"{role} database not found at {db_file}. Run 'cra index' first."
@@ -79,12 +80,17 @@ def get_connection(
         conn = sqlite3.connect(str(db_file))
 
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    if not read_only:
+        conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
 
     # Apply schema (idempotent CREATE TABLE IF NOT EXISTS)
     if not read_only:
         _SCHEMA_CREATORS[role](conn)
+        if role == "kb":
+            validate_kb_schema(conn)
         conn.commit()
+    elif role == "kb":
+        validate_kb_schema(conn)
 
     return conn

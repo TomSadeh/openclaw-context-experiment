@@ -1,4 +1,4 @@
-"""Pipeline runner: orchestrates task analysis, retrieval stages, and context assembly."""
+﻿"""Pipeline runner: orchestrates task analysis, retrieval stages, and context assembly."""
 
 from __future__ import annotations
 
@@ -11,7 +11,11 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from clean_room_agent.config import require_models_config, resolve_project_language_policy
+from clean_room_agent.config import (
+    require_models_config,
+    resolve_kb_language_selector,
+    resolve_project_language_policy,
+)
 from clean_room_agent.constants import language_from_extension
 
 if TYPE_CHECKING:
@@ -79,7 +83,18 @@ def run_pipeline(
     enforce_single_language = language_policy["enforce_single_language"]
     primary_language = language_policy["primary_language"]
 
-    # 2. Validate all stage names and instantiate once
+    kb_language_selector = resolve_kb_language_selector(
+        config,
+        primary_language=primary_language,
+        enforce_single_language=enforce_single_language,
+    )
+
+    # 2. Validate all stage names and instantiate once.
+    # kb_retrieval is always-on for runtime retrieval, even if the caller
+    # omitted it from the configured stage list.
+    stage_names = list(dict.fromkeys(stage_names))
+    if "kb_retrieval" not in stage_names:
+        stage_names.append("kb_retrieval")
     stages = {name: get_stage(name) for name in stage_names}
 
     models_config = require_models_config(config)
@@ -104,14 +119,7 @@ def run_pipeline(
     # Curated DB is read-only here — no cross-DB atomicity risk in Phase 2/3.
     curated_conn = get_connection("curated", repo_path=repo_path, read_only=True)
     raw_conn = get_connection("raw", repo_path=repo_path)
-    try:
-        kb_conn = get_connection("kb", repo_path=repo_path, read_only=True)
-    except FileNotFoundError:
-        kb_conn = None
-        logger.warning(
-            "Shared KB database not found; continuing without KB retrieval. "
-            "Run 'cra index-kb' to enable KB context."
-        )
+    kb_conn = get_connection("kb", repo_path=repo_path, read_only=True)
 
     # For refinement re-entry, restore session from the source task's archive
     # before opening the session connection (which would create an empty one).
@@ -125,7 +133,7 @@ def run_pipeline(
 
     try:
         kb = KnowledgeBase(curated_conn)
-        kb_access = KBAccess(kb_conn) if kb_conn is not None else None
+        kb_access = KBAccess(kb_conn, source_languages=kb_language_selector)
 
         # 5. Resolve repo_id
         repo_row = curated_conn.execute(
@@ -244,20 +252,14 @@ def run_pipeline(
         )
 
         # 7b. Stage routing
-        # kb_retrieval is always-run: it has its own filtering (domain signals,
-        # binary judgment per section) and is the only context source for
-        # greenfield projects.  Routing it risks leaving the model ungrounded.
+        # kb_retrieval is always-run: it performs deterministic curated-item
+        # search plus per-item binary judgment, and it is the only context
+        # source for greenfield tasks. Routing it risks leaving the model
+        # ungrounded.
         available_for_routing = {
             name: desc for name, desc in get_stage_descriptions().items()
             if name in stages and name != "kb_retrieval"
         }
-        if kb_access is None:
-            stages.pop("kb_retrieval", None)
-        available_for_routing = _filter_stages_for_language_policy(
-            available_for_routing,
-            primary_language=primary_language,
-            enforce_single_language=enforce_single_language,
-        )
         routing_config = router.resolve("reasoning", "stage_routing")
         with LoggedLLMClient(routing_config) as base_routing_llm:
             routing_llm = EnvironmentLLMClient(base_routing_llm, brief_text)
@@ -300,17 +302,9 @@ def run_pipeline(
             "available_stages": list(available_for_routing.keys()),
         })
 
-        stage_names = selected
-        # Always include kb_retrieval if configured — unless language policy
-        # excluded it (KB content is C-specific, not useful for Python projects)
-        _kb_excluded_by_policy = (
-            enforce_single_language and primary_language == "python"
-        )
-        if ("kb_retrieval" not in stage_names
-                and "kb_retrieval" in stages
-                and not _kb_excluded_by_policy
-                and kb_access is not None):
-            stage_names = stage_names + ["kb_retrieval"]
+        stage_names = [name for name in selected if name != "kb_retrieval"]
+        if "kb_retrieval" in stages:
+            stage_names = ["kb_retrieval", *stage_names]
         stages = {name: stages[name] for name in stage_names}
 
         # 8. Plan artifact
@@ -552,27 +546,6 @@ def run_pipeline(
             )
         finally:
             raw_conn.close()
-
-
-def _filter_stages_for_language_policy(
-    available_stages: dict[str, str],
-    *,
-    primary_language: str | None,
-    enforce_single_language: bool,
-) -> dict[str, str]:
-    """Apply language-policy stage gates before LLM routing."""
-    if not enforce_single_language:
-        return available_stages
-    if primary_language != "python":
-        return available_stages
-    if "kb_retrieval" not in available_stages:
-        return available_stages
-    logger.info(
-        "Project language lock is python; excluding kb_retrieval from routing candidates."
-    )
-    filtered = dict(available_stages)
-    filtered.pop("kb_retrieval", None)
-    return filtered
 
 
 def _enforce_task_language_policy(

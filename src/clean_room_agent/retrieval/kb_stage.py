@@ -1,8 +1,7 @@
-"""Knowledge-base retrieval stage: multi-signal KB search + binary judgment."""
+"""Knowledge-base retrieval stage: curated-item search plus binary judgment."""
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from dataclasses import dataclass
@@ -11,17 +10,16 @@ from clean_room_agent.knowledge_base.metadata import _DOMAIN_KEYWORDS, _STDLIB_F
 from clean_room_agent.llm.client import LLMClient
 from clean_room_agent.query.api import KnowledgeBase
 from clean_room_agent.query.kb_access import KBAccess
-from clean_room_agent.query.models import KBSection
+from clean_room_agent.query.models import KBItemRecord
 from clean_room_agent.retrieval.batch_judgment import run_binary_judgment
 from clean_room_agent.retrieval.dataclasses import TaskQuery
-from clean_room_agent.retrieval.prompts import KB_BINARY_SYSTEM, KB_ITEM_SELECTION_SYSTEM
+from clean_room_agent.retrieval.prompts import KB_BINARY_SYSTEM
 from clean_room_agent.retrieval.stage import (
     KBSectionSelection,
     StageContext,
     register_stage,
     resolve_retrieval_param,
 )
-from clean_room_agent.retrieval.utils import parse_json_response
 from clean_room_agent.token_estimation import validate_prompt_budget
 
 logger = logging.getLogger(__name__)
@@ -35,26 +33,43 @@ MAX_KB_KEYWORDS = 8
 _HEADER_RE = re.compile(r"<([a-zA-Z0-9_.-]+\.h)>")
 _FUNC_CALL_RE = re.compile(r"\b([a-z_][a-z0-9_]*)\s*\(", re.IGNORECASE)
 _WORD_RE = re.compile(r"\b[a-z_][a-z0-9_]{2,}\b", re.IGNORECASE)
+_TOKEN_RE = re.compile(r"[a-z0-9_]+")
 
 
 @dataclass(frozen=True)
-class KBCandidate:
-    section: KBSection
+class KBItemCandidate:
+    item: KBItemRecord
     score: int
-    reason: str
+    reasons: tuple[str, ...]
+
+    @property
+    def item_key(self) -> str:
+        return self.item.item_key
 
     @property
     def section_id(self) -> int:
-        return self.section.id
+        return self.item.section_id
 
     @property
     def section_key(self) -> str:
-        return self.section.section_key
+        return self.item.section_key
+
+    @property
+    def source_name(self) -> str:
+        return self.item.source_name or ""
+
+    @property
+    def section_path(self) -> str:
+        return self.item.section_path
 
     @property
     def display_path(self) -> str:
-        source_name = self.section.source_name or "unknown"
-        return f"kb/{source_name}/{self.section.section_path}"
+        source_name = self.item.source_name or "unknown"
+        return f"kb/{source_name}/{self.item.section_path}"
+
+    @property
+    def reason(self) -> str:
+        return "; ".join(self.reasons)
 
 
 def _source_type_boost(task_type: str, source_type: str | None) -> int:
@@ -70,20 +85,50 @@ def _source_type_boost(task_type: str, source_type: str | None) -> int:
     return 0
 
 
-def _dedup_ranked(candidates: list[KBCandidate]) -> list[KBCandidate]:
-    best: dict[str, KBCandidate] = {}
+def _merge_ranked_candidates(candidates: list[KBItemCandidate]) -> list[KBItemCandidate]:
+    merged: dict[str, KBItemCandidate] = {}
     for candidate in candidates:
-        previous = best.get(candidate.section_key)
-        if previous is None or candidate.score > previous.score:
-            best[candidate.section_key] = candidate
-    return sorted(best.values(), key=lambda c: (-c.score, c.section_key))
+        previous = merged.get(candidate.item_key)
+        if previous is None:
+            merged[candidate.item_key] = candidate
+            continue
+        merged[candidate.item_key] = KBItemCandidate(
+            item=candidate.item,
+            score=previous.score + candidate.score,
+            reasons=tuple(sorted(set(previous.reasons) | set(candidate.reasons))),
+        )
+    return sorted(
+        merged.values(),
+        key=lambda candidate: (
+            -candidate.score,
+            candidate.item.source_name or "",
+            candidate.item.section_path,
+            candidate.item.ordering,
+            candidate.item.item_key,
+        ),
+    )
+
+
+def _normalized_task_text(task: TaskQuery) -> tuple[str, set[str]]:
+    text = f"{task.raw_task} {' '.join(task.keywords)}".lower()
+    tokens = set(_TOKEN_RE.findall(text))
+    return text, tokens
+
+
+def _task_contains_keyword(text: str, tokens: set[str], keyword: str) -> bool:
+    normalized = keyword.lower().strip()
+    if not normalized:
+        return False
+    if " " in normalized or "-" in normalized or normalized.startswith("#"):
+        return normalized in text
+    return normalized in tokens
 
 
 def _extract_domain_signals(task: TaskQuery, *, max_domains: int) -> list[str]:
-    text = f"{task.raw_task} {' '.join(task.keywords)}".lower()
+    text, tokens = _normalized_task_text(task)
     scored: list[tuple[str, int]] = []
     for domain, keywords in _DOMAIN_KEYWORDS.items():
-        score = sum(1 for keyword in keywords if keyword.lower() in text)
+        score = sum(1 for keyword in keywords if _task_contains_keyword(text, tokens, keyword))
         if score > 0:
             scored.append((domain, score))
     scored.sort(key=lambda item: (-item[1], item[0]))
@@ -116,80 +161,92 @@ def _find_kb_candidates(
     max_functions: int,
     max_headers: int,
     max_keywords: int,
-) -> list[KBCandidate]:
+) -> list[KBItemCandidate]:
     domains = _extract_domain_signals(task, max_domains=max_domains)
     functions = _extract_function_signals(task, max_functions=max_functions)
     headers = _extract_header_signals(task, max_headers=max_headers)
     keywords = _extract_keyword_signals(task, max_keywords=max_keywords)
 
-    candidates: list[KBCandidate] = []
+    candidates: list[KBItemCandidate] = []
 
     for domain in domains:
-        for section in kb_access.search_by_domain(domain):
-            candidates.append(KBCandidate(section, 80, f"domain={domain}"))
+        for item in kb_access.search_by_domain(domain):
+            candidates.append(KBItemCandidate(item=item, score=60, reasons=(f"domain={domain}",)))
 
     for function_name in functions:
-        for section in kb_access.search_by_function(function_name):
-            candidates.append(KBCandidate(section, 75, f"related_function={function_name}"))
+        for item in kb_access.search_by_function(function_name):
+            candidates.append(KBItemCandidate(item=item, score=120, reasons=(f"related_function={function_name}",)))
 
     for header in headers:
-        for section in kb_access.search_by_header(header):
-            candidates.append(KBCandidate(section, 70, f"header={header}"))
+        for item in kb_access.search_by_header(header):
+            candidates.append(KBItemCandidate(item=item, score=110, reasons=(f"header={header}",)))
 
     for keyword in keywords:
-        for section in kb_access.search_by_concept(keyword):
-            candidates.append(KBCandidate(section, 50, f"concept={keyword}"))
+        for item in kb_access.search_by_concept(keyword):
+            candidates.append(KBItemCandidate(item=item, score=85, reasons=(f"concept={keyword}",)))
+
+    if keywords:
+        query_terms = keywords + functions + [header.strip("<>") for header in headers]
+        for item in kb_access.search_by_keywords(query_terms, limit=None):
+            candidates.append(KBItemCandidate(item=item, score=45, reasons=("text_match",)))
 
     if not candidates:
         return []
 
-    ranked = _dedup_ranked(candidates)
+    ranked = _merge_ranked_candidates(candidates)
     boosted = [
-        KBCandidate(
-            section=candidate.section,
-            score=candidate.score + _source_type_boost(task.task_type, candidate.section.source_type),
-            reason=candidate.reason,
+        KBItemCandidate(
+            item=candidate.item,
+            score=candidate.score + _source_type_boost(task.task_type, candidate.item.source_type),
+            reasons=candidate.reasons,
         )
         for candidate in ranked
     ]
-    boosted = _dedup_ranked(boosted)
+    boosted = _merge_ranked_candidates(boosted)
     kept = boosted[:max_candidates]
     dropped = boosted[max_candidates:]
     if dropped:
         logger.info(
-            "KB stage dropped candidates beyond cap: %s",
-            [(candidate.display_path, candidate.score, candidate.reason) for candidate in dropped],
+            "KB stage dropped item candidates beyond cap: %s",
+            [
+                (candidate.item.item_key, candidate.score, candidate.reason)
+                for candidate in dropped
+            ],
         )
     return kept
 
 
-def _format_kb_section(section: KBSection) -> str:
+def _format_kb_item(item: KBItemRecord) -> str:
+    label = item.label or f"lines {item.start_line}-{item.end_line}"
     return (
-        f"Section: {section.title}\n"
-        f"Source: {section.source_name} ({section.source_type})\n"
-        f"Section type: {section.section_type}\n"
-        f"Domain: {section.domain}\n"
-        f"Concepts: {section.concepts}\n"
-        f"Related functions: {section.related_functions}\n"
-        f"Headers: {section.header}\n"
-        f"C standard: {section.c_standard}"
+        f"Item: {label}\n"
+        f"Type: {item.item_type}\n"
+        f"Source: {item.source_name} ({item.source_type})\n"
+        f"Section: {item.section_title} [{item.section_path}]\n"
+        f"Section type: {item.section_type}\n"
+        f"Domain: {item.domain}\n"
+        f"Concepts: {item.concepts}\n"
+        f"Related functions: {item.related_functions}\n"
+        f"Headers: {item.header}\n"
+        f"C standard: {item.c_standard}\n"
+        f"Content:\n{item.content}"
     )
 
 
 def _judge_kb_candidates(
-    candidates: list[KBCandidate],
+    candidates: list[KBItemCandidate],
     task: TaskQuery,
     llm: LLMClient,
-) -> list[KBCandidate]:
+) -> list[KBItemCandidate]:
     if not candidates:
         return []
 
     task_header = f"Task: {task.raw_task}\nIntent: {task.intent_summary}\n\n"
 
-    budget_kept: list[KBCandidate] = []
-    budget_dropped: list[KBCandidate] = []
+    budget_kept: list[KBItemCandidate] = []
+    budget_dropped: list[KBItemCandidate] = []
     for candidate in candidates:
-        prompt = task_header + _format_kb_section(candidate.section)
+        prompt = task_header + _format_kb_item(candidate.item)
         try:
             validate_prompt_budget(
                 prompt,
@@ -203,8 +260,11 @@ def _judge_kb_candidates(
             budget_dropped.append(candidate)
     if budget_dropped:
         logger.info(
-            "KB stage dropped over-budget candidates before judgment: %s",
-            [(candidate.display_path, candidate.score, candidate.reason) for candidate in budget_dropped],
+            "KB stage dropped over-budget item candidates before judgment: %s",
+            [
+                (candidate.item.item_key, candidate.score, candidate.reason)
+                for candidate in budget_dropped
+            ],
         )
 
     verdict_map, omitted = run_binary_judgment(
@@ -212,95 +272,19 @@ def _judge_kb_candidates(
         system_prompt=KB_BINARY_SYSTEM,
         task_context=task_header,
         llm=llm,
-        format_item=lambda candidate: _format_kb_section(candidate.section),
+        format_item=lambda candidate: _format_kb_item(candidate.item),
         stage_name="kb_retrieval",
-        item_key=lambda candidate: candidate.section_key,
+        item_key=lambda candidate: candidate.item_key,
         default_action="irrelevant",
     )
     if omitted:
-        omitted_paths = sorted(
-            candidate.display_path
-            for candidate in budget_kept
-            if candidate.section_key in omitted
-        )
         logger.info(
-            "KB stage default-denied %d/%d candidates after parse failures: %s",
+            "KB stage default-denied %d/%d item candidates after parse failures: %s",
             len(omitted),
             len(budget_kept),
-            omitted_paths,
+            sorted(omitted),
         )
-    return [candidate for candidate in budget_kept if verdict_map[candidate.section_key]]
-
-
-def _require_logged_client(llm: LLMClient, caller: str) -> None:
-    if not hasattr(llm, "flush"):
-        raise TypeError(
-            f"{caller} requires a logging-capable LLM client (with flush()), "
-            f"got {type(llm).__name__}"
-        )
-
-
-def _item_label(item) -> str:
-    if item.label:
-        return item.label
-    return f"lines {item.start_line}-{item.end_line}"
-
-
-def _parse_item_selection_response(
-    response_text: str,
-    *,
-    item_count: int,
-    section_path: str,
-) -> list[int]:
-    try:
-        parsed = parse_json_response(response_text, "kb_item_selection")
-    except ValueError:
-        logger.warning(
-            "R2: kb_item_selection returned invalid JSON for %s; excluding section. Response: %s",
-            section_path,
-            response_text,
-        )
-        return []
-
-    if not isinstance(parsed, dict):
-        logger.warning(
-            "R2: kb_item_selection returned %s for %s; excluding section.",
-            type(parsed).__name__,
-            section_path,
-        )
-        return []
-
-    raw_indices = parsed.get("selected_indices")
-    if not isinstance(raw_indices, list):
-        logger.warning(
-            "R2: kb_item_selection missing selected_indices list for %s; excluding section. Response: %s",
-            section_path,
-            json.dumps(parsed, sort_keys=True),
-        )
-        return []
-
-    seen: set[int] = set()
-    dropped_values: list[object] = []
-    for raw_index in raw_indices:
-        if isinstance(raw_index, bool) or not isinstance(raw_index, int):
-            dropped_values.append(raw_index)
-            continue
-        if raw_index < 0 or raw_index >= item_count:
-            dropped_values.append(raw_index)
-            continue
-        if raw_index in seen:
-            dropped_values.append(raw_index)
-            continue
-        seen.add(raw_index)
-
-    if dropped_values:
-        logger.warning(
-            "KB item selection dropped invalid indices for %s: %s",
-            section_path,
-            dropped_values,
-        )
-
-    return [index for index in range(item_count) if index in seen]
+    return [candidate for candidate in budget_kept if verdict_map[candidate.item_key]]
 
 
 def _merge_kb_selections(
@@ -344,101 +328,37 @@ def _merge_kb_selections(
     return sorted(merged.values(), key=lambda selection: (selection.tier, selection.display_path, selection.section_key))
 
 
-def _select_kb_items(
-    candidates: list[KBCandidate],
-    task: TaskQuery,
-    llm: LLMClient,
-    kb_access: KBAccess,
-) -> list[KBSectionSelection]:
-    if not candidates:
-        return []
-
-    _require_logged_client(llm, "_select_kb_items")
+def _group_selected_items(candidates: list[KBItemCandidate]) -> list[KBSectionSelection]:
+    grouped: dict[str, list[KBItemCandidate]] = {}
+    for candidate in candidates:
+        grouped.setdefault(candidate.section_key, []).append(candidate)
 
     selections: list[KBSectionSelection] = []
-    for candidate in candidates:
-        items = kb_access.get_items_for_section(candidate.section_id)
-        if not items:
-            logger.info(
-                "KB item selection excluded uncurated section: %s",
-                candidate.display_path,
-            )
-            continue
-
-        item_lines = [
-            f"  [{index}] {item.item_type}: {_item_label(item)}"
-            for index, item in enumerate(items)
-        ]
-        prompt = (
-            f"Task: {task.raw_task}\n"
-            f"Intent: {task.intent_summary}\n\n"
-            f"Section: {candidate.section.title}\n"
-            f"Source: {candidate.section.source_name} ({candidate.section.source_type})\n"
-            f"Section type: {candidate.section.section_type}\n"
-            "Items:\n"
-            + "\n".join(item_lines)
-            + "\n\nReturn JSON only."
-        )
-
-        try:
-            validate_prompt_budget(
-                prompt,
-                KB_ITEM_SELECTION_SYSTEM,
-                llm.config.context_window,
-                llm.config.max_tokens,
-                "kb_item_selection",
-            )
-        except ValueError:
-            logger.info(
-                "KB item selection excluded over-budget section catalog: %s",
-                candidate.display_path,
-            )
-            continue
-
-        response = llm.complete(
-            prompt,
-            system=KB_ITEM_SELECTION_SYSTEM,
-            sub_stage="kb_item_selection",
-        )
-        selected_indices = _parse_item_selection_response(
-            response.text,
-            item_count=len(items),
-            section_path=candidate.display_path,
-        )
-        if not selected_indices:
-            logger.info(
-                "KB item selection excluded section with no valid items: %s",
-                candidate.display_path,
-            )
-            continue
-
-        selected_items = [items[index] for index in selected_indices]
-        parent_section_key = None
-        if candidate.section.parent_section_id is not None:
-            parent = kb_access.get_parent_section(candidate.section_id)
-            if parent is not None:
-                parent_section_key = parent.section_key
-
+    for section_key, section_candidates in grouped.items():
+        ordered_candidates = sorted(section_candidates, key=lambda candidate: candidate.item.ordering)
+        first = ordered_candidates[0]
         selections.append(KBSectionSelection(
-            section_id=candidate.section_id,
-            section_key=candidate.section_key,
-            source_name=candidate.section.source_name or "",
-            section_path=candidate.section.section_path,
-            display_path=candidate.display_path,
+            section_id=first.section_id,
+            section_key=first.section_key,
+            source_name=first.source_name,
+            section_path=first.section_path,
+            display_path=first.display_path,
             tier=4,
-            reason=f"kb_retrieval: {candidate.reason}",
-            parent_section_key=parent_section_key,
-            selected_item_ids=[item.id for item in selected_items],
-            selected_item_keys=[item.item_key for item in selected_items],
+            reason="kb_retrieval: " + "; ".join(
+                sorted({reason for candidate in ordered_candidates for reason in candidate.reasons})
+            ),
+            parent_section_key=None,
+            selected_item_ids=[candidate.item.id for candidate in ordered_candidates],
+            selected_item_keys=[candidate.item_key for candidate in ordered_candidates],
         ))
 
-    return selections
+    return sorted(selections, key=lambda selection: (selection.tier, selection.display_path, selection.section_key))
 
 
 @register_stage("kb_retrieval", description=(
-    "Finds relevant knowledge-base sections using deterministic signals "
-    "(domain, related functions, headers, concepts), then performs per-section "
-    "binary relevance judgment."
+    "Finds relevant knowledge-base items using deterministic signals "
+    "(domain, related functions, headers, concepts, text search), then performs "
+    "per-item binary relevance judgment."
 ))
 class KBRetrievalStage:
     @property
@@ -481,32 +401,6 @@ class KBRetrievalStage:
         if not included:
             return context
 
-        candidate_by_key: dict[str, KBCandidate] = {
-            candidate.section_key: candidate for candidate in included
-        }
-        for candidate in included:
-            parent = kb_access.get_parent_section(candidate.section_id)
-            if parent is None or parent.section_key in candidate_by_key:
-                continue
-            logger.info(
-                "KB stage auto-included parent section: child=%s parent=%s",
-                candidate.display_path,
-                f"kb/{parent.source_name}/{parent.section_path}",
-            )
-            candidate_by_key[parent.section_key] = KBCandidate(
-                section=parent,
-                score=0,
-                reason=f"parent of {candidate.display_path}",
-            )
-
-        selections = _select_kb_items(
-            list(candidate_by_key.values()),
-            task,
-            llm,
-            kb_access,
-        )
-        if not selections:
-            return context
-
+        selections = _group_selected_items(included)
         context.kb_selections = _merge_kb_selections(context.kb_selections, selections)
         return context

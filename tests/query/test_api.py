@@ -1,5 +1,7 @@
 """Tests for query/api.py."""
 
+from pathlib import Path
+
 import pytest
 
 from clean_room_agent.db.connection import get_connection
@@ -401,6 +403,7 @@ def kb_refs(tmp_repo, monkeypatch):
         kb_conn,
         name="cppreference",
         source_type="api_reference",
+        source_language="c",
         path="/tmp/cppreference",
         format_="html",
     )
@@ -458,6 +461,8 @@ def kb_refs(tmp_repo, monkeypatch):
         confidence="high",
         ordering=0,
         label="malloc example",
+        curation_status="curated",
+        curated_by="gemini-test",
     )
     insert_ref_item(
         kb_conn,
@@ -470,12 +475,29 @@ def kb_refs(tmp_repo, monkeypatch):
         confidence="high",
         ordering=1,
         label="malloc semantics",
+        curation_status="curated",
+        curated_by="gemini-test",
+    )
+    insert_ref_item(
+        kb_conn,
+        section_id=parent_section_id,
+        item_key=make_item_key(parent_key, 0),
+        item_type="explanation",
+        start_line=1,
+        end_line=4,
+        content="Memory chapter overview.",
+        confidence="high",
+        ordering=0,
+        label="memory overview",
+        curation_status="curated",
+        curated_by="gemini-test",
     )
 
     source2_id = upsert_ref_source(
         kb_conn,
         name="knr2",
         source_type="book",
+        source_language="c",
         path="/tmp/knr2",
         format_="text",
     )
@@ -499,6 +521,20 @@ def kb_refs(tmp_repo, monkeypatch):
         concepts="pointer,address",
         header=None,
         related_functions=None,
+    )
+    insert_ref_item(
+        kb_conn,
+        section_id=knr_section_id,
+        item_key=make_item_key(knr_key, 0),
+        item_type="explanation",
+        start_line=1,
+        end_line=4,
+        content="Pointers chapter overview.",
+        confidence="high",
+        ordering=0,
+        label="pointer overview",
+        curation_status="curated",
+        curated_by="gemini-test",
     )
 
     refresh_kb_manifest(kb_conn, extractor_versions={"query_test_fixture": "v1"})
@@ -525,24 +561,24 @@ class TestKBAccessQueries:
         _api, kb_access, _rid, parent_section_id, child_section_id, knr_section_id, *_ = kb_refs
         rows = kb_access.search_by_domain("memory_management")
         ids = {row.id for row in rows}
-        assert parent_section_id in ids
-        assert child_section_id in ids
-        assert knr_section_id not in ids
+        assert ids
+        assert knr_section_id not in {row.section_id for row in rows}
+        assert {row.section_id for row in rows} == {parent_section_id, child_section_id}
 
     def test_search_by_related_function(self, kb_refs):
         _api, kb_access, *_ = kb_refs
         rows = kb_access.search_by_function("malloc")
-        keys = {row.section_key for row in rows}
-        assert keys == {
-            "cppreference:library/memory",
-            "cppreference:library/memory/malloc",
+        item_keys = {row.item_key for row in rows}
+        assert item_keys == {
+            "cppreference:library/memory#item:0",
+            "cppreference:library/memory/malloc#item:0",
+            "cppreference:library/memory/malloc#item:1",
         }
 
     def test_search_by_header(self, kb_refs):
         _api, kb_access, *_ = kb_refs
         rows = kb_access.search_by_header("<stdlib.h>")
-        keys = {row.section_key for row in rows}
-        assert keys == {
+        assert {row.section_key for row in rows} == {
             "cppreference:library/memory",
             "cppreference:library/memory/malloc",
         }
@@ -552,7 +588,17 @@ class TestKBAccessQueries:
         api_rows = kb_access.search_by_source_type("api_reference")
         book_rows = kb_access.search_by_source_type("book")
         assert {row.source_type for row in api_rows} == {"api_reference"}
-        assert {row.id for row in book_rows} == {knr_section_id}
+        assert {row.section_id for row in book_rows} == {knr_section_id}
+
+    def test_source_language_selector_filters_items(self, kb_refs):
+        _api, _kb_access, *_ = kb_refs
+        filtered_conn = get_connection("kb", repo_path=Path("."), read_only=True)
+        try:
+            filtered = KBAccess(filtered_conn, source_languages={"python"})
+            assert filtered.search_by_domain("memory_management") == []
+            assert filtered.search_by_keywords(["malloc"], limit=None) == []
+        finally:
+            filtered_conn.close()
 
     def test_get_parent_section(self, kb_refs):
         _api, kb_access, _rid, parent_section_id, child_section_id, *_ = kb_refs
@@ -568,8 +614,13 @@ class TestKBAccessQueries:
         assert ctx[child_section_id]["source_name"] == "cppreference"
         assert ctx[child_section_id]["source_type"] == "api_reference"
         assert ctx[child_section_id]["title"] == "malloc"
-        assert "child content" in ctx[child_section_id]["content"]
         assert ctx[knr_section_id]["source_name"] == "knr2"
+
+    def test_search_by_keywords_uses_curated_item_search(self, kb_refs):
+        _api, kb_access, *_ = kb_refs
+        rows = kb_access.search_by_keywords(["malloc semantics"], limit=None)
+        assert rows
+        assert rows[0].label == "malloc semantics"
 
     def test_get_items_for_section(self, kb_refs):
         _api, kb_access, _rid, _parent_section_id, child_section_id, *_ = kb_refs

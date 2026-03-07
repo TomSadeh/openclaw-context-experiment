@@ -78,6 +78,9 @@ class RefItem:
     confidence: str
     label: str | None = None
     needs_review: int = 0
+    curation_status: str = ""
+    curated_by: str | None = None
+    curated_at: str | None = None
     ordering: int = 0
 
 
@@ -120,6 +123,37 @@ class KBSection:
     ordering: int = 0
     source_name: str | None = None
     source_type: str | None = None
+    source_language: str | None = None
+    domain: str | None = None
+    concepts: str | None = None
+    c_standard: str | None = None
+    header: str | None = None
+    related_functions: str | None = None
+
+
+@dataclass
+class KBItemRecord:
+    id: int
+    section_id: int
+    item_key: str
+    item_type: str
+    start_line: int
+    end_line: int
+    content: str
+    confidence: str
+    label: str | None = None
+    needs_review: int = 0
+    curation_status: str = ""
+    curated_by: str | None = None
+    curated_at: str | None = None
+    ordering: int = 0
+    section_key: str = ""
+    section_title: str = ""
+    section_path: str = ""
+    section_type: str = ""
+    source_name: str | None = None
+    source_type: str | None = None
+    source_language: str | None = None
     domain: str | None = None
     concepts: str | None = None
     c_standard: str | None = None
