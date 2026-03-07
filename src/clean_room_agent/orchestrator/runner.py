@@ -11,7 +11,12 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from clean_room_agent.config import require_config_section, require_models_config
+from clean_room_agent.config import (
+    require_config_section,
+    require_models_config,
+    resolve_project_language_policy,
+)
+from clean_room_agent.constants import language_from_extension
 from clean_room_agent.db.connection import _db_path, get_connection
 if TYPE_CHECKING:
     from clean_room_agent.orchestrator.git_ops import GitWorkflow
@@ -67,6 +72,7 @@ from clean_room_agent.execute.scaffold import (
     extract_function_stubs,
     extract_python_stubs,
     get_part_language,
+    validate_full_compilation,
     validate_python_scaffold,
     validate_scaffold_compilation,
 )
@@ -94,6 +100,7 @@ from clean_room_agent.retrieval.dataclasses import BudgetConfig
 from clean_room_agent.retrieval.pipeline import run_pipeline
 
 logger = logging.getLogger(__name__)
+_LANGUAGE_LOCKED_CODE_LANGUAGES = frozenset({"c", "python"})
 
 # Compatibility aliases kept in runner for tests/internal callers that patch
 # this module directly. Lifecycle implementation lives in lifecycle.py.
@@ -277,6 +284,97 @@ def _topological_sort(items, get_id, get_deps):
     return _COMMON_TOPO_SORT(items, get_id, get_deps)
 
 
+def _validate_part_language_policy(
+    *,
+    part: PartPlan,
+    part_id: str,
+    part_language: str | None,
+    primary_language: str | None,
+    enforce_single_language: bool,
+) -> None:
+    """Fail-fast when a generated part plan violates the project language lock."""
+    if not enforce_single_language:
+        return
+    if primary_language not in _LANGUAGE_LOCKED_CODE_LANGUAGES:
+        raise RuntimeError(
+            "project.enforce_single_language=true requires project.primary_language "
+            "to be set to 'c' or 'python'."
+        )
+    if part_language == primary_language:
+        return
+
+    target_files: list[str] = []
+    for step in part.steps:
+        target_files.extend(step.target_files)
+
+    if part_language is None:
+        raise RuntimeError(
+            "Project language lock violation: "
+            f"part {part_id!r} produced mixed/unsupported/empty target files "
+            f"{target_files!r} while primary language is {primary_language!r}."
+        )
+
+    raise RuntimeError(
+        "Project language lock violation: "
+        f"part {part_id!r} is {part_language!r} but primary language is "
+        f"{primary_language!r}."
+    )
+
+
+def _validate_target_files_language_policy(
+    *,
+    target_files: list[str],
+    primary_language: str | None,
+    enforce_single_language: bool,
+    context_label: str,
+) -> None:
+    """Fail-fast on mixed/unknown/mismatched target files for single-pass mode."""
+    if not enforce_single_language:
+        return
+    if primary_language not in _LANGUAGE_LOCKED_CODE_LANGUAGES:
+        raise RuntimeError(
+            "project.enforce_single_language=true requires project.primary_language "
+            "to be set to 'c' or 'python'."
+        )
+
+    if not target_files:
+        raise RuntimeError(
+            "Project language lock violation: "
+            f"{context_label} has no target files to validate."
+        )
+
+    unresolved: list[str] = []
+    resolved_languages: set[str] = set()
+    for path in target_files:
+        language = language_from_extension(path)
+        if language not in _LANGUAGE_LOCKED_CODE_LANGUAGES:
+            unresolved.append(path)
+            continue
+        resolved_languages.add(language)
+
+    if unresolved:
+        raise RuntimeError(
+            "Project language lock violation: "
+            f"{context_label} contains unsupported/non-code targets {unresolved!r}. "
+            f"Expected only {sorted(_LANGUAGE_LOCKED_CODE_LANGUAGES)} files."
+        )
+
+    if len(resolved_languages) != 1:
+        raise RuntimeError(
+            "Project language lock violation: "
+            f"{context_label} mixes languages {sorted(resolved_languages)!r} "
+            f"while primary language is {primary_language!r}."
+        )
+
+    detected = next(iter(resolved_languages))
+    if detected != primary_language:
+        raise RuntimeError(
+            "Project language lock violation: "
+            f"{context_label} resolves to {detected!r} while primary language is "
+            f"{primary_language!r}."
+        )
+
+
 def run_orchestrator(
     task: str, repo_path: Path, config: dict,
     trace_logger: "TraceLogger | None" = None,
@@ -310,6 +408,9 @@ def run_orchestrator(
     pass_results = ctx.pass_results
     working_doc_is_enabled = working_doc_enabled(config)
     report_on_complete = report_on_completion_enabled(config)
+    language_policy = resolve_project_language_policy(config)
+    enforce_single_language = language_policy["enforce_single_language"]
+    primary_language = language_policy["primary_language"]
 
     step_final_outcomes: dict[str, bool] = {}  # step_key -> final success
     adjustment_counts: dict[str, int] = defaultdict(int)  # part_id -> adjustment count
@@ -520,11 +621,19 @@ def run_orchestrator(
                 ))
                 continue
 
+            part_language = get_part_language(part_plan)
+            _validate_part_language_policy(
+                part=part_plan,
+                part_id=part.id,
+                part_language=part_language,
+                primary_language=primary_language,
+                enforce_single_language=enforce_single_language,
+            )
+
             # --- SCAFFOLD PASS (language-specific) ---
             scaffold_active = False
             scaffold_context = None
             use_decomposed = False
-            part_language = get_part_language(part_plan)
             scaffold_language = (
                 part_language if scaffold_enabled and part_language in {"c", "python"} else None
             )
@@ -1185,6 +1294,34 @@ def run_orchestrator(
 
                 all_steps_count += len(part_plan.steps)
 
+            # --- FULL COMPILE+LINK CHECK (C parts only, after all code steps) ---
+            if all_code_steps_ok and cumulative_diff and part_language == "c":
+                modified_files: list[str] = []
+                for cp in code_patch_results:
+                    for f in cp.files_modified:
+                        if f not in modified_files:
+                            modified_files.append(f)
+                link_ok, link_output = validate_full_compilation(
+                    modified_files, repo_path, compiler=scaffold_compiler,
+                )
+                if not link_ok:
+                    all_code_steps_ok = False
+                    _record_note(
+                        category="failure",
+                        module="compile_link",
+                        title=f"Full compile+link failed: {part.id}",
+                        content=link_output,
+                        related_files=modified_files,
+                    )
+                else:
+                    _record_note(
+                        category="status",
+                        module="compile_link",
+                        title=f"Full compile+link succeeded: {part.id}",
+                        content=f"All {len(modified_files)} C files compile and link together.",
+                        related_files=modified_files,
+                    )
+
             # --- DOCUMENTATION PASS (after code steps, before tests) ---
             doc_patch_results: list[PatchResult] = []
 
@@ -1487,6 +1624,8 @@ def run_orchestrator(
                     reasons.append("code steps not all successful")
                 if not cumulative_diff:
                     reasons.append("no cumulative diff")
+                if test_plan is None and all_code_steps_ok and cumulative_diff:
+                    reasons.append("test plan failed or was not generated")
                 _record_note(
                     category="status",
                     module="test_plan",
@@ -1708,6 +1847,9 @@ def run_single_pass(
     pass_results = ctx.pass_results
     working_doc_is_enabled = working_doc_enabled(config)
     report_on_complete = report_on_completion_enabled(config)
+    language_policy = resolve_project_language_policy(config)
+    enforce_single_language = language_policy["enforce_single_language"]
+    primary_language = language_policy["primary_language"]
 
     # Load plan artifact
     plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
@@ -1753,6 +1895,13 @@ def run_single_pass(
             logger.warning("Failed to capture working-doc note: %s", note_exc)
 
     try:
+        _validate_target_files_language_policy(
+            target_files=target_files,
+            primary_language=primary_language,
+            enforce_single_language=enforce_single_language,
+            context_label="single-pass plan artifact",
+        )
+
         for attempt in range(max_retries + 1):
             suffix = f":retry_{attempt}" if attempt > 0 else ""
             sub_task_id = f"{task_id}:impl{suffix}"

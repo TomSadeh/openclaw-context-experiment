@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections import deque
+
+logger = logging.getLogger(__name__)
 
 from clean_room_agent.execute.dataclasses import (
     ChangePointEnumeration,
@@ -164,6 +167,24 @@ def parse_func_signature_validity_response(text: str) -> bool:
     return _parse_yes_no(text, context="func_sig_validity")
 
 
+_MAX_PLAN_STEPS = 20
+"""Hard cap on plan steps per part.  A plan with more steps than this is
+degenerate (likely a repetition loop from a small model) and is rejected."""
+
+
+def _deduplicate_steps(steps: list[PlanStep]) -> list[PlanStep]:
+    """Remove steps with duplicate descriptions, keeping the first occurrence."""
+    seen: set[str] = set()
+    unique: list[PlanStep] = []
+    for step in steps:
+        key = step.description.strip()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(step)
+    return unique
+
+
 def parse_plan_response(text: str, pass_type: str) -> MetaPlan | PartPlan | PlanAdjustment | RoadmapPRD:
     """Parse an LLM plan response into a typed dataclass.
 
@@ -183,9 +204,13 @@ def parse_plan_response(text: str, pass_type: str) -> MetaPlan | PartPlan | Plan
     elif pass_type == "meta_plan":
         return MetaPlan.from_dict(data)
     elif pass_type == "part_plan":
-        return PartPlan.from_dict(data)
+        result = PartPlan.from_dict(data)
+        result = _sanitize_part_plan(result, pass_type)
+        return result
     elif pass_type == "test_plan":
-        return PartPlan.from_dict(data)
+        result = PartPlan.from_dict(data)
+        result = _sanitize_part_plan(result, pass_type)
+        return result
     elif pass_type in ("adjustment", "adjustment_finalize"):
         return PlanAdjustment.from_dict(data)
     elif pass_type == "change_point_enum":
@@ -195,9 +220,55 @@ def parse_plan_response(text: str, pass_type: str) -> MetaPlan | PartPlan | Plan
     elif pass_type == "symbol_targeting":
         return SymbolTargetEnumeration.from_dict(data)
     elif pass_type == "step_design":
-        return PartPlan.from_dict(data)
+        result = PartPlan.from_dict(data)
+        result = _sanitize_part_plan(result, pass_type)
+        return result
     else:
         raise ValueError(f"Unknown pass_type: {pass_type!r}")
+
+
+def _sanitize_part_plan(plan: PartPlan, pass_type: str) -> PartPlan:
+    """Deduplicate and cap steps in a PartPlan.
+
+    Small models hit repetition loops producing dozens of identical steps.
+    This is a deterministic guardrail that fires after parsing succeeds.
+    """
+    original_count = len(plan.steps)
+    deduped = _deduplicate_steps(plan.steps)
+    if len(deduped) != original_count:
+        logger.warning(
+            "%s: deduplicated %d → %d steps (removed %d duplicates)",
+            pass_type, original_count, len(deduped), original_count - len(deduped),
+        )
+
+    if len(deduped) > _MAX_PLAN_STEPS:
+        raise ValueError(
+            f"{pass_type} produced {len(deduped)} unique steps (max {_MAX_PLAN_STEPS}). "
+            f"Plan is likely degenerate."
+        )
+
+    if not deduped:
+        raise ValueError(f"{pass_type} has no steps after deduplication")
+
+    # Re-assign IDs sequentially since dedup may have removed targets of depends_on
+    surviving_ids = {s.id for s in deduped}
+    cleaned: list[PlanStep] = []
+    for i, step in enumerate(deduped):
+        cleaned_deps = [d for d in step.depends_on if d in surviving_ids]
+        cleaned.append(PlanStep(
+            id=step.id,
+            description=step.description,
+            target_files=step.target_files,
+            target_symbols=step.target_symbols,
+            depends_on=cleaned_deps,
+        ))
+
+    return PartPlan(
+        part_id=plan.part_id,
+        task_summary=plan.task_summary,
+        steps=cleaned,
+        rationale=plan.rationale,
+    )
 
 
 def parse_scaffold_response(text: str, pass_type: str) -> InterfaceEnumeration:

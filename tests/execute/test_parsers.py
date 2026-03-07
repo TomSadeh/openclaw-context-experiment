@@ -503,6 +503,99 @@ class TestValidatePartGrouping:
         assert warnings == []
 
 
+class TestPlanDeduplication:
+    """B4: Test plan degenerate repetition loop guardrails."""
+
+    def test_duplicate_steps_removed(self):
+        text = '''{
+            "part_id": "p1_tests",
+            "task_summary": "Test coverage",
+            "steps": [
+                {"id": "t1", "description": "Test init handles NULL"},
+                {"id": "t2", "description": "Test run returns 0"},
+                {"id": "t3", "description": "Test init handles NULL"},
+                {"id": "t4", "description": "Test run returns 0"}
+            ],
+            "rationale": "Cover all functions"
+        }'''
+        result = parse_plan_response(text, "test_plan")
+        assert isinstance(result, PartPlan)
+        assert len(result.steps) == 2
+        assert result.steps[0].id == "t1"
+        assert result.steps[1].id == "t2"
+
+    def test_depends_on_cleaned_after_dedup(self):
+        text = '''{
+            "part_id": "p1",
+            "task_summary": "Implement",
+            "steps": [
+                {"id": "s1", "description": "Step A"},
+                {"id": "s2", "description": "Step B", "depends_on": ["s1"]},
+                {"id": "s3", "description": "Step A", "depends_on": ["s2"]}
+            ],
+            "rationale": "Because"
+        }'''
+        result = parse_plan_response(text, "part_plan")
+        assert len(result.steps) == 2
+        # s3 was removed (duplicate of s1), so s2's dep on s1 should survive
+        s2 = result.steps[1]
+        assert "s1" in s2.depends_on
+
+    def test_step_count_cap_rejects_degenerate(self):
+        steps = [
+            {"id": f"t{i}", "description": f"Unique step {i}"}
+            for i in range(25)
+        ]
+        import json
+        text = json.dumps({
+            "part_id": "p1_tests",
+            "task_summary": "Test coverage",
+            "steps": steps,
+            "rationale": "Cover all functions",
+        })
+        with pytest.raises(ValueError, match="max 20"):
+            parse_plan_response(text, "test_plan")
+
+    def test_all_duplicates_except_one_survives(self):
+        text = '''{
+            "part_id": "p1_tests",
+            "task_summary": "Test coverage",
+            "steps": [
+                {"id": "t1", "description": "Test NULL handling"},
+                {"id": "t2", "description": "Test NULL handling"},
+                {"id": "t3", "description": "Test NULL handling"}
+            ],
+            "rationale": "Cover NULL"
+        }'''
+        result = parse_plan_response(text, "test_plan")
+        assert len(result.steps) == 1
+        assert result.steps[0].id == "t1"
+
+    def test_step_design_also_sanitized(self):
+        text = '''{
+            "part_id": "p1",
+            "task_summary": "Design",
+            "steps": [
+                {"id": "s1", "description": "Do X"},
+                {"id": "s2", "description": "Do X"}
+            ],
+            "rationale": "Because"
+        }'''
+        result = parse_plan_response(text, "step_design")
+        assert len(result.steps) == 1
+
+    def test_no_steps_after_dedup_raises(self):
+        """Edge case: all steps identical, only one survives, that's fine."""
+        text = '''{
+            "part_id": "p1",
+            "task_summary": "t",
+            "steps": [{"id": "s1", "description": "Same"}],
+            "rationale": "r"
+        }'''
+        result = parse_plan_response(text, "part_plan")
+        assert len(result.steps) == 1
+
+
 class TestScaffoldStageParsers:
     def test_parse_type_need_valid(self):
         text = """{

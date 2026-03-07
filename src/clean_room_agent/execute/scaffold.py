@@ -360,6 +360,60 @@ def compile_single_file(
         return False, f"{file_path}: compilation timed out"
 
 
+def validate_full_compilation(
+    files: list[str],
+    repo_path: Path,
+    *,
+    compiler: str = "gcc",
+) -> tuple[bool, str]:
+    """Compile and link all .c files together. Returns (success, output).
+
+    Unlike validate_scaffold_compilation (per-file syntax-only), this runs
+    a full compile+link to catch missing definitions, duplicate symbols,
+    and signature mismatches across files.
+
+    The binary is written to a temp file and deleted on success.
+    """
+    c_files = [f for f in files if f.endswith(".c")]
+    if not c_files:
+        return True, ""
+
+    compiler_path = shutil.which(compiler)
+    if compiler_path is None:
+        raise RuntimeError(
+            f"Compiler {compiler!r} not found on PATH. "
+            f"Install it or set scaffold_enabled = false in config."
+        )
+
+    full_paths = []
+    for c_file in c_files:
+        full_path = repo_path / c_file
+        if not full_path.exists():
+            return False, f"{c_file}: file not found"
+        full_paths.append(str(full_path))
+
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix=".out", delete=False) as tmp:
+        out_path = tmp.name
+
+    cmd = [compiler_path, "-Wall"] + full_paths + ["-o", out_path]
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=str(repo_path),
+        )
+        if result.returncode != 0:
+            return False, result.stderr
+        return True, ""
+    except subprocess.TimeoutExpired:
+        return False, "full compilation timed out"
+    finally:
+        Path(out_path).unlink(missing_ok=True)
+
+
 def validate_python_scaffold(
     files: list[str],
     repo_path: Path,
