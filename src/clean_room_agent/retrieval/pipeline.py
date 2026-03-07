@@ -233,9 +233,12 @@ def run_pipeline(
         )
 
         # 7b. Stage routing
+        # kb_retrieval is always-run: it has its own filtering (domain signals,
+        # binary judgment per section) and is the only context source for
+        # greenfield projects.  Routing it risks leaving the model ungrounded.
         available_for_routing = {
             name: desc for name, desc in get_stage_descriptions().items()
-            if name in stages  # only stages the config authorized
+            if name in stages and name != "kb_retrieval"
         }
         available_for_routing = _filter_stages_for_language_policy(
             available_for_routing,
@@ -285,7 +288,16 @@ def run_pipeline(
         })
 
         stage_names = selected
-        stages = {name: stages[name] for name in selected}
+        # Always include kb_retrieval if configured — unless language policy
+        # excluded it (KB content is C-specific, not useful for Python projects)
+        _kb_excluded_by_policy = (
+            enforce_single_language and primary_language == "python"
+        )
+        if ("kb_retrieval" not in stage_names
+                and "kb_retrieval" in stages
+                and not _kb_excluded_by_policy):
+            stage_names = stage_names + ["kb_retrieval"]
+        stages = {name: stages[name] for name in stage_names}
 
         # 8. Plan artifact
         plan_file_ids = _resolve_plan_artifact_file_ids(
