@@ -198,14 +198,29 @@ class TestSubStageOnDecomposedCalls:
         """Scaffold LLM calls pass sub_stage= to llm.complete()."""
         import inspect
         from clean_room_agent.execute.decomposed_scaffold import (
-            _run_interface_enum,
-            _run_header_generation,
+            _run_signature_stage,
+            _run_type_fields_stage,
+            _run_type_need_stage,
+            _run_type_validity_stage,
         )
-        source_enum = inspect.getsource(_run_interface_enum)
-        assert 'sub_stage=' in source_enum
 
-        source_header = inspect.getsource(_run_header_generation)
-        assert 'sub_stage=' in source_header
+        source_need = inspect.getsource(_run_type_need_stage)
+        assert 'sub_stage="type_need"' in source_need
+
+        source_fields = inspect.getsource(_run_type_fields_stage)
+        assert 'sub_stage="type_fields"' in source_fields
+
+        source_type_valid = inspect.getsource(_run_type_validity_stage)
+        assert 'sub_stage="type_validity"' in source_type_valid
+
+        source_sig = inspect.getsource(_run_signature_stage)
+        for label in (
+            "func_return",
+            "func_params_shape",
+            "func_params_render",
+            "func_sig_validity",
+        ):
+            assert f'sub_stage="{label}"' in source_sig
 
     def test_decomposed_adjustment_sub_stage(self):
         """T2-1: _finalize_adjustment passes sub_stage='adjustment_finalize'."""
@@ -387,7 +402,7 @@ class TestScaffoldRawResponseContainsLLMOutput:
         importlib.util.find_spec("tree_sitter_c") is None,
         reason="tree_sitter_c not installed",
     )
-    def test_raw_response_includes_enum_and_header_text(self, tmp_path):
+    def test_raw_response_includes_v22_stage_outputs(self, tmp_path):
         from clean_room_agent.execute.decomposed_scaffold import decomposed_scaffold
         from clean_room_agent.execute.dataclasses import PartPlan
         from clean_room_agent.retrieval.dataclasses import (
@@ -413,30 +428,39 @@ class TestScaffoldRawResponseContainsLLMOutput:
             part_id="p1",
             task_summary="Implement list operations",
             steps=[PlanStep(id="s1", description="Add list functions",
-                            target_files=["list.c"])],
+                            target_files=["list.h", "list.c"],
+                            target_symbols=["list_push"])],
             rationale="Add list push/pop",
         )
 
-        enum_json = json.dumps({
-            "types": [],
-            "functions": [{
-                "name": "list_push", "return_type": "void",
-                "params": "int data", "purpose": "Push",
-                "file_path": "list.h", "source_file": "list.c",
-            }],
-            "includes": [],
-        })
-        header_text = "#ifndef LIST_H\nvoid list_push(int data);\n#endif"
+        responses = [
+            json.dumps({
+                "needed_types": [{"name": "ListNode", "kind": "struct"}],
+                "system_includes": ["stdlib.h"],
+            }),
+            json.dumps({
+                "name": "ListNode",
+                "kind": "struct",
+                "fields": [{"name": "value", "type": "int"}],
+            }),
+            "yes",
+            json.dumps({"return_type": "void"}),
+            json.dumps({"params": [{"name": "data", "type": "int"}]}),
+            json.dumps({"params": "int data"}),
+            "yes",
+        ]
 
-        call_count = 0
+        call_count = -1
         def _complete(prompt, system=None, *, sub_stage=None):
             nonlocal call_count
             call_count += 1
-            if call_count == 1:
-                return MagicMock(text=enum_json, thinking=None,
-                                 prompt_tokens=10, completion_tokens=20, latency_ms=50)
-            return MagicMock(text=header_text, thinking=None,
-                             prompt_tokens=10, completion_tokens=20, latency_ms=50)
+            return MagicMock(
+                text=responses[call_count],
+                thinking=None,
+                prompt_tokens=10,
+                completion_tokens=20,
+                latency_ms=50,
+            )
 
         llm = MagicMock()
         llm.config = ModelConfig(
@@ -449,11 +473,11 @@ class TestScaffoldRawResponseContainsLLMOutput:
 
         parsed = json.loads(result.raw_response)
         assert parsed["decomposed"] is True
-        # T2-4: actual LLM output is included
-        assert "interface_enum_raw" in parsed
-        assert enum_json in parsed["interface_enum_raw"]
-        assert "header_gen_raw" in parsed
-        assert "list.h" in parsed["header_gen_raw"]
+        assert parsed["pipeline"] == "v2.2"
+        assert "stage_raw" in parsed
+        assert "type_need" in parsed["stage_raw"]
+        assert "list_push" in parsed["stage_raw"]["type_need"]
+        assert "func_sig_validity" in parsed["stage_raw"]
 
 
 class TestEnrichmentWritesToRetrievalLLMCalls:

@@ -15,8 +15,15 @@ from clean_room_agent.execute.dataclasses import (
     SymbolTargetEnumeration,
 )
 from clean_room_agent.execute.parsers import (
+    parse_func_param_shape_response,
+    parse_func_params_response,
+    parse_func_return_response,
+    parse_func_signature_validity_response,
     parse_implement_response,
     parse_plan_response,
+    parse_type_fields_response,
+    parse_type_need_response,
+    parse_type_validity_response,
     validate_part_grouping,
     validate_plan,
 )
@@ -494,3 +501,63 @@ class TestValidatePartGrouping:
         ])
         warnings = validate_part_grouping(grouping, 3)
         assert warnings == []
+
+
+class TestScaffoldStageParsers:
+    def test_parse_type_need_valid(self):
+        text = """{
+            "needed_types": [{"name": "HashTable", "kind": "struct"}],
+            "system_includes": ["stdlib.h"]
+        }"""
+        parsed = parse_type_need_response(text)
+        assert parsed["needed_types"][0]["name"] == "HashTable"
+        assert parsed["system_includes"] == ["stdlib.h"]
+
+    def test_parse_type_need_invalid_kind(self):
+        text = """{
+            "needed_types": [{"name": "HashTable", "kind": "class"}],
+            "system_includes": []
+        }"""
+        with pytest.raises(ValueError, match="must be one of"):
+            parse_type_need_response(text)
+
+    def test_parse_type_fields_valid(self):
+        text = """{
+            "name": "HashTable",
+            "kind": "struct",
+            "fields": [{"name": "count", "type": "int"}]
+        }"""
+        parsed = parse_type_fields_response(text)
+        assert parsed["name"] == "HashTable"
+        assert parsed["fields"][0]["name"] == "count"
+
+    def test_parse_type_validity_yes_no(self):
+        assert parse_type_validity_response("yes") is True
+        assert parse_type_validity_response("no") is False
+        with pytest.raises(ValueError, match="exactly 'yes' or 'no'"):
+            parse_type_validity_response("maybe")
+
+    def test_parse_func_return_valid(self):
+        text = '{"return_type": "int"}'
+        assert parse_func_return_response(text) == "int"
+
+    def test_parse_func_param_shape_valid(self):
+        text = """{
+            "params": [
+                {"name": "table", "type": "HashTable *"},
+                {"name": "key", "type": "const char *"}
+            ]
+        }"""
+        parsed = parse_func_param_shape_response(text)
+        assert len(parsed) == 2
+        assert parsed[0]["name"] == "table"
+
+    def test_parse_func_params_render_valid(self):
+        text = '{"params": "HashTable *table, const char *key"}'
+        assert parse_func_params_response(text) == "HashTable *table, const char *key"
+
+    def test_parse_func_signature_validity_yes_no(self):
+        assert parse_func_signature_validity_response("yes") is True
+        assert parse_func_signature_validity_response("no") is False
+        with pytest.raises(ValueError, match="exactly 'yes' or 'no'"):
+            parse_func_signature_validity_response("invalid")

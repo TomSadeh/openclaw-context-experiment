@@ -20,6 +20,149 @@ from clean_room_agent.execute.dataclasses import (
 )
 from clean_room_agent.retrieval.utils import parse_json_response
 
+_C_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ALLOWED_TYPE_KINDS = frozenset({"struct", "enum", "typedef", "union"})
+
+
+def _expect_json_object(text: str, context: str) -> dict:
+    data = parse_json_response(text, context=context)
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected JSON object for {context}, got {type(data).__name__}")
+    return data
+
+
+def _parse_yes_no(text: str, *, context: str) -> bool:
+    value = text.strip().lower()
+    if value == "yes":
+        return True
+    if value == "no":
+        return False
+    raise ValueError(f"{context} must be exactly 'yes' or 'no', got {text!r}")
+
+
+def parse_type_need_response(text: str) -> dict:
+    """Parse Stage 2A output: per-function type need discovery."""
+    data = _expect_json_object(text, "type_need")
+    needed_types = data.get("needed_types")
+    system_includes = data.get("system_includes")
+    if not isinstance(needed_types, list):
+        raise ValueError("type_need.needed_types must be a list")
+    if not isinstance(system_includes, list):
+        raise ValueError("type_need.system_includes must be a list")
+
+    out_types: list[dict[str, str]] = []
+    for i, item in enumerate(needed_types):
+        if not isinstance(item, dict):
+            raise ValueError(f"type_need.needed_types[{i}] must be an object")
+        name = item.get("name")
+        kind = item.get("kind")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"type_need.needed_types[{i}].name must be a non-empty string")
+        if not _C_IDENTIFIER_RE.match(name):
+            raise ValueError(f"type_need.needed_types[{i}].name is not a valid C identifier: {name!r}")
+        if not isinstance(kind, str) or kind not in _ALLOWED_TYPE_KINDS:
+            raise ValueError(
+                f"type_need.needed_types[{i}].kind must be one of "
+                f"{sorted(_ALLOWED_TYPE_KINDS)}, got {kind!r}"
+            )
+        out_types.append({"name": name, "kind": kind})
+
+    out_includes: list[str] = []
+    for i, header in enumerate(system_includes):
+        if not isinstance(header, str) or not header.strip():
+            raise ValueError(f"type_need.system_includes[{i}] must be a non-empty string")
+        out_includes.append(header.strip())
+
+    return {"needed_types": out_types, "system_includes": out_includes}
+
+
+def parse_type_fields_response(text: str) -> dict:
+    """Parse Stage 2B output: per-type field synthesis."""
+    data = _expect_json_object(text, "type_fields")
+    name = data.get("name")
+    kind = data.get("kind")
+    fields = data.get("fields")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("type_fields.name must be a non-empty string")
+    if not _C_IDENTIFIER_RE.match(name):
+        raise ValueError(f"type_fields.name is not a valid C identifier: {name!r}")
+    if not isinstance(kind, str) or kind not in _ALLOWED_TYPE_KINDS:
+        raise ValueError(
+            f"type_fields.kind must be one of {sorted(_ALLOWED_TYPE_KINDS)}, got {kind!r}"
+        )
+    if not isinstance(fields, list):
+        raise ValueError("type_fields.fields must be a list")
+
+    out_fields: list[dict[str, str]] = []
+    for i, item in enumerate(fields):
+        if not isinstance(item, dict):
+            raise ValueError(f"type_fields.fields[{i}] must be an object")
+        field_name = item.get("name")
+        field_type = item.get("type")
+        if not isinstance(field_name, str) or not field_name.strip():
+            raise ValueError(f"type_fields.fields[{i}].name must be a non-empty string")
+        if not _C_IDENTIFIER_RE.match(field_name):
+            raise ValueError(
+                f"type_fields.fields[{i}].name is not a valid C identifier: {field_name!r}"
+            )
+        if not isinstance(field_type, str) or not field_type.strip():
+            raise ValueError(f"type_fields.fields[{i}].type must be a non-empty string")
+        out_fields.append({"name": field_name, "type": field_type.strip()})
+
+    return {"name": name, "kind": kind, "fields": out_fields}
+
+
+def parse_type_validity_response(text: str) -> bool:
+    """Parse Stage 2C binary type validity response."""
+    return _parse_yes_no(text, context="type_validity")
+
+
+def parse_func_return_response(text: str) -> str:
+    """Parse Stage 3A output: function return type."""
+    data = _expect_json_object(text, "func_return")
+    return_type = data.get("return_type")
+    if not isinstance(return_type, str) or not return_type.strip():
+        raise ValueError("func_return.return_type must be a non-empty string")
+    return return_type.strip()
+
+
+def parse_func_param_shape_response(text: str) -> list[dict[str, str]]:
+    """Parse Stage 3B1 output: structured parameter shape."""
+    data = _expect_json_object(text, "func_params_shape")
+    params = data.get("params")
+    if not isinstance(params, list):
+        raise ValueError("func_params_shape.params must be a list")
+    out: list[dict[str, str]] = []
+    for i, item in enumerate(params):
+        if not isinstance(item, dict):
+            raise ValueError(f"func_params_shape.params[{i}] must be an object")
+        name = item.get("name")
+        ptype = item.get("type")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"func_params_shape.params[{i}].name must be a non-empty string")
+        if not _C_IDENTIFIER_RE.match(name):
+            raise ValueError(
+                f"func_params_shape.params[{i}].name is not a valid C identifier: {name!r}"
+            )
+        if not isinstance(ptype, str) or not ptype.strip():
+            raise ValueError(f"func_params_shape.params[{i}].type must be a non-empty string")
+        out.append({"name": name.strip(), "type": ptype.strip()})
+    return out
+
+
+def parse_func_params_response(text: str) -> str:
+    """Parse Stage 3B2 output: rendered parameter list string."""
+    data = _expect_json_object(text, "func_params_render")
+    params = data.get("params")
+    if not isinstance(params, str) or not params.strip():
+        raise ValueError("func_params_render.params must be a non-empty string")
+    return params.strip()
+
+
+def parse_func_signature_validity_response(text: str) -> bool:
+    """Parse Stage 3C binary signature validity response."""
+    return _parse_yes_no(text, context="func_sig_validity")
+
 
 def parse_plan_response(text: str, pass_type: str) -> MetaPlan | PartPlan | PlanAdjustment | RoadmapPRD:
     """Parse an LLM plan response into a typed dataclass.

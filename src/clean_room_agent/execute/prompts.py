@@ -310,6 +310,64 @@ SYSTEM_PROMPTS: dict[str, str] = {
         "- Use `pass` for all unimplemented function/method bodies\n"
         "- Produce syntactically valid Python"
     ),
+    "type_need": (
+        "You are Jane, a C API analyst. Given one function objective, identify only the "
+        "named C types that this function needs and any system headers likely required.\n\n"
+        "Output JSON with exactly:\n"
+        "- needed_types: array of objects {name: string, kind: \"struct\"|\"enum\"|\"typedef\"|\"union\"}\n"
+        "- system_includes: array of strings (e.g. \"stdlib.h\")\n\n"
+        "Rules:\n"
+        "- Keep output minimal and specific to this function\n"
+        "- Do not invent unrelated types\n"
+        "- Output only valid JSON"
+    ),
+    "type_fields": (
+        "You are Jane, a C type designer. Given one named type and its consuming functions, "
+        "define the fields for that type.\n\n"
+        "Output JSON with exactly:\n"
+        "- name: string\n"
+        "- kind: \"struct\"|\"enum\"|\"typedef\"|\"union\"\n"
+        "- fields: array of objects {name: string, type: string}\n\n"
+        "Rules:\n"
+        "- Keep fields minimal but sufficient for described behavior\n"
+        "- Field names must be valid C identifiers\n"
+        "- Output only valid JSON"
+    ),
+    "type_validity": (
+        "You are a strict C type validator. Determine whether the proposed type definition "
+        "is consistent with the listed function requirements.\n\n"
+        "Answer with exactly one word: \"yes\" or \"no\""
+    ),
+    "func_return": (
+        "You are Jane, a C signature designer. Given one function objective and available "
+        "types, select only the function return type.\n\n"
+        "Output JSON with exactly:\n"
+        "- return_type: string\n\n"
+        "Output only valid JSON"
+    ),
+    "func_params_shape": (
+        "You are Jane, a C signature designer. Given one function objective, available types, "
+        "and selected return type, choose semantic parameters.\n\n"
+        "Output JSON with exactly:\n"
+        "- params: array of objects {name: string, type: string}\n\n"
+        "Rules:\n"
+        "- Parameter names must be valid C identifiers\n"
+        "- Keep parameters minimal and task-relevant\n"
+        "- Output only valid JSON"
+    ),
+    "func_params_render": (
+        "You are Jane, a C syntax renderer. Given a structured parameter list, render the "
+        "exact C parameter string used in a function declaration.\n\n"
+        "Output JSON with exactly:\n"
+        "- params: string\n\n"
+        "Example: \"const char *key, int value\" or \"void\"\n"
+        "Output only valid JSON"
+    ),
+    "func_sig_validity": (
+        "You are a strict C signature validator. Determine whether the proposed function "
+        "signature matches the function objective and available type context.\n\n"
+        "Answer with exactly one word: \"yes\" or \"no\""
+    ),
     "kb_pattern_relevance": (
         "You are a relevance classifier. You will be given a knowledge base section "
         "and a function to implement. Determine whether the KB section contains "
@@ -505,6 +563,13 @@ _SCAFFOLD_PASS_TYPES = frozenset({
     "interface_enum_python",
     "header_gen",
     "module_gen",
+    "type_need",
+    "type_fields",
+    "type_validity",
+    "func_return",
+    "func_params_shape",
+    "func_params_render",
+    "func_sig_validity",
 })
 
 _IMPLEMENT_STEP_HEADERS: dict[str, str] = {

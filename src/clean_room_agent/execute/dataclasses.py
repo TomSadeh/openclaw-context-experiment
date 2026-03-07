@@ -305,14 +305,38 @@ class AdjustmentVerdicts(_SerializableMixin):
 
 
 @dataclass
+class FunctionSeed(_SerializableMixin):
+    """A function seed extracted deterministically from a PartPlan."""
+    name: str
+    description: str
+    file_path: str
+    header_path: str
+
+    _REQUIRED = ("name", "description", "file_path", "header_path")
+    _NON_EMPTY = ("name", "description", "file_path", "header_path")
+
+
+@dataclass
+class TypeField(_SerializableMixin):
+    """A single field in a C type declaration."""
+    name: str
+    type: str
+
+    _REQUIRED = ("name", "type")
+    _NON_EMPTY = ("name", "type")
+
+
+@dataclass
 class InterfaceType(_SerializableMixin):
     """A type declaration identified during interface enumeration."""
     name: str           # e.g. "HashEntry"
     kind: str           # "struct" | "enum" | "typedef" | "union"
     fields_description: str
     file_path: str      # which .h file
+    fields: list[TypeField] = field(default_factory=list)
 
     _REQUIRED = ("name", "kind", "fields_description", "file_path")
+    _NESTED = {"fields": TypeField}
     _NON_EMPTY = ("name", "kind", "file_path")
 
 
@@ -328,6 +352,20 @@ class InterfaceFunction(_SerializableMixin):
 
     _REQUIRED = ("name", "return_type", "params", "purpose", "file_path", "source_file")
     _NON_EMPTY = ("name", "return_type", "file_path", "source_file")
+
+
+@dataclass
+class FunctionSignature(_SerializableMixin):
+    """A function signature synthesized via per-function decomposition."""
+    name: str
+    return_type: str
+    params: str
+    purpose: str
+    file_path: str
+    source_file: str
+
+    _REQUIRED = ("name", "return_type", "params", "purpose", "file_path", "source_file")
+    _NON_EMPTY = ("name", "return_type", "params", "purpose", "file_path", "source_file")
 
 
 @dataclass
