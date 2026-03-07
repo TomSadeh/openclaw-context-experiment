@@ -8,6 +8,7 @@ from clean_room_agent.query.api import KnowledgeBase
 from clean_room_agent.query.kb_access import KBAccess
 from clean_room_agent.retrieval.batch_judgment import run_binary_judgment
 from clean_room_agent.retrieval.dataclasses import ScopedFile, TaskQuery
+from clean_room_agent.retrieval.prompts import SCOPE_BINARY_SYSTEM
 from clean_room_agent.retrieval.stage import StageContext, register_stage, resolve_retrieval_param
 
 logger = logging.getLogger(__name__)
@@ -35,12 +36,6 @@ def _dedup_by_score(candidates: list[ScopeCandidate]) -> list[ScopeCandidate]:
         if c.file_id not in best or c.score > best[c.file_id].score:
             best[c.file_id] = c
     return sorted(best.values(), key=lambda c: c.score, reverse=True)
-
-
-SCOPE_BINARY_SYSTEM = (
-    "You are a code relevance classifier. Given a task description and one candidate file, "
-    "answer: is this file relevant to the task? Respond with ONLY \"yes\" or \"no\"."
-)
 
 
 def expand_scope(

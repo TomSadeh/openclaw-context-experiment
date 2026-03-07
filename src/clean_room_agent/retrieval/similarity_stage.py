@@ -12,6 +12,7 @@ from clean_room_agent.query.api import KnowledgeBase
 from clean_room_agent.query.kb_access import KBAccess
 from clean_room_agent.retrieval.batch_judgment import run_binary_judgment
 from clean_room_agent.retrieval.dataclasses import ClassifiedSymbol, TaskQuery
+from clean_room_agent.retrieval.prompts import SIMILARITY_BINARY_SYSTEM
 from clean_room_agent.retrieval.stage import StageContext, register_stage, resolve_retrieval_param
 
 logger = logging.getLogger(__name__)
@@ -20,13 +21,6 @@ logger = logging.getLogger(__name__)
 MAX_CANDIDATE_PAIRS = 50
 MIN_COMPOSITE_SCORE = 0.3
 MAX_GROUP_SIZE = 8
-
-SIMILARITY_BINARY_SYSTEM = (
-    "You are a code similarity classifier. Given a task and two functions/methods "
-    "with structural signals, answer: are these functions similar enough to group "
-    "for deduplication or pattern extraction? Respond with ONLY \"yes\" or \"no\"."
-)
-
 
 def _longest_common_subsequence_ratio(a: str, b: str) -> float:
     """LCS ratio between two strings, normalized to [0, 1]."""

@@ -3,12 +3,7 @@
 from clean_room_agent.llm.client import LLMClient
 from clean_room_agent.retrieval.batch_judgment import run_binary_judgment
 from clean_room_agent.retrieval.dataclasses import TaskQuery
-
-ROUTING_BINARY_SYSTEM = (
-    "You are a retrieval stage router. Given a task summary and one retrieval stage, "
-    "determine if this stage should run to gather useful context for the task. "
-    "Respond with ONLY \"yes\" or \"no\"."
-)
+from clean_room_agent.retrieval.prompts import ROUTING_BINARY_SYSTEM
 
 
 def route_stages(

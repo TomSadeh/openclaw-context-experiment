@@ -17,33 +17,17 @@ from clean_room_agent.query.api import KnowledgeBase
 from clean_room_agent.query.kb_access import KBAccess
 from clean_room_agent.retrieval.batch_judgment import run_binary_judgment
 from clean_room_agent.retrieval.dataclasses import ClassifiedSymbol, TaskQuery
+from clean_room_agent.retrieval.prompts import (
+    PRECISION_PASS1_SYSTEM,
+    PRECISION_PASS2_SYSTEM,
+    PRECISION_PASS3_SYSTEM,
+)
 from clean_room_agent.retrieval.stage import StageContext, register_stage, resolve_retrieval_param
 
 logger = logging.getLogger(__name__)
 
 MAX_CALLEES = 5
 MAX_CALLERS = 5
-
-PRECISION_PASS1_SYSTEM = (
-    "You are a code relevance judge. Given a task and one code symbol, "
-    "determine if this symbol is relevant to the task. "
-    "Respond with ONLY \"yes\" or \"no\"."
-)
-
-PRECISION_PASS2_SYSTEM = (
-    "You are a code relevance judge. Given a task and one code symbol "
-    "that is relevant to the task, determine if this symbol is directly "
-    "involved in the change (will be modified or is central to the logic). "
-    "Respond with ONLY \"yes\" or \"no\"."
-)
-
-PRECISION_PASS3_SYSTEM = (
-    "You are a code relevance judge. Given a task and one code symbol "
-    "that provides context for the change, determine if the full source "
-    "code is needed (yes) or if just the signature/type definition is "
-    "sufficient (no). "
-    "Respond with ONLY \"yes\" or \"no\"."
-)
 
 
 def extract_precision_symbols(

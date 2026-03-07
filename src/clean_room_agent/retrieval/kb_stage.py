@@ -14,6 +14,7 @@ from clean_room_agent.query.kb_access import KBAccess
 from clean_room_agent.query.models import KBSection
 from clean_room_agent.retrieval.batch_judgment import run_binary_judgment
 from clean_room_agent.retrieval.dataclasses import TaskQuery
+from clean_room_agent.retrieval.prompts import KB_BINARY_SYSTEM, KB_ITEM_SELECTION_SYSTEM
 from clean_room_agent.retrieval.stage import (
     KBSectionSelection,
     StageContext,
@@ -34,19 +35,6 @@ MAX_KB_KEYWORDS = 8
 _HEADER_RE = re.compile(r"<([a-zA-Z0-9_.-]+\.h)>")
 _FUNC_CALL_RE = re.compile(r"\b([a-z_][a-z0-9_]*)\s*\(", re.IGNORECASE)
 _WORD_RE = re.compile(r"\b[a-z_][a-z0-9_]{2,}\b", re.IGNORECASE)
-
-KB_BINARY_SYSTEM = (
-    "You are a C knowledge-base relevance classifier. Given a coding task and one "
-    "knowledge-base section, answer whether this section is needed to complete the task. "
-    "Respond with ONLY \"yes\" or \"no\"."
-)
-
-KB_ITEM_SELECTION_SYSTEM = (
-    "You are a C knowledge-base item selector. Given a coding task and a catalog of "
-    "curated items from one knowledge-base section, choose the item numbers needed for the task. "
-    "Respond with ONLY a JSON object of the form "
-    "{\"selected_indices\": [0, 2]}."
-)
 
 
 @dataclass(frozen=True)

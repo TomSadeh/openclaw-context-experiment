@@ -39,6 +39,9 @@ from clean_room_agent.execute.parsers import (
 )
 from clean_room_agent.execute.prompts import (
     SYSTEM_PROMPTS,
+    TYPE_NEED_CANDIDATE_SYSTEM,
+    TYPE_NEED_CONSUMER_SYSTEM,
+    TYPE_NEED_OWNER_SYSTEM,
     build_decomposed_scaffold_prompt,
 )
 from clean_room_agent.execute.scaffold import (
@@ -161,28 +164,6 @@ _TYPE_TO_HEADER = {
     "time_t": "time.h",
     "clock_t": "time.h",
 }
-
-TYPE_NEED_CANDIDATE_SYSTEM = (
-    "You are a C type classifier. Given a part description and a candidate "
-    "identifier, determine whether it is a custom C type (struct, enum, typedef, "
-    "or union) that must be defined to complete this part. "
-    "Answer with exactly one word: \"yes\" or \"no\"."
-)
-
-TYPE_NEED_CONSUMER_SYSTEM = (
-    "You are a C interface dependency classifier. Given a function objective and a "
-    "candidate custom type, determine whether the function requires that type in "
-    "its interface or supporting domain model. "
-    "Answer with exactly one word: \"yes\" or \"no\"."
-)
-
-TYPE_NEED_OWNER_SYSTEM = (
-    "You are a C header ownership classifier. Given a custom type, the functions "
-    "that consume it, and a candidate header path, determine whether that header "
-    "should declare the type. "
-    "Answer with exactly one word: \"yes\" or \"no\"."
-)
-
 
 # ---------------------------------------------------------------------------
 # Decomposed scaffold pipeline

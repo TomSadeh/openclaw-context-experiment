@@ -12,6 +12,7 @@ from clean_room_agent.db.connection import get_connection
 from clean_room_agent.db.queries import upsert_file_metadata
 from clean_room_agent.db.raw_queries import insert_enrichment_output, insert_retrieval_llm_call
 from clean_room_agent.llm.client import LoggedLLMClient
+from clean_room_agent.llm.prompts import ENRICHMENT_SYSTEM
 from clean_room_agent.llm.router import ModelRouter
 from clean_room_agent.token_estimation import check_prompt_budget
 
@@ -48,19 +49,6 @@ def _flush_to_retrieval_llm_calls(
             model_version=client.config.model_version,
             adapter=client.config.adapter,
         )
-
-
-ENRICHMENT_SYSTEM = (
-    "You are a code analysis assistant. Analyze the given source file and produce a JSON object "
-    "with exactly these keys: purpose, module, domain, concepts, public_api_surface, complexity_notes. "
-    "- purpose: one-sentence description of what this file does\n"
-    "- module: the logical module/subsystem this file belongs to\n"
-    "- domain: the domain area (e.g. 'authentication', 'database', 'ui', 'testing')\n"
-    "- concepts: JSON array of key concepts/patterns used\n"
-    "- public_api_surface: JSON array of public function/class names\n"
-    "- complexity_notes: brief notes on complexity or tricky parts\n"
-    "Respond with ONLY the JSON object, no markdown fencing."
-)
 
 
 @dataclass

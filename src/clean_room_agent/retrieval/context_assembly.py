@@ -17,6 +17,7 @@ from clean_room_agent.retrieval.dataclasses import (
     ContextPackage,
     FileContent,
 )
+from clean_room_agent.retrieval.prompts import REFILTER_SYSTEM
 from clean_room_agent.retrieval.stage import KBSectionSelection, StageContext
 from clean_room_agent.retrieval.utils import parse_json_response
 from clean_room_agent.token_estimation import check_prompt_budget
@@ -29,14 +30,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _DETAIL_PRIORITY = {"primary": 0, "supporting": 1, "type_context": 2}
-
-REFILTER_SYSTEM = (
-    "You are Jane, a context budget optimizer. Given a list of files with their sizes and "
-    "detail levels, select the subset that fits within the given token budget. "
-    "Prioritize primary files, then supporting, then type_context. "
-    "Respond with a JSON array of file paths to KEEP: [\"path1.py\", \"path2.py\"]. "
-    "Respond with ONLY the JSON array, no markdown fencing or extra text."
-)
 
 
 def assemble_context(
