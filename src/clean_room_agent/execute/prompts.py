@@ -310,22 +310,6 @@ SYSTEM_PROMPTS: dict[str, str] = {
         "- Use `pass` for all unimplemented function/method bodies\n"
         "- Produce syntactically valid Python"
     ),
-    "type_need": (
-        "You are Jane, a C API analyst. Given one function objective, identify only the "
-        "custom struct, enum, typedef, or union types that must be defined for this function.\n\n"
-        "Output exactly two lines:\n"
-        "types: <comma-separated type names, or NONE>\n"
-        "includes: <comma-separated system headers, or NONE>\n\n"
-        "Rules:\n"
-        "- ONLY custom types you will define. Never include any of these built-in types: "
-        "void, char, short, int, long, float, double, signed, unsigned, bool, _Bool, "
-        "size_t, ssize_t, ptrdiff_t, intptr_t, uintptr_t, "
-        "int8_t, int16_t, int32_t, int64_t, uint8_t, uint16_t, uint32_t, uint64_t, "
-        "FILE, va_list, time_t, clock_t\n"
-        "- Keep output minimal and specific to this function\n"
-        "- Do not invent unrelated types\n"
-        "- Output ONLY the two lines, nothing else"
-    ),
     "type_fields": (
         "You are Jane, a C type designer. Given one named type and its consuming functions, "
         "define the fields for that type.\n\n"
@@ -562,7 +546,6 @@ _SCAFFOLD_PASS_TYPES = frozenset({
     "interface_enum_python",
     "header_gen",
     "module_gen",
-    "type_need",
     "type_fields",
     "type_validity",
     "func_return",
@@ -1021,4 +1004,3 @@ def build_function_implement_python_prompt(
     )
 
     return system, user
-

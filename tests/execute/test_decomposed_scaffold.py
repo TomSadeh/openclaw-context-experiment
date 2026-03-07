@@ -8,16 +8,21 @@ import pytest
 
 from clean_room_agent.execute.dataclasses import (
     FunctionStub,
+    FunctionSignature,
     InterfaceEnumeration,
     InterfaceFunction,
     InterfaceType,
     PartPlan,
     PlanStep,
     ScaffoldResult,
+    TypeField,
 )
 from clean_room_agent.execute.decomposed_scaffold import (
     _assemble_scaffold_result,
+    _extract_type_candidates,
     _generate_deterministic_stubs,
+    _resolve_header_system_includes,
+    _resolve_stub_system_includes,
     _stub_return_for_type,
     _validate_plan_contract_and_extract_layout,
     decomposed_scaffold,
@@ -75,11 +80,11 @@ def context_package():
 def part_plan():
     return PartPlan(
         part_id="p1",
-        task_summary="Implement hash table",
+        task_summary="Implement HashTable",
         steps=[
             PlanStep(
                 id="s1",
-                description="Create hash table data structure",
+                description="Create HashTable data structure",
                 target_files=["src/hash.h", "src/hash.c"],
                 target_symbols=["hash_insert"],
             ),
@@ -222,6 +227,48 @@ class TestPlanContractLayout:
             _validate_plan_contract_and_extract_layout(plan)
 
 
+class TestTypeNeedExtraction:
+    def test_extracts_pascalcase_typedef_and_type_cues(self):
+        plan = PartPlan(
+            part_id="p1",
+            task_summary="Add TestRunner orchestration",
+            steps=[
+                PlanStep(
+                    id="s1",
+                    description="Define typedef test_registry_t and struct ResultNode metadata",
+                    target_files=["src/test_runner.h", "src/test_runner.c"],
+                    target_symbols=["run_suite"],
+                ),
+            ],
+            rationale="Need explicit interface types",
+        )
+        seeds = _validate_plan_contract_and_extract_layout(plan)
+
+        candidates = _extract_type_candidates(plan, seeds)
+
+        assert candidates == ["TestRunner", "test_registry_t", "ResultNode"]
+
+    def test_filters_function_names_keywords_and_system_types(self):
+        plan = PartPlan(
+            part_id="p1",
+            task_summary="Use size_t and FILE with helper function run_suite",
+            steps=[
+                PlanStep(
+                    id="s1",
+                    description="type Config should wrap FILE and size_t for run_suite",
+                    target_files=["src/test_runner.h", "src/test_runner.c"],
+                    target_symbols=["run_suite"],
+                ),
+            ],
+            rationale="Need custom config type only",
+        )
+        seeds = _validate_plan_contract_and_extract_layout(plan)
+
+        candidates = _extract_type_candidates(plan, seeds)
+
+        assert candidates == ["Config"]
+
+
 @pytest.mark.skipif(not _HAS_TREE_SITTER_C, reason="tree_sitter_c not installed")
 class TestDeterministicStubs:
     def test_basic_stub_gen(self):
@@ -274,6 +321,75 @@ class TestStubReturnForType:
         assert _stub_return_for_type("size_t") == "return 0;"
 
 
+class TestIncludeResolution:
+    def test_header_system_includes_from_type_expressions(self):
+        interface_types = [
+            InterfaceType(
+                name="Config",
+                kind="struct",
+                fields_description="settings",
+                file_path="include/config.h",
+                fields=[
+                    TypeField(name="enabled", type="bool"),
+                    TypeField(name="stream", type="FILE *"),
+                ],
+            ),
+        ]
+        signatures = [
+            FunctionSignature(
+                name="config_open",
+                return_type="size_t",
+                params="Config *cfg, time_t now",
+                purpose="Open config",
+                file_path="include/config.h",
+                source_file="src/config.c",
+            ),
+        ]
+        param_shapes = {
+            "config_open": [
+                {"name": "cfg", "type": "Config *"},
+                {"name": "now", "type": "time_t"},
+            ],
+        }
+
+        includes = _resolve_header_system_includes(
+            interface_types=interface_types,
+            signatures=signatures,
+            param_shapes=param_shapes,
+        )
+
+        assert includes["include/config.h"] == {
+            "stdbool.h",
+            "stdio.h",
+            "stddef.h",
+            "time.h",
+        }
+
+    def test_stub_system_includes_from_generated_returns(self):
+        signatures = [
+            FunctionSignature(
+                name="find_name",
+                return_type="char *",
+                params="void",
+                purpose="Find a name",
+                file_path="include/name.h",
+                source_file="src/name.c",
+            ),
+            FunctionSignature(
+                name="is_ready",
+                return_type="bool",
+                params="void",
+                purpose="Check readiness",
+                file_path="include/name.h",
+                source_file="src/name.c",
+            ),
+        ]
+
+        includes = _resolve_stub_system_includes(signatures)
+
+        assert includes == ["stdbool.h", "stddef.h"]
+
+
 class TestAssembleScaffoldResult:
     def test_correct_file_classification(self):
         header_contents = {"a.h": "header content"}
@@ -302,10 +418,12 @@ class TestAssembleScaffoldResult:
 
 @pytest.mark.skipif(not _HAS_TREE_SITTER_C, reason="tree_sitter_c not installed")
 class TestDecomposedScaffoldEndToEnd:
-    def test_full_pipeline_v22(self, context_package, part_plan, model_config, tmp_path):
-        # v2.2 for F=1, T=1 after P5 => 4F + 2T = 6 calls
+    def test_full_pipeline_v23(self, context_package, part_plan, model_config, tmp_path):
+        # v2.3 for F=1, T=1 => candidate + consumer + type_fields + type_validity
+        # + func_return + func_params_shape + func_sig_validity = 7 calls
         responses = [
-            "types: HashTable\nincludes: stdlib.h",
+            "yes",
+            "yes",
             json.dumps({
                 "name": "HashTable",
                 "kind": "struct",
@@ -334,19 +452,22 @@ class TestDecomposedScaffoldEndToEnd:
         assert result.success is True
         assert "src/hash.h" in result.header_files
         assert "src/hash.c" in result.source_files
-        assert llm.complete.call_count == 6
+        assert llm.complete.call_count == 7
 
         assert (tmp_path / "src" / "hash.h").exists()
         assert (tmp_path / "src" / "hash.c").exists()
 
         parsed = json.loads(result.raw_response)
-        assert parsed["pipeline"] == "v2.2"
+        assert parsed["pipeline"] == "v2.3"
         assert "stage_raw" in parsed
         assert "type_need" in parsed["stage_raw"]
+        assert parsed["stage_raw"]["type_need"]["candidate_verdicts"]["HashTable"] is True
+        assert parsed["stage_raw"]["type_need"]["consumer_verdicts"]["HashTable::hash_insert"] is True
 
     def test_type_validity_retry_once(self, context_package, part_plan, model_config, tmp_path):
         responses = [
-            "types: HashTable\nincludes: stdlib.h",
+            "yes",
+            "yes",
             json.dumps({
                 "name": "HashTable",
                 "kind": "struct",
@@ -376,11 +497,12 @@ class TestDecomposedScaffoldEndToEnd:
             repo_path=tmp_path,
         )
         assert result.success is True
-        assert llm.complete.call_count == 8
+        assert llm.complete.call_count == 9
 
     def test_signature_validity_retry_once(self, context_package, part_plan, model_config, tmp_path):
         responses = [
-            "types: HashTable\nincludes: stdlib.h",
+            "yes",
+            "yes",
             json.dumps({
                 "name": "HashTable",
                 "kind": "struct",
@@ -412,7 +534,46 @@ class TestDecomposedScaffoldEndToEnd:
             repo_path=tmp_path,
         )
         assert result.success is True
-        assert llm.complete.call_count == 9
+        assert llm.complete.call_count == 10
+
+
+class TestTypeOwnershipResolution:
+    def test_ambiguous_owner_headers_raise(self, context_package, model_config, tmp_path):
+        part_plan = PartPlan(
+            part_id="p1",
+            task_summary="Share type Config across modules",
+            steps=[
+                PlanStep(
+                    id="s1",
+                    description="Add type Config handling for alpha",
+                    target_files=["src/alpha.h", "src/alpha.c"],
+                    target_symbols=["alpha_init"],
+                ),
+                PlanStep(
+                    id="s2",
+                    description="Add type Config handling for beta",
+                    target_files=["src/beta.h", "src/beta.c"],
+                    target_symbols=["beta_init"],
+                ),
+            ],
+            rationale="Two modules use the same type name",
+        )
+        responses = [
+            "yes",
+            "yes",
+            "yes",
+            "yes",
+            "yes",
+        ]
+        llm = _make_mock_llm(model_config, responses)
+
+        with pytest.raises(ValueError, match="exactly one header"):
+            decomposed_scaffold(
+                context_package,
+                part_plan,
+                llm,
+                repo_path=tmp_path,
+            )
 
 
 class TestDecomposedScaffoldPython:
@@ -603,18 +764,17 @@ class TestEnhancedFunctionImplement:
 
 
 class TestDecomposedScaffoldPrompt:
-    def test_type_need_prompt(self, context_package, model_config):
+    def test_type_need_pass_is_no_longer_supported(self, context_package, model_config):
         from clean_room_agent.execute.prompts import build_decomposed_scaffold_prompt
 
-        system, user = build_decomposed_scaffold_prompt(
-            context_package,
-            "Build hash table",
-            pass_type="type_need",
-            model_config=model_config,
-            prior_stage_output='{"function": {"name": "hash_insert"}}',
-        )
-        assert "API analyst" in system
-        assert "<prior_analysis>" in user
+        with pytest.raises(ValueError, match="Unknown scaffold pass_type"):
+            build_decomposed_scaffold_prompt(
+                context_package,
+                "Build hash table",
+                pass_type="type_need",
+                model_config=model_config,
+                prior_stage_output='{"function": {"name": "hash_insert"}}',
+            )
 
     def test_unknown_pass_type_raises(self, context_package, model_config):
         from clean_room_agent.execute.prompts import build_decomposed_scaffold_prompt

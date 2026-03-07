@@ -23,7 +23,6 @@ from clean_room_agent.execute.parsers import (
     parse_implement_response,
     parse_plan_response,
     parse_type_fields_response,
-    parse_type_need_response,
     parse_type_validity_response,
     validate_part_grouping,
     validate_plan,
@@ -599,65 +598,6 @@ class TestPlanDeduplication:
 
 
 class TestScaffoldStageParsers:
-    def test_parse_type_need_valid(self):
-        text = "types: HashTable\nincludes: stdlib.h"
-        parsed = parse_type_need_response(text)
-        assert parsed["needed_types"][0]["name"] == "HashTable"
-        assert parsed["system_includes"] == ["stdlib.h"]
-
-    def test_parse_type_need_multiple(self):
-        text = "types: HashTable, LinkedList\nincludes: stdlib.h, string.h"
-        parsed = parse_type_need_response(text)
-        assert len(parsed["needed_types"]) == 2
-        assert parsed["needed_types"][0]["name"] == "HashTable"
-        assert parsed["needed_types"][1]["name"] == "LinkedList"
-        assert parsed["system_includes"] == ["stdlib.h", "string.h"]
-
-    def test_parse_type_need_none(self):
-        text = "types: NONE\nincludes: stdio.h"
-        parsed = parse_type_need_response(text)
-        assert parsed["needed_types"] == []
-        assert parsed["system_includes"] == ["stdio.h"]
-
-    def test_parse_type_need_both_none(self):
-        text = "types: NONE\nincludes: NONE"
-        parsed = parse_type_need_response(text)
-        assert parsed["needed_types"] == []
-        assert parsed["system_includes"] == []
-
-    def test_parse_type_need_invalid_identifier(self):
-        text = "types: not-valid-name!\nincludes: NONE"
-        with pytest.raises(ValueError, match="valid C identifier"):
-            parse_type_need_response(text)
-
-    def test_parse_type_need_dedup(self):
-        text = "types: TestRunner, TestRunner, TestRunner\nincludes: stdio.h"
-        parsed = parse_type_need_response(text)
-        assert len(parsed["needed_types"]) == 1
-        assert parsed["needed_types"][0]["name"] == "TestRunner"
-
-    def test_parse_type_need_filters_primitives(self):
-        text = "types: int, TestRegistry, char, size_t\nincludes: NONE"
-        parsed = parse_type_need_response(text)
-        assert len(parsed["needed_types"]) == 1
-        assert parsed["needed_types"][0]["name"] == "TestRegistry"
-
-    def test_parse_type_need_dedup_and_filter_combined(self):
-        text = "types: int, int, Config, Config, void\nincludes: stdlib.h"
-        parsed = parse_type_need_response(text)
-        assert len(parsed["needed_types"]) == 1
-        assert parsed["needed_types"][0]["name"] == "Config"
-
-    def test_parse_type_need_missing_types_line(self):
-        text = "includes: stdio.h"
-        with pytest.raises(ValueError, match="missing 'types:' line"):
-            parse_type_need_response(text)
-
-    def test_parse_type_need_missing_includes_line(self):
-        text = "types: NONE"
-        with pytest.raises(ValueError, match="missing 'includes:' line"):
-            parse_type_need_response(text)
-
     def test_parse_type_fields_valid(self):
         text = """{
             "name": "HashTable",

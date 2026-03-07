@@ -335,7 +335,7 @@ class TestBuildTestImplementPrompt:
             "error_missing_include", "error_signature_mismatch",
             "error_missing_definition", "error_which_include",
             "module_gen", "function_implement_python", "interface_enum_python",
-            "type_need", "type_fields", "type_validity",
+            "type_fields", "type_validity",
             "func_return", "func_params_shape", "func_sig_validity",
         }
         assert set(SYSTEM_PROMPTS.keys()) == expected

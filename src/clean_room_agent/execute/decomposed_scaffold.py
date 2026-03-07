@@ -1,8 +1,8 @@
 """Decomposed scaffold execution.
 
-C path uses a v2.2 micro-staged scaffold pipeline:
+C path uses a v2.3 micro-staged scaffold pipeline:
 1. plan contract validation + file layout extraction (deterministic)
-2. per-function type need discovery (LLM)
+2. deterministic type candidate extraction + binary judgments
 3. per-type field synthesis + validity checks (LLM)
 4. per-function signature synthesis + validity checks (LLM)
 5. consistency gate + include resolution (deterministic)
@@ -35,7 +35,6 @@ from clean_room_agent.execute.parsers import (
     parse_func_signature_validity_response,
     parse_scaffold_response,
     parse_type_fields_response,
-    parse_type_need_response,
     parse_type_validity_response,
 )
 from clean_room_agent.execute.prompts import (
@@ -58,7 +57,6 @@ logger = logging.getLogger(__name__)
 # (e.g. hundreds of {"name": "int"} entries), which truncates mid-JSON and
 # causes parse failures.
 _SCAFFOLD_STAGE_MAX_TOKENS: dict[str, int] = {
-    "type_need": 512,
     "type_fields": 512,
     "type_validity": 128,
     "func_return": 128,
@@ -69,6 +67,9 @@ _SCAFFOLD_STAGE_MAX_TOKENS: dict[str, int] = {
 _C_FAMILY_SUFFIXES = frozenset({".c", ".h"})
 _C_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_TYPE_CUE_RE = re.compile(r"\b(?:struct|enum|union|typedef|type)\s+([A-Za-z_][A-Za-z0-9_]*)")
+_PASCAL_CASE_RE = re.compile(r"\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9_]*)+\b")
+_UNDERSCORE_T_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*_t\b")
 _C_KEYWORDS = frozenset({
     "void",
     "char",
@@ -99,6 +100,88 @@ _C_KEYWORDS = frozenset({
     "time_t",
     "va_list",
 })
+_TYPE_CANDIDATE_BLOCKLIST = frozenset({
+    "void",
+    "char",
+    "short",
+    "int",
+    "long",
+    "float",
+    "double",
+    "signed",
+    "unsigned",
+    "const",
+    "volatile",
+    "restrict",
+    "struct",
+    "union",
+    "enum",
+    "typedef",
+    "static",
+    "extern",
+    "register",
+    "auto",
+    "inline",
+    "_bool",
+    "bool",
+    "size_t",
+    "ssize_t",
+    "ptrdiff_t",
+    "intptr_t",
+    "uintptr_t",
+    "int8_t",
+    "int16_t",
+    "int32_t",
+    "int64_t",
+    "uint8_t",
+    "uint16_t",
+    "uint32_t",
+    "uint64_t",
+    "file",
+    "va_list",
+    "time_t",
+    "clock_t",
+    "null",
+})
+_TYPE_TO_HEADER = {
+    "size_t": "stddef.h",
+    "bool": "stdbool.h",
+    "_Bool": "stdbool.h",
+    "FILE": "stdio.h",
+    "int8_t": "stdint.h",
+    "int16_t": "stdint.h",
+    "int32_t": "stdint.h",
+    "int64_t": "stdint.h",
+    "uint8_t": "stdint.h",
+    "uint16_t": "stdint.h",
+    "uint32_t": "stdint.h",
+    "uint64_t": "stdint.h",
+    "NULL": "stddef.h",
+    "va_list": "stdarg.h",
+    "time_t": "time.h",
+    "clock_t": "time.h",
+}
+
+TYPE_NEED_CANDIDATE_SYSTEM = (
+    "You are a C type classifier. Given a part description and a candidate "
+    "identifier, determine whether it is a custom C type (struct, enum, typedef, "
+    "or union) that must be defined to complete this part. "
+    "Answer with exactly one word: \"yes\" or \"no\"."
+)
+
+TYPE_NEED_CONSUMER_SYSTEM = (
+    "You are a C interface dependency classifier. Given a function objective and a "
+    "candidate custom type, determine whether the function requires that type in "
+    "its interface or supporting domain model. "
+    "Answer with exactly one word: \"yes\" or \"no\"."
+)
+
+TYPE_NEED_OWNER_SYSTEM = (
+    "You are a C header ownership classifier. Given a custom type, the functions "
+    "that consume it, and a candidate header path, determine whether that header "
+    "should declare the type. "
+    "Answer with exactly one word: \"yes\" or \"no\"."
+)
 
 
 # ---------------------------------------------------------------------------
@@ -114,17 +197,16 @@ def decomposed_scaffold(
     repo_path: Path,
     cumulative_diff: str | None = None,
 ) -> ScaffoldResult:
-    """Generate compilable C scaffold via v2.2 micro-staged decomposition."""
+    """Generate compilable C scaffold via v2.3 micro-staged decomposition."""
     task_description = f"Part: {part_plan.part_id}\nGoal: {part_plan.task_summary}"
 
     seeds = _validate_plan_contract_and_extract_layout(part_plan)
 
-    type_inputs, include_by_function, raw_type_need = _run_type_need_stage(
+    type_inputs, raw_type_need = _run_type_need_stage(
+        part_plan,
         seeds,
-        context,
         task_description,
         llm,
-        cumulative_diff,
     )
     interface_types, raw_type_fields = _run_type_fields_stage(
         type_inputs,
@@ -154,11 +236,16 @@ def decomposed_scaffold(
         cumulative_diff,
     )
 
+    header_system_includes = _resolve_header_system_includes(
+        interface_types=interface_types,
+        signatures=signatures,
+        param_shapes=param_shapes,
+    )
     dependency_plan = _resolve_header_dependencies(
         interface_types=interface_types,
         signatures=signatures,
         param_shapes=param_shapes,
-        include_by_function=include_by_function,
+        header_system_includes=header_system_includes,
     )
 
     _run_consistency_gate(
@@ -175,6 +262,7 @@ def decomposed_scaffold(
         dependency_plan=dependency_plan,
     )
 
+    stub_system_includes = _resolve_stub_system_includes(signatures)
     enum_result = InterfaceEnumeration(
         types=interface_types,
         functions=[
@@ -188,7 +276,7 @@ def decomposed_scaffold(
             )
             for sig in signatures
         ],
-        includes=sorted({inc for incs in include_by_function.values() for inc in incs}),
+        includes=stub_system_includes,
     )
 
     stub_contents = _generate_deterministic_stubs(enum_result, header_contents)
@@ -352,52 +440,93 @@ def _resolve_symbol_header(*, source_file: str, explicit_headers: set[str]) -> s
 
 
 def _run_type_need_stage(
+    part_plan: PartPlan,
     seeds: list[FunctionSeed],
-    context: ContextPackage,
     task_description: str,
     llm: LoggedLLMClient,
-    cumulative_diff: str | None,
-) -> tuple[dict[str, dict], dict[str, set[str]], dict[str, str]]:
-    """Stage 2A: per-function type need discovery."""
+) -> tuple[dict[str, dict], dict[str, object]]:
+    """Stage 2A: deterministic type extraction + binary judgments."""
     type_inputs: dict[str, dict] = {}
-    include_by_function: dict[str, set[str]] = {}
-    raw_by_function: dict[str, str] = {}
+    raw_summary: dict[str, object] = {
+        "extracted_candidates": [],
+        "candidate_verdicts": {},
+        "candidate_omitted": [],
+        "consumer_verdicts": {},
+        "consumer_omitted": [],
+        "ownership_verdicts": {},
+        "ownership_omitted": [],
+    }
 
+    candidates = _extract_type_candidates(part_plan, seeds)
+    raw_summary["extracted_candidates"] = candidates
+    if not candidates:
+        logger.info("Type need stage found no type-like candidates in plan text")
+        return type_inputs, raw_summary
+
+    candidate_task_context = _build_type_need_part_context(part_plan, task_description)
+    candidate_verdicts, candidate_omitted = run_binary_judgment(
+        candidates,
+        system_prompt=TYPE_NEED_CANDIDATE_SYSTEM,
+        task_context=candidate_task_context,
+        llm=llm,
+        format_item=_format_type_need_candidate,
+        stage_name="type_need_candidate",
+        item_key=lambda name: name,
+        default_action="not_needed",
+        sub_stage="type_need_candidate",
+    )
+    raw_summary["candidate_verdicts"] = candidate_verdicts
+    raw_summary["candidate_omitted"] = sorted(candidate_omitted)
+    if candidate_omitted:
+        logger.info(
+            "Type need candidate judgment default-denied %d/%d candidates: %s",
+            len(candidate_omitted),
+            len(candidates),
+            sorted(candidate_omitted),
+        )
+
+    confirmed_candidates = [name for name in candidates if candidate_verdicts[name]]
+    if not confirmed_candidates:
+        logger.info(
+            "Type need candidate judgment rejected all %d extracted candidates",
+            len(candidates),
+        )
+        return type_inputs, raw_summary
+
+    consumer_verdicts: dict[str, bool] = {}
+    consumer_omitted: set[str] = set()
     for seed in seeds:
-        prior_output = json.dumps(
-            {
-                "function": seed.to_dict(),
-                "objective": seed.description,
-            },
-            indent=2,
+        seed_task_context = _build_type_need_seed_context(part_plan, task_description, seed)
+        seed_verdicts, seed_omitted = run_binary_judgment(
+            confirmed_candidates,
+            system_prompt=TYPE_NEED_CONSUMER_SYSTEM,
+            task_context=seed_task_context,
+            llm=llm,
+            format_item=_format_type_need_consumer,
+            stage_name="type_need_consumer",
+            item_key=lambda name, seed_name=seed.name: f"{name}::{seed_name}",
+            default_action="not_consumer",
+            sub_stage="type_need_consumer",
         )
-        current_objective = (
-            f"{task_description}\n"
-            f"Function: {seed.name}\n"
-            f"Source: {seed.file_path}\n"
-            f"Header: {seed.header_path}"
-        )
+        consumer_verdicts.update(seed_verdicts)
+        consumer_omitted.update(seed_omitted)
+        if seed_omitted:
+            logger.info(
+                "Type need consumer judgment default-denied %d/%d candidate types for %s: %s",
+                len(seed_omitted),
+                len(confirmed_candidates),
+                seed.name,
+                sorted(seed_omitted),
+            )
 
-        system, user = build_decomposed_scaffold_prompt(
-            context,
-            current_objective,
-            pass_type="type_need",
-            model_config=llm.config,
-            prior_stage_output=prior_output,
-            cumulative_diff=cumulative_diff,
-        )
-        response = llm.complete(user, system=system, sub_stage="type_need", max_tokens=_SCAFFOLD_STAGE_MAX_TOKENS["type_need"])
-        parsed = parse_type_need_response(response.text)
-
-        raw_by_function[seed.name] = response.text
-        include_by_function[seed.name] = set(parsed["system_includes"])
-
-        for item in parsed["needed_types"]:
-            name = item["name"]
+        for type_name in confirmed_candidates:
+            key = f"{type_name}::{seed.name}"
+            if not seed_verdicts[key]:
+                continue
             record = type_inputs.setdefault(
-                name,
+                type_name,
                 {
-                    "name": name,
+                    "name": type_name,
                     "consumers": set(),
                     "candidate_headers": set(),
                 },
@@ -405,13 +534,183 @@ def _run_type_need_stage(
             record["consumers"].add(seed.name)
             record["candidate_headers"].add(seed.header_path)
 
-    for record in type_inputs.values():
+    raw_summary["consumer_verdicts"] = consumer_verdicts
+    raw_summary["consumer_omitted"] = sorted(consumer_omitted)
+
+    dropped_unconsumed = [
+        type_name for type_name in confirmed_candidates
+        if type_name not in type_inputs
+    ]
+    if dropped_unconsumed:
+        logger.info(
+            "Type need stage dropped confirmed types with no consumers: %s",
+            dropped_unconsumed,
+        )
+    if not type_inputs:
+        logger.info(
+            "Type need consumer judgment left no surviving types after consumer assignment",
+        )
+        return type_inputs, raw_summary
+
+    ownership_verdicts, ownership_omitted = _resolve_type_owners(
+        type_inputs=type_inputs,
+        part_plan=part_plan,
+        task_description=task_description,
+        llm=llm,
+    )
+    raw_summary["ownership_verdicts"] = ownership_verdicts
+    raw_summary["ownership_omitted"] = sorted(ownership_omitted)
+    if ownership_omitted:
+        logger.info(
+            "Type ownership judgment default-denied %d candidate header assignments: %s",
+            len(ownership_omitted),
+            sorted(ownership_omitted),
+        )
+
+    return type_inputs, raw_summary
+
+
+def _extract_type_candidates(
+    part_plan: PartPlan,
+    seeds: list[FunctionSeed],
+) -> list[str]:
+    """Extract ordered type-like identifiers from plan text."""
+    excluded_names = {seed.name.lower() for seed in seeds}
+    candidates: list[str] = []
+    seen: set[str] = set()
+    texts = [
+        part_plan.task_summary,
+        *[step.description for step in part_plan.steps],
+        *[seed.description for seed in seeds],
+    ]
+
+    for text in texts:
+        matches: list[tuple[int, str]] = []
+        for match in _TYPE_CUE_RE.finditer(text):
+            matches.append((match.start(1), match.group(1)))
+        for match in _PASCAL_CASE_RE.finditer(text):
+            matches.append((match.start(), match.group(0)))
+        for match in _UNDERSCORE_T_RE.finditer(text):
+            matches.append((match.start(), match.group(0)))
+
+        for _position, candidate in sorted(matches, key=lambda item: (item[0], item[1])):
+            normalized = candidate.lower()
+            if normalized in seen:
+                continue
+            if not _is_valid_type_candidate(candidate, excluded_names):
+                continue
+            seen.add(normalized)
+            candidates.append(candidate)
+
+    return candidates
+
+
+def _is_valid_type_candidate(candidate: str, excluded_names: set[str]) -> bool:
+    if not _C_IDENTIFIER_RE.match(candidate):
+        return False
+    normalized = candidate.lower()
+    if normalized in excluded_names:
+        return False
+    if normalized in _TYPE_CANDIDATE_BLOCKLIST:
+        return False
+    return True
+
+
+def _build_type_need_part_context(part_plan: PartPlan, task_description: str) -> str:
+    step_lines = "\n".join(f"- {step.description}" for step in part_plan.steps)
+    return (
+        f"{task_description}\n"
+        f"Part summary: {part_plan.task_summary}\n"
+        f"Steps:\n{step_lines}\n\n"
+    )
+
+
+def _build_type_need_seed_context(
+    part_plan: PartPlan,
+    task_description: str,
+    seed: FunctionSeed,
+) -> str:
+    return (
+        f"{task_description}\n"
+        f"Part summary: {part_plan.task_summary}\n"
+        f"Function: {seed.name}\n"
+        f"Source: {seed.file_path}\n"
+        f"Header: {seed.header_path}\n"
+        f"Objective: {seed.description}\n\n"
+    )
+
+
+def _format_type_need_candidate(name: str) -> str:
+    return (
+        f"Candidate type: {name}\n"
+        "Is this a custom C type needed by the part?"
+    )
+
+
+def _format_type_need_consumer(name: str) -> str:
+    return (
+        f"Candidate type: {name}\n"
+        "Does this function require the type?"
+    )
+
+
+def _resolve_type_owners(
+    *,
+    type_inputs: dict[str, dict],
+    part_plan: PartPlan,
+    task_description: str,
+    llm: LoggedLLMClient,
+) -> tuple[dict[str, bool], set[str]]:
+    ownership_verdicts: dict[str, bool] = {}
+    ownership_omitted: set[str] = set()
+
+    for type_name in sorted(type_inputs):
+        record = type_inputs[type_name]
         headers = sorted(record["candidate_headers"])
         if not headers:
-            raise ValueError(f"Type {record['name']!r} has no owning header candidates")
-        record["owner_header"] = headers[0]
+            raise ValueError(f"Type {type_name!r} has no owning header candidates")
+        if len(headers) == 1:
+            owner = headers[0]
+            record["owner_header"] = owner
+            ownership_verdicts[f"{type_name}::{owner}"] = True
+            continue
 
-    return type_inputs, include_by_function, raw_by_function
+        consumers = ", ".join(sorted(record["consumers"]))
+        task_context = (
+            f"{task_description}\n"
+            f"Part summary: {part_plan.task_summary}\n"
+            f"Type: {type_name}\n"
+            f"Consumers: {consumers}\n\n"
+        )
+        verdict_map, omitted = run_binary_judgment(
+            headers,
+            system_prompt=TYPE_NEED_OWNER_SYSTEM,
+            task_context=task_context,
+            llm=llm,
+            format_item=lambda header: (
+                f"Candidate header: {header}\n"
+                "Should this header declare the type?"
+            ),
+            stage_name="type_need_owner",
+            item_key=lambda header, name=type_name: f"{name}::{header}",
+            default_action="not_owner",
+            sub_stage="type_need_owner",
+        )
+        ownership_verdicts.update(verdict_map)
+        ownership_omitted.update(omitted)
+
+        winners = [
+            header for header in headers
+            if verdict_map[f"{type_name}::{header}"]
+        ]
+        if len(winners) != 1:
+            raise ValueError(
+                f"Type ownership for {type_name!r} must resolve to exactly one header, "
+                f"got {winners!r}"
+            )
+        record["owner_header"] = winners[0]
+
+    return ownership_verdicts, ownership_omitted
 
 
 def _run_type_fields_stage(
@@ -842,7 +1141,7 @@ def _resolve_header_dependencies(
     interface_types: list[InterfaceType],
     signatures: list[FunctionSignature],
     param_shapes: dict[str, list[dict[str, str]]],
-    include_by_function: dict[str, set[str]],
+    header_system_includes: dict[str, set[str]] | None = None,
 ) -> dict:
     """Stage 5: deterministic cross-header dependency resolution."""
     type_map = {t.name: t for t in interface_types}
@@ -853,11 +1152,9 @@ def _resolve_header_dependencies(
     system_includes: dict[str, set[str]] = {h: set() for h in headers}
     forward_decls: dict[str, set[tuple[str, str]]] = {h: set() for h in headers}
     unresolved: dict[str, list[str]] = {h: [] for h in headers}
-
-    for sig in signatures:
-        for inc in include_by_function.get(sig.name, set()):
-            if inc.strip():
-                system_includes.setdefault(sig.file_path, set()).add(inc.strip())
+    if header_system_includes is not None:
+        for header, includes in header_system_includes.items():
+            system_includes.setdefault(header, set()).update(includes)
 
     for interface_type in interface_types:
         header = interface_type.file_path
@@ -906,6 +1203,48 @@ def _resolve_header_dependencies(
         "forward_decls": forward_decls,
         "unresolved": {k: v for k, v in unresolved.items() if v},
     }
+
+
+def _resolve_header_system_includes(
+    *,
+    interface_types: list[InterfaceType],
+    signatures: list[FunctionSignature],
+    param_shapes: dict[str, list[dict[str, str]]],
+) -> dict[str, set[str]]:
+    header_includes: dict[str, set[str]] = {}
+
+    for interface_type in interface_types:
+        includes = header_includes.setdefault(interface_type.file_path, set())
+        for field in interface_type.fields:
+            includes.update(_system_includes_for_type_expr(field.type))
+
+    for sig in signatures:
+        includes = header_includes.setdefault(sig.file_path, set())
+        includes.update(_system_includes_for_type_expr(sig.return_type))
+        for param in param_shapes.get(sig.name, []):
+            includes.update(_system_includes_for_type_expr(param["type"]))
+
+    return header_includes
+
+
+def _system_includes_for_type_expr(type_expr: str) -> set[str]:
+    includes: set[str] = set()
+    for token in _TOKEN_RE.findall(type_expr):
+        header = _TYPE_TO_HEADER.get(token)
+        if header is not None:
+            includes.add(header)
+    return includes
+
+
+def _resolve_stub_system_includes(signatures: list[FunctionSignature]) -> list[str]:
+    includes: set[str] = set()
+    for sig in signatures:
+        stub_return = _stub_return_for_type(sig.return_type)
+        if "NULL" in stub_return:
+            includes.add("stddef.h")
+        if "false" in stub_return:
+            includes.add("stdbool.h")
+    return sorted(includes)
 
 
 def _assemble_headers_deterministically(
@@ -1387,7 +1726,7 @@ def _assemble_scaffold_result(
     *,
     enum_raw_response: str = "",
     header_raw_responses: dict[str, str] | None = None,
-    raw_stage_responses: dict[str, dict[str, str]] | None = None,
+    raw_stage_responses: dict[str, object] | None = None,
 ) -> ScaffoldResult:
     """Combine header and stub info into a ScaffoldResult."""
     header_files = sorted(header_contents.keys())
@@ -1407,7 +1746,7 @@ def _assemble_scaffold_result(
         raw_response = json.dumps({
             "decomposed": True,
             "language": "c",
-            "pipeline": "v2.2",
+            "pipeline": "v2.3",
             "interface_enum": enum_result.to_dict(),
             "stage_raw": raw_stage_responses,
             "header_count": len(header_files),
@@ -1457,7 +1796,7 @@ def select_kb_patterns_for_function(
     def kb_key(kb_file):
         return kb_file.path
 
-    verdict_map, _kb_omitted = run_binary_judgment(
+    verdict_map, kb_omitted = run_binary_judgment(
         kb_files,
         system_prompt=system_prompt,
         task_context=task_context,
@@ -1467,6 +1806,13 @@ def select_kb_patterns_for_function(
         item_key=kb_key,
         default_action="exclude_pattern",
     )
+    if kb_omitted:
+        logger.info(
+            "KB pattern selection default-denied %d/%d KB sections after parse failures: %s",
+            len(kb_omitted),
+            len(kb_files),
+            sorted(kb_omitted),
+        )
 
     selected: list[str] = []
     for kb_file in kb_files:

@@ -198,6 +198,7 @@ class TestSubStageOnDecomposedCalls:
         """Scaffold LLM calls pass sub_stage= to llm.complete()."""
         import inspect
         from clean_room_agent.execute.decomposed_scaffold import (
+            _resolve_type_owners,
             _run_signature_stage,
             _run_type_fields_stage,
             _run_type_need_stage,
@@ -205,7 +206,10 @@ class TestSubStageOnDecomposedCalls:
         )
 
         source_need = inspect.getsource(_run_type_need_stage)
-        assert 'sub_stage="type_need"' in source_need
+        for label in ("type_need_candidate", "type_need_consumer"):
+            assert f'sub_stage="{label}"' in source_need
+        source_owner = inspect.getsource(_resolve_type_owners)
+        assert 'sub_stage="type_need_owner"' in source_owner
 
         source_fields = inspect.getsource(_run_type_fields_stage)
         assert 'sub_stage="type_fields"' in source_fields
@@ -394,8 +398,8 @@ class TestPrecisionEmptyListLogging:
         )
 
 
-class TestScaffoldRawResponseContainsLLMOutput:
-    """T2-4: scaffold raw_response includes actual LLM output text."""
+class TestScaffoldRawResponseContainsStageTrace:
+    """T2-4: scaffold raw_response includes structured stage trace data."""
 
     @pytest.mark.skipif(
         importlib.util.find_spec("tree_sitter_c") is None,
@@ -425,15 +429,16 @@ class TestScaffoldRawResponseContainsLLMOutput:
         from clean_room_agent.execute.dataclasses import PlanStep
         part = PartPlan(
             part_id="p1",
-            task_summary="Implement list operations",
-            steps=[PlanStep(id="s1", description="Add list functions",
+            task_summary="Implement ListNode operations",
+            steps=[PlanStep(id="s1", description="Add ListNode functions",
                             target_files=["list.h", "list.c"],
                             target_symbols=["list_push"])],
             rationale="Add list push/pop",
         )
 
         responses = [
-            "types: ListNode\nincludes: stdlib.h",
+            "yes",
+            "yes",
             json.dumps({
                 "name": "ListNode",
                 "kind": "struct",
@@ -468,10 +473,11 @@ class TestScaffoldRawResponseContainsLLMOutput:
 
         parsed = json.loads(result.raw_response)
         assert parsed["decomposed"] is True
-        assert parsed["pipeline"] == "v2.2"
+        assert parsed["pipeline"] == "v2.3"
         assert "stage_raw" in parsed
         assert "type_need" in parsed["stage_raw"]
-        assert "list_push" in parsed["stage_raw"]["type_need"]
+        assert parsed["stage_raw"]["type_need"]["candidate_verdicts"]["ListNode"] is True
+        assert parsed["stage_raw"]["type_need"]["consumer_verdicts"]["ListNode::list_push"] is True
         assert "func_sig_validity" in parsed["stage_raw"]
 
 

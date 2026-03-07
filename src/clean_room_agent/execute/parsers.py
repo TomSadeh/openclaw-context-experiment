@@ -26,17 +26,6 @@ from clean_room_agent.retrieval.utils import parse_json_response
 _C_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _ALLOWED_TYPE_KINDS = frozenset({"struct", "enum", "typedef", "union"})
 
-# C primitive / builtin types that should never appear in needed_types.
-# A 2B model commonly lists these when hitting a repetition loop.
-_C_PRIMITIVE_TYPES = frozenset({
-    "void", "char", "short", "int", "long", "float", "double",
-    "signed", "unsigned", "bool", "_Bool",
-    "size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t",
-    "int8_t", "int16_t", "int32_t", "int64_t",
-    "uint8_t", "uint16_t", "uint32_t", "uint64_t",
-    "FILE", "va_list", "time_t", "clock_t",
-})
-
 
 def _expect_json_object(text: str, context: str) -> dict:
     data = parse_json_response(text, context=context)
@@ -52,60 +41,6 @@ def _parse_yes_no(text: str, *, context: str) -> bool:
     if value == "no":
         return False
     raise ValueError(f"{context} must be exactly 'yes' or 'no', got {text!r}")
-
-
-def parse_type_need_response(text: str) -> dict:
-    """Parse Stage 2A output: flat two-line type need discovery.
-
-    Expected format:
-        types: TestResult, TestRegistry
-        includes: stdio.h, stdlib.h
-
-    Or when none needed:
-        types: NONE
-        includes: stdio.h
-    """
-    types_line: str | None = None
-    includes_line: str | None = None
-
-    for line in text.strip().splitlines():
-        stripped = line.strip()
-        lower = stripped.lower()
-        if lower.startswith("types:"):
-            types_line = stripped[len("types:"):].strip()
-        elif lower.startswith("includes:"):
-            includes_line = stripped[len("includes:"):].strip()
-
-    if types_line is None:
-        raise ValueError(f"type_need: missing 'types:' line in response.\nRaw: {text}")
-    if includes_line is None:
-        raise ValueError(f"type_need: missing 'includes:' line in response.\nRaw: {text}")
-
-    out_types: list[dict[str, str]] = []
-    seen_names: set[str] = set()
-    if types_line.upper() != "NONE":
-        for name in types_line.split(","):
-            name = name.strip()
-            if not name:
-                continue
-            if not _C_IDENTIFIER_RE.match(name):
-                raise ValueError(f"type_need: {name!r} is not a valid C identifier")
-            if name in seen_names:
-                continue
-            if name in _C_PRIMITIVE_TYPES:
-                logger.warning("type_need: filtered primitive type %r", name)
-                continue
-            seen_names.add(name)
-            out_types.append({"name": name})
-
-    out_includes: list[str] = []
-    if includes_line.upper() != "NONE":
-        for header in includes_line.split(","):
-            header = header.strip()
-            if header:
-                out_includes.append(header)
-
-    return {"needed_types": out_types, "system_includes": out_includes}
 
 
 def parse_type_fields_response(text: str) -> dict:

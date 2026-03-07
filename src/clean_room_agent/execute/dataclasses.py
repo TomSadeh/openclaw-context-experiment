@@ -399,7 +399,7 @@ class InterfaceEnumeration(_SerializableMixin):
     """Result of the interface enumeration stage of decomposed scaffold."""
     types: list[InterfaceType]
     functions: list[InterfaceFunction]
-    includes: list[str]  # system headers needed (e.g. "stdlib.h")
+    includes: list[str]  # C source-stub system headers needed (e.g. "stddef.h")
     classes: list[InterfaceClass] = field(default_factory=list)  # Python classes
     imports: list[str] = field(default_factory=list)  # Python module imports
 
