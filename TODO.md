@@ -105,6 +105,56 @@ uncurated sections.
 
 ---
 
+# Pre-Phase 4 — Pipeline Reliability + Codebase Readiness
+
+Two gates before Phase 4 (self-improvement loop) begins:
+1. **Jane completes the pipeline fully and reliably** — scaffold, retrieval, execute
+   all work end-to-end. She doesn't need to write *good* code yet, just finish.
+2. **Codebase is clean enough to build Phase 4 on top of** — code review + docs review.
+
+## Pipeline Reliability
+
+| Task | Status | Notes |
+|------|--------|-------|
+| Type-need decomposition | In progress (other agent) | Binary classifier judgments, see `planning/type-need-decomposition.md` |
+| Progress prints (B10) | Done | `_Progress` class in `runner.py`, stderr, timing at all stage boundaries |
+| Repetition loop fixes (B4, B9) | Done | Dedup + step caps + per-stage `max_tokens` + primitive exclusion |
+| Paper architecture redesign (B1, B2) | Not started | Write sections at pipeline stage with right context, not post-hoc |
+| Scaffold file consolidation (B3) | Not started | Enforce plan's `affected_files` or flag mismatch; may need training data |
+| Deterministic reproduction investigation (B8) | Not started | Verify Ollama temperature is applied; log actual params sent |
+| L0-010 re-run | Not started | Re-run after type-need decomposition lands |
+| Remaining 46 L0 tasks | Not started | Blocked on scaffold reliability; run sequentially, log everything |
+
+## Code Review
+
+Full review of `src/clean_room_agent/`. Not just correctness — this is the
+foundation Phase 4 builds on. Clean it before building on it.
+
+| Task | Status | Notes |
+|------|--------|-------|
+| Transparency and fail-fast audit | Not started | See detailed audit scope below |
+| File size reduction | Not started | Split oversized modules, extract shared logic |
+| Deduplication | Not started | Identify repeated patterns across modules, consolidate |
+| Performance review | Not started | Unnecessary allocations, redundant DB queries, slow paths |
+| Simplification | Not started | Remove dead code, collapse unnecessary abstractions, flatten indirection |
+| Generative compiler research integration | Not started | Lessons from TACO/Halide/SPIRAL family; pending deep research results |
+
+## Docs Review
+
+Every planning and design doc reviewed, edited, or archived. The docs guided
+Phase 1-3 development — some are stale, some overlap, some are superseded.
+Phase 4 planning needs a clean foundation, not archaeology.
+
+| Task | Status | Notes |
+|------|--------|-------|
+| `planning/` audit | Not started | Which docs are current vs stale? Merge overlapping topic files |
+| `protocols/` audit | Not started | Design records, audits, enforcement — which still apply? |
+| `research/` audit | Not started | Archive completed research, flag anything still referenced |
+| Stale doc archival | Not started | Move superseded docs to `archive/` with a note on what replaced them |
+| Cross-reference check | Not started | Ensure remaining docs don't reference archived/deleted content |
+
+---
+
 # Phase 3 TODO — Wet Benchmark Findings
 
 Bugs and design issues found during L0-010 wet benchmarks (2026-03-06).
@@ -326,6 +376,63 @@ Requirements:
 - Timing on every line
 - `[part_id]` prefix for grep-ability
 - Arrow notation (`→`) for key outputs (part count, step count)
+
+---
+
+---
+
+# Code Cleanup — Transparency and Fail-Fast Audit
+
+Systematic audit of the runtime codebase (`src/clean_room_agent/`) for violations
+of the project's core principles. These are not bugs — they're architectural drift
+where defensive coding patterns crept in despite the explicit policy against them.
+
+## Audit Scope
+
+Review every module in the runtime package for:
+
+### 1. Silent Fallbacks (violates: fail-fast, no fallbacks in core logic)
+- `except` blocks that catch and continue instead of adding context and re-raising
+- `.get(key, default)` on required config fields (should fail-fast when missing)
+- `or "unknown"` / `or []` / `or {}` patterns that mask missing data
+- `if x is not None` guards that silently skip instead of erroring on unexpected None
+
+### 2. Missing Decision Logging (violates: transparency is load-bearing)
+- Retrieval decisions not logged to raw DB (every include/exclude must be traceable)
+- LLM calls without full I/O capture (prompt + response + parameters)
+- Stage transitions without timing or outcome records
+- Default-deny exclusions that fire without a warning log (Context Curation Rule 2)
+
+### 3. Silent Degradation (violates: Context Curation Rule 1)
+- Content truncation without re-filtering (truncating source that was classified as primary)
+- Budget overruns handled by trimming instead of re-prioritizing upstream
+- Partial rendering of symbols/sections that were classified at a specific detail level
+- Framing overhead not counted against budget (Context Curation Rule 5)
+
+### 4. String Heuristics Over Parsed Structure (violates: Context Curation Rule 4)
+- `line.startswith("def ")` or similar keyword matching where AST data is available
+- Regex-based extraction of signatures, docstrings, or symbol boundaries
+- Re-deriving structure from raw source that the indexer already parsed
+
+### 5. Unvalidated LLM Prompts (violates: Context Curation Rule 3)
+- Prompts assembled without budget validation against target model context window
+- Intermediate prompts (scope, precision, task analysis) that skip budget checks
+- No batching logic when prompt exceeds model capacity
+
+### 6. Unordered Caps (violates: Context Curation Rule 6)
+- `results[:N]` slicing without prior ordering by a defined relevance criterion
+- Numeric limits applied to unranked candidate lists
+- Any cap that amounts to random selection rather than curation
+
+## Process
+
+For each violation found:
+1. Record: file, line, violation category, current behavior
+2. Classify: is this a real risk (masks bugs, loses data) or cosmetic?
+3. Fix: add context + re-raise, remove fallback, add logging, or replace heuristic
+4. Do NOT add defensive code to "fix" a violation — that makes it worse
+
+Priority: categories 1-3 (silent failures and data loss) before 4-6 (correctness and style).
 
 ---
 
