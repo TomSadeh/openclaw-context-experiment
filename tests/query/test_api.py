@@ -10,7 +10,10 @@ from clean_room_agent.db.kb_queries import (
     insert_ref_item,
     insert_ref_section,
     insert_ref_section_metadata,
+    replace_kb_overlap_cluster_items,
     refresh_kb_manifest,
+    upsert_kb_overlap_cluster,
+    upsert_kb_source_profile,
     upsert_ref_source,
 )
 from clean_room_agent.knowledge_base.models import make_item_key, make_section_key
@@ -407,6 +410,15 @@ def kb_refs(tmp_repo, monkeypatch):
         path="/tmp/cppreference",
         format_="html",
     )
+    upsert_kb_source_profile(
+        kb_conn,
+        source_id=source_id,
+        default_authority_band="primary",
+        default_priority_rank=10,
+        usage_mode="reference",
+        max_items_per_query=8,
+        max_items_per_topic=2,
+    )
     parent_key = make_section_key("cppreference", "library/memory")
     child_key = make_section_key("cppreference", "library/memory/malloc")
     parent_section_id = insert_ref_section(
@@ -463,6 +475,9 @@ def kb_refs(tmp_repo, monkeypatch):
         label="malloc example",
         curation_status="curated",
         curated_by="gemini-test",
+        knowledge_role="example",
+        topic_key="c.stdlib.malloc",
+        runtime_ready=True,
     )
     insert_ref_item(
         kb_conn,
@@ -477,6 +492,26 @@ def kb_refs(tmp_repo, monkeypatch):
         label="malloc semantics",
         curation_status="curated",
         curated_by="gemini-test",
+        knowledge_role="api_fact",
+        topic_key="c.stdlib.malloc",
+        runtime_ready=True,
+    )
+    insert_ref_item(
+        kb_conn,
+        section_id=child_section_id,
+        item_key=make_item_key(child_key, 2),
+        item_type="explanation",
+        start_line=9,
+        end_line=10,
+        content="Draft allocator note.",
+        confidence="high",
+        ordering=2,
+        label="draft allocator note",
+        curation_status="curated",
+        curated_by="gemini-test",
+        knowledge_role="background",
+        topic_key="c.stdlib.malloc",
+        runtime_ready=False,
     )
     insert_ref_item(
         kb_conn,
@@ -491,6 +526,9 @@ def kb_refs(tmp_repo, monkeypatch):
         label="memory overview",
         curation_status="curated",
         curated_by="gemini-test",
+        knowledge_role="background",
+        topic_key="c.memory_management.overview",
+        runtime_ready=True,
     )
 
     source2_id = upsert_ref_source(
@@ -500,6 +538,15 @@ def kb_refs(tmp_repo, monkeypatch):
         source_language="c",
         path="/tmp/knr2",
         format_="text",
+    )
+    upsert_kb_source_profile(
+        kb_conn,
+        source_id=source2_id,
+        default_authority_band="secondary",
+        default_priority_rank=20,
+        usage_mode="tutorial",
+        max_items_per_query=4,
+        max_items_per_topic=1,
     )
     knr_key = make_section_key("knr2", "ch5")
     knr_section_id = insert_ref_section(
@@ -535,6 +582,9 @@ def kb_refs(tmp_repo, monkeypatch):
         label="pointer overview",
         curation_status="curated",
         curated_by="gemini-test",
+        knowledge_role="background",
+        topic_key="c.pointers.overview",
+        runtime_ready=True,
     )
 
     refresh_kb_manifest(kb_conn, extractor_versions={"query_test_fixture": "v1"})
@@ -564,6 +614,7 @@ class TestKBAccessQueries:
         assert ids
         assert knr_section_id not in {row.section_id for row in rows}
         assert {row.section_id for row in rows} == {parent_section_id, child_section_id}
+        assert {row.authority_band for row in rows} == {"primary"}
 
     def test_search_by_related_function(self, kb_refs):
         _api, kb_access, *_ = kb_refs
@@ -621,12 +672,18 @@ class TestKBAccessQueries:
         rows = kb_access.search_by_keywords(["malloc semantics"], limit=None)
         assert rows
         assert rows[0].label == "malloc semantics"
+        assert all(row.label != "draft allocator note" for row in rows)
 
     def test_get_items_for_section(self, kb_refs):
         _api, kb_access, _rid, _parent_section_id, child_section_id, *_ = kb_refs
         items = kb_access.get_items_for_section(child_section_id)
         assert [item.label for item in items] == ["malloc example", "malloc semantics"]
         assert items[0].item_type == "code_snippet"
+
+    def test_runtime_ready_gate_hides_non_runtime_items(self, kb_refs):
+        _api, kb_access, *_ = kb_refs
+        rows = kb_access.search_by_domain("memory_management")
+        assert all(row.label != "draft allocator note" for row in rows)
 
     def test_get_items_for_section_filters_to_requested_ids(self, kb_refs):
         _api, kb_access, _rid, _parent_section_id, child_section_id, *_ = kb_refs
@@ -644,3 +701,121 @@ class TestKBAccessQueries:
             make_item_key(child_key, 0),
         ])
         assert [item.label for item in items] == ["malloc semantics", "malloc example"]
+        assert all(item.authority_band == "primary" for item in items)
+
+    def test_runtime_queries_require_source_profile(self, kb_refs):
+        _api, kb_access, *_ = kb_refs
+        kb_conn = get_connection("kb", repo_path=Path("."))
+        try:
+            source_id = upsert_ref_source(
+                kb_conn,
+                name="orphan_source",
+                source_type="book",
+                source_language="c",
+                path="/tmp/orphan",
+                format_="text",
+            )
+            section_key = make_section_key("orphan_source", "malloc")
+            section_id = insert_ref_section(
+                kb_conn,
+                source_id=source_id,
+                section_key=section_key,
+                title="malloc orphan note",
+                section_path="malloc",
+                content="orphan content",
+                content_hash="horphan",
+                size_bytes=32,
+                section_type="note",
+                ordering=0,
+            )
+            insert_ref_section_metadata(
+                kb_conn,
+                section_id=section_id,
+                domain="memory_management",
+                concepts="malloc",
+                header="<stdlib.h>",
+                related_functions="malloc",
+            )
+            insert_ref_item(
+                kb_conn,
+                section_id=section_id,
+                item_key=make_item_key(section_key, 0),
+                item_type="explanation",
+                start_line=1,
+                end_line=2,
+                content="orphan malloc note",
+                confidence="high",
+                ordering=0,
+                label="orphan malloc note",
+                curation_status="curated",
+                curated_by="gemini-test",
+                knowledge_role="background",
+                topic_key="c.stdlib.malloc",
+                runtime_ready=True,
+            )
+            kb_conn.commit()
+        finally:
+            kb_conn.close()
+
+        rows = kb_access.search_by_keywords(["orphan malloc note"], limit=None)
+        assert rows == []
+
+    def test_duplicate_overlap_items_are_hidden(self, kb_refs):
+        _api, kb_access, _rid, _parent_section_id, child_section_id, _knr_section_id, _parent_key, child_key, _knr_key = kb_refs
+        kb_conn = get_connection("kb", repo_path=Path("."))
+        duplicate_key = make_item_key(child_key, 99)
+        try:
+            source_id = kb_conn.execute(
+                "SELECT id FROM ref_sources WHERE name = ?",
+                ("cppreference",),
+            ).fetchone()["id"]
+            insert_ref_item(
+                kb_conn,
+                section_id=child_section_id,
+                item_key=duplicate_key,
+                item_type="explanation",
+                start_line=20,
+                end_line=22,
+                content="duplicate malloc semantics",
+                confidence="high",
+                ordering=99,
+                label="malloc duplicate",
+                curation_status="curated",
+                curated_by="gemini-test",
+                knowledge_role="api_fact",
+                topic_key="c.stdlib.malloc",
+                runtime_ready=True,
+            )
+            cluster_id = upsert_kb_overlap_cluster(
+                kb_conn,
+                cluster_key="cluster:c.stdlib.malloc:api_fact",
+                topic_key="c.stdlib.malloc",
+                knowledge_role="api_fact",
+                resolution_status="resolved",
+                preferred_item_key=make_item_key(child_key, 1),
+                preferred_source_id=source_id,
+                resolution_method="gemini",
+                resolution_reason="duplicate api fact",
+            )
+            replace_kb_overlap_cluster_items(
+                kb_conn,
+                cluster_id=cluster_id,
+                items=[
+                    {
+                        "item_key": make_item_key(child_key, 1),
+                        "overlap_role": "canonical",
+                        "complements_item_key": None,
+                    },
+                    {
+                        "item_key": duplicate_key,
+                        "overlap_role": "duplicate",
+                        "complements_item_key": None,
+                    },
+                ],
+            )
+            kb_conn.commit()
+        finally:
+            kb_conn.close()
+
+        rows = kb_access.search_by_keywords(["malloc duplicate"], limit=None)
+        assert rows == []

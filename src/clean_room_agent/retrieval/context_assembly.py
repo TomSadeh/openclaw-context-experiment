@@ -305,7 +305,6 @@ def _render_kb_selections(
             "R1: cannot render KB selections without shared KB database access."
         )
 
-    section_context = kb_access.get_section_context_batch([selection.section_id for selection in selections])
     all_item_keys: list[str] = []
     for selection in selections:
         all_item_keys.extend(selection.selected_item_keys)
@@ -328,19 +327,23 @@ def _render_kb_selections(
             })
             continue
 
-        section = section_context.get(selection.section_id)
-        if section is None:
-            raise RuntimeError(
-                f"R1: KB section context missing for {selection.section_key}."
-            )
+        selected_items = []
+        for item_key in selection.selected_item_keys:
+            item = items_by_key.get(item_key)
+            if item is None:
+                raise RuntimeError(
+                    f"R1: KB item selection for {selection.section_key} is inconsistent with the KB database."
+                )
+            selected_items.append(item)
 
-        rendered = _render_selected_kb_items(selection, items_by_key)
+        rendered = _render_selected_kb_items(selected_items)
         content_tokens = estimate_tokens(rendered)
-        metadata_summary = _kb_metadata_summary(section)
+        metadata_summary = _kb_metadata_summary(selected_items)
         meta_tokens = estimate_tokens(metadata_summary) if metadata_summary else 0
+        language = selected_items[0].source_language or "text"
         framing_tokens = estimate_framing_tokens(
             selection.display_path,
-            "c",
+            language,
             "supporting",
             has_metadata=bool(metadata_summary),
         )
@@ -350,7 +353,7 @@ def _render_kb_selections(
             "origin_kind": "kb",
             "origin_key": selection.section_key,
             "path": selection.display_path,
-            "language": "c",
+            "language": language,
             "detail": "supporting",
             "rendered": rendered,
             "tokens": content_tokens + framing_tokens + meta_tokens,
@@ -363,21 +366,28 @@ def _render_kb_selections(
     return rendered_files, decisions
 
 
-def _kb_metadata_summary(section: dict) -> str:
+def _kb_metadata_summary(items: list) -> str:
+    if not items:
+        return ""
+    item = items[0]
     parts = []
-    source_name = section.get("source_name")
-    source_type = section.get("source_type")
+    source_name = item.source_name
+    source_type = item.source_type
     if source_name:
         if source_type:
             parts.append(f"Source: {source_name} ({source_type})")
         else:
             parts.append(f"Source: {source_name}")
-    if section.get("domain"):
-        parts.append(f"Domain: {section['domain']}")
-    if section.get("header"):
-        parts.append(f"Header: {section['header']}")
-    if section.get("related_functions"):
-        parts.append(f"Related: {section['related_functions']}")
+    if item.domain:
+        parts.append(f"Domain: {item.domain}")
+    if item.knowledge_role:
+        parts.append(f"Role: {item.knowledge_role}")
+    if item.topic_key:
+        parts.append(f"Topic: {item.topic_key}")
+    if item.header:
+        parts.append(f"Header: {item.header}")
+    if item.related_functions:
+        parts.append(f"Related: {item.related_functions}")
     return " | ".join(parts)
 
 
@@ -387,17 +397,9 @@ def _kb_item_label(item) -> str:
     return f"lines {item.start_line}-{item.end_line}"
 
 
-def _render_selected_kb_items(
-    selection: KBSectionSelection,
-    items_by_key: dict,
-) -> str:
+def _render_selected_kb_items(items: list) -> str:
     parts = []
-    for item_key in selection.selected_item_keys:
-        item = items_by_key.get(item_key)
-        if item is None:
-            raise RuntimeError(
-                f"R1: KB item selection for {selection.section_key} is inconsistent with the KB database."
-            )
+    for item in items:
         parts.append(f"[{item.item_type}] {_kb_item_label(item)}\n{item.content}")
     return "\n\n".join(parts)
 

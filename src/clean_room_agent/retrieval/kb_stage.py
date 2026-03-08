@@ -29,6 +29,8 @@ MAX_KB_DOMAINS = 4
 MAX_KB_FUNCTIONS = 8
 MAX_KB_HEADERS = 4
 MAX_KB_KEYWORDS = 8
+_AUTHORITY_ORDER = {"primary": 0, "secondary": 1, "supplementary": 2}
+_OVERLAP_ORDER = {"canonical": 0, "complementary": 1}
 
 _HEADER_RE = re.compile(r"<([a-zA-Z0-9_.-]+\.h)>")
 _FUNC_CALL_RE = re.compile(r"\b([a-z_][a-z0-9_]*)\s*\(", re.IGNORECASE)
@@ -60,12 +62,12 @@ class KBItemCandidate:
 
     @property
     def section_path(self) -> str:
-        return self.item.section_path
+        return self.item.provenance_path
 
     @property
     def display_path(self) -> str:
         source_name = self.item.source_name or "unknown"
-        return f"kb/{source_name}/{self.item.section_path}"
+        return f"kb/{source_name}/{self.item.provenance_path}"
 
     @property
     def reason(self) -> str:
@@ -101,8 +103,11 @@ def _merge_ranked_candidates(candidates: list[KBItemCandidate]) -> list[KBItemCa
         merged.values(),
         key=lambda candidate: (
             -candidate.score,
+            _AUTHORITY_ORDER.get(candidate.item.authority_band, 99),
+            _OVERLAP_ORDER.get(candidate.item.overlap_role, 99),
+            candidate.item.priority_rank,
             candidate.item.source_name or "",
-            candidate.item.section_path,
+            candidate.item.provenance_path,
             candidate.item.ordering,
             candidate.item.item_key,
         ),
@@ -222,9 +227,13 @@ def _format_kb_item(item: KBItemRecord) -> str:
         f"Item: {label}\n"
         f"Type: {item.item_type}\n"
         f"Source: {item.source_name} ({item.source_type})\n"
-        f"Section: {item.section_title} [{item.section_path}]\n"
+        f"Provenance: {item.provenance_title} [{item.provenance_path}]\n"
         f"Section type: {item.section_type}\n"
         f"Domain: {item.domain}\n"
+        f"Knowledge role: {item.knowledge_role}\n"
+        f"Topic key: {item.topic_key}\n"
+        f"Authority: {item.authority_band} (rank {item.priority_rank})\n"
+        f"Overlap role: {item.overlap_role}\n"
         f"Concepts: {item.concepts}\n"
         f"Related functions: {item.related_functions}\n"
         f"Headers: {item.header}\n"

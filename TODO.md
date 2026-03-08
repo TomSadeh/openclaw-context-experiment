@@ -15,11 +15,16 @@ Already downloaded (in `knowledge_base/c_references/`):
 | CERT C (`cert_c/`) | Markdown | Yes | 15 categories+119 rules |
 | Crafting Interpreters (`crafting_interpreters/`) | HTML | Yes | 17ch+213sec (C chapters only) |
 | cppreference (`cppreference/`) | HTML | Yes | 626 pages |
-| Beej's C Guide (`beej_c/`) | PDF | No | Needs PDF parser (`opendataloader-pdf`) |
+| Beej's C Guide (`beej_c/`) | PDF | No | Needs PDF parser |
+| Beej's C Guide (`beej_c_html/src/`) | Markdown | No | Source repo, bypasses PDF |
 | Beej's Network Guide (`beej_network/`) | PDF | No | Needs PDF parser |
+| Beej's Network Guide (`beej_network_html/src/`) | Markdown | No | Source repo, bypasses PDF |
 | Modern C (`modern_c/`) | PDF | No | Needs PDF parser |
+| Modern C (`modern_c_source/`) | LaTeX | No | Source repo (CC-licensed), bypasses PDF |
 | OSTEP (`ostep/`) | PDF (58 files) | No | Needs PDF parser |
 | musl libc (`musl/`) | C source (16 dirs) | No | Needs C file indexing pass |
+| C Pointers Tutorial (`c_pointers_tutorial/`) | Markdown | No | Ted Jensen, public domain |
+| A Compiler Writing Journey (`acwj/`) | Markdown + C source | No | 62 steps building a C compiler in C |
 
 ### C References — To Acquire
 
@@ -33,48 +38,32 @@ Already downloaded (in `knowledge_base/c_references/`):
 
 ### Python References — Current State
 
-Directory scaffold exists (`knowledge_base/python_references/`), no content populated.
-PEP importer script ready (`peps/import_peps.py --defaults` → 13 PEPs).
+Downloaded to `knowledge_base/python_references/`. Not yet indexed.
+See `sources_manifest.md` for full inventory (~450MB total).
 
-### Python References — To Populate
-
-Sources from `research/python_refs.md`, prioritized:
-
-**P0 — Immediate:**
-
-| Source | Method | Format |
-|--------|--------|--------|
-| Selected PEPs (13) | `python import_peps.py --defaults` | RST→MD |
-| Official Python docs | HTML archive from docs.python.org/3/archives/ | HTML |
-| Cosmic Python | `git clone cosmicpython/book` | AsciiDoc/HTML |
-| pytest docs | Sphinx source from GitHub | HTML |
-| mypy docs | `/docs` from python/mypy repo | RST |
-| Clean Architectures in Python | PDF from Leanpub ($0) + GitHub source | PDF/HTML |
-| Python Packaging User Guide | `git clone pypa/packaging.python.org` | Sphinx |
-
-**P1 — Soon:**
-
-| Source | Method | Format |
-|--------|--------|--------|
-| CPython source snapshot | `git clone --depth 1 --branch v3.13.3` | Python/C source |
-| Pydantic docs | `/docs` from pydantic/pydantic repo | MkDocs |
-| Hypothesis docs | `/docs` from HypothesisWorks/hypothesis | Sphinx |
-| Scientific Python Dev Guide | GitHub clone | MkDocs |
-| Ruff docs | `/docs` from astral-sh/ruff | MkDocs |
-| Python typing docs | Sphinx source from python/typing | RST |
-| Pyright docs | `/docs` from microsoft/pyright | Markdown |
-
-**P2 — As needed:**
-
-| Source | Method | Format |
-|--------|--------|--------|
-| FastAPI docs | GitHub source or site mirror | MkDocs |
-| SQLAlchemy docs | PDF from docs.sqlalchemy.org | PDF/HTML |
-| Hatch docs | GitHub source | MkDocs |
-| Click docs | Sphinx source from Pallets GitHub | Sphinx |
-| Celery docs | Sphinx source from celery/celery | Sphinx |
-| Obey the Testing Goat 3e | `wget -r obeythetestinggoat.com` | HTML |
-| Hitchhiker's Guide | `git clone realpython/python-guide` | Sphinx |
+| Source | Path | Size | Status | Priority |
+|--------|------|------|--------|----------|
+| Selected PEPs (13) | `peps/` | 13 files | Downloaded | P0 |
+| Official Python 3.13 docs | `official_docs/python-3.13-docs-html/` | 73MB | Downloaded | P0 |
+| Cosmic Python | `books/cosmic_python/` | 21MB | Downloaded | P0 |
+| pytest docs | `third_party_snapshots/pytest_docs/` | — | Downloaded | P0 |
+| mypy docs | `third_party_snapshots/mypy_docs/` | 28MB | Downloaded | P0 |
+| Python Packaging Guide | `third_party_snapshots/packaging_guide/` | 2MB | Downloaded | P0 |
+| Clean Architectures in Python | `books/` | — | Not yet acquired | P0 |
+| CPython 3.13.3 source | `cpython_source/cpython/` | 146MB | Downloaded | P1 |
+| Pydantic docs | `third_party_snapshots/pydantic_docs/` | 15MB | Downloaded | P1 |
+| Hypothesis docs | `third_party_snapshots/hypothesis_docs/` | 25MB | Downloaded | P1 |
+| Ruff docs | `third_party_snapshots/ruff_docs/` | 16MB | Downloaded (sparse) | P1 |
+| Python typing docs | `third_party_snapshots/python_typing/` | 5MB | Downloaded | P1 |
+| Pyright docs | `third_party_snapshots/pyright_docs/` | 45MB | Downloaded | P1 |
+| Scientific Python Dev Guide | — | — | Failed (Windows path) | P1 |
+| FastAPI docs | `third_party_snapshots/fastapi_docs/` | 55MB | Downloaded | P2 |
+| Click docs | `third_party_snapshots/click_docs/` | 2MB | Downloaded | P2 |
+| Hatch docs | `third_party_snapshots/hatch_docs/` | 14MB | Downloaded | P2 |
+| Celery docs | `third_party_snapshots/celery_docs/` | 9MB | Downloaded | P2 |
+| Obey the Testing Goat | `books/testing_goat/` | 10MB | Downloaded | P2 |
+| Hitchhiker's Guide | `books/hitchhikers_guide/` | 10MB | Downloaded | P2 |
+| SQLAlchemy docs | — | — | Not yet acquired | P2 |
 
 ### KB Pipeline Prerequisites
 

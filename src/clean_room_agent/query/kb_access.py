@@ -6,10 +6,33 @@ import dataclasses
 import sqlite3
 from typing import Callable, TypeVar
 
-from clean_room_agent.query.models import KBItemRecord, KBManifest, KBSection, RefItem
+from clean_room_agent.query.models import KBItemRecord, KBManifest, KBSection
 
 _T = TypeVar("_T")
 _IN_CHUNK_SIZE = 900
+_RUNTIME_ITEM_COLUMNS = (
+    "ri.id, ri.section_id, ri.source_id, ri.section_key, ri.item_key, "
+    "ri.item_type, ri.start_line, ri.end_line, "
+    "ri.content, ri.confidence, ri.label, ri.needs_review, ri.curation_status, "
+    "ri.curated_by, ri.curated_at, ri.ordering, ri.domain, ri.knowledge_role, "
+    "ri.topic_key, ri.provenance_title, ri.provenance_path, ri.runtime_ready, "
+    "{search_alias}.section_type AS section_type, "
+    "{search_alias}.source_name AS source_name, "
+    "{search_alias}.source_type AS source_type, "
+    "{search_alias}.source_language AS source_language, "
+    "{search_alias}.concepts AS concepts, "
+    "{search_alias}.c_standard AS c_standard, "
+    "{search_alias}.header AS header, "
+    "{search_alias}.related_functions AS related_functions, "
+    "COALESCE(sar.authority_band, sp.default_authority_band) AS authority_band, "
+    "COALESCE(sar.priority_rank, sp.default_priority_rank) AS priority_rank, "
+    "COALESCE(sar.max_items_per_query, sp.max_items_per_query) AS max_items_per_query, "
+    "COALESCE(sar.max_items_per_topic, sp.max_items_per_topic) AS max_items_per_topic, "
+    "COALESCE(oci.overlap_role, 'canonical') AS overlap_role, "
+    "oc.cluster_key AS cluster_key, "
+    "oc.preferred_item_key AS preferred_item_key, "
+    "oc.preferred_source_id AS preferred_source_id"
+)
 
 
 def _make_row_converter(dc_type: type[_T]) -> Callable[[sqlite3.Row], _T]:
@@ -22,7 +45,6 @@ def _make_row_converter(dc_type: type[_T]) -> Callable[[sqlite3.Row], _T]:
 
 
 _row_to_manifest = _make_row_converter(KBManifest)
-_row_to_ref_item = _make_row_converter(RefItem)
 _row_to_kb_item = _make_row_converter(KBItemRecord)
 
 
@@ -35,7 +57,37 @@ def _escape_fts_phrase(value: str) -> str:
 
 
 def _runtime_ready_item_where(alias: str) -> str:
-    return f"{alias}.curation_status = 'curated'"
+    return f"{alias}.curation_status = 'curated' AND {alias}.runtime_ready = 1"
+
+
+def _runtime_item_policy_where(*, item_alias: str = "ri") -> str:
+    return (
+        f"{_runtime_ready_item_where(item_alias)} "
+        "AND COALESCE(sar.authority_band, sp.default_authority_band) != 'exclude' "
+        "AND COALESCE(oc.resolution_status, 'resolved') = 'resolved' "
+        "AND COALESCE(oci.overlap_role, 'canonical') NOT IN ('duplicate', 'excluded')"
+    )
+
+
+def _runtime_item_policy_joins(*, item_alias: str = "ri", search_alias: str = "fts") -> str:
+    if search_alias == "ref_item_search":
+        search_join = f"JOIN ref_item_search ON ref_item_search.rowid = {item_alias}.id "
+    else:
+        search_join = f"JOIN ref_item_search {search_alias} ON {search_alias}.rowid = {item_alias}.id "
+    return (
+        search_join +
+        f"JOIN kb_source_profiles sp ON sp.source_id = {item_alias}.source_id "
+        "LEFT JOIN kb_source_authority_rules sar "
+        f"ON sar.source_id = {item_alias}.source_id "
+        f"AND lower(sar.domain) = lower({item_alias}.domain) "
+        f"AND lower(sar.knowledge_role) = lower({item_alias}.knowledge_role) "
+        "LEFT JOIN kb_overlap_cluster_items oci "
+        f"ON oci.item_key = {item_alias}.item_key "
+        "LEFT JOIN kb_overlap_clusters oc "
+        "ON oc.id = oci.cluster_id "
+        f"AND oc.topic_key = {item_alias}.topic_key "
+        f"AND oc.knowledge_role = {item_alias}.knowledge_role"
+    )
 
 
 class KBAccess:
@@ -99,71 +151,72 @@ class KBAccess:
         where_clause: str,
         params: list,
         *,
-        order_by: str = "src.name, rs.ordering, ri.ordering",
+        order_by: str = (
+            "CASE COALESCE(sar.authority_band, sp.default_authority_band) "
+            "WHEN 'primary' THEN 0 WHEN 'secondary' THEN 1 "
+            "WHEN 'supplementary' THEN 2 ELSE 3 END, "
+            "CASE COALESCE(oci.overlap_role, 'canonical') "
+            "WHEN 'canonical' THEN 0 WHEN 'complementary' THEN 1 ELSE 2 END, "
+            "COALESCE(sar.priority_rank, sp.default_priority_rank), "
+            "fts.source_name, ri.provenance_path, ri.ordering, ri.item_key"
+        ),
     ) -> list[KBItemRecord]:
-        source_language_clause, source_language_params = self._source_language_clause("src")
+        source_language_clause, source_language_params = self._source_language_clause("fts")
         rows = self._conn.execute(
-            "SELECT ri.id, ri.section_id, ri.item_key, ri.item_type, ri.start_line, ri.end_line, "
-            "ri.content, ri.confidence, ri.label, ri.needs_review, ri.curation_status, "
-            "ri.curated_by, ri.curated_at, ri.ordering, "
-            "rs.section_key, rs.title AS section_title, rs.section_path, rs.section_type, "
-            "src.name AS source_name, src.source_type, src.source_language, "
-            "rsm.domain, rsm.concepts, rsm.c_standard, rsm.header, rsm.related_functions "
+            f"SELECT {_RUNTIME_ITEM_COLUMNS.format(search_alias='fts')} "
             "FROM ref_items ri "
-            "JOIN ref_sections rs ON rs.id = ri.section_id "
-            "JOIN ref_sources src ON src.id = rs.source_id "
-            "LEFT JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
-            f"WHERE {_runtime_ready_item_where('ri')} AND ({where_clause}){source_language_clause} "
+            f"{_runtime_item_policy_joins(item_alias='ri', search_alias='fts')} "
+            f"WHERE {_runtime_item_policy_where(item_alias='ri')} "
+            f"AND ({where_clause}){source_language_clause} "
             f"ORDER BY {order_by}",
             [*params, *source_language_params],
         ).fetchall()
         return [_row_to_kb_item(row) for row in rows]
 
     def search_by_domain(self, domain: str) -> list[KBItemRecord]:
-        return self._search_items("lower(rsm.domain) = lower(?)", [domain])
+        return self._search_items("lower(ri.domain) = lower(?)", [domain])
 
     def search_by_function(self, function: str) -> list[KBItemRecord]:
         return self._search_items(
-            "instr(',' || lower(coalesce(rsm.related_functions, '')) || ',', ',' || lower(?) || ',') > 0",
+            "instr(',' || lower(coalesce(fts.related_functions, '')) || ',', ',' || lower(?) || ',') > 0",
             [function],
         )
 
     def search_by_header(self, header: str) -> list[KBItemRecord]:
         return self._search_items(
-            "instr(',' || lower(coalesce(rsm.header, '')) || ',', ',' || lower(?) || ',') > 0",
+            "instr(',' || lower(coalesce(fts.header, '')) || ',', ',' || lower(?) || ',') > 0",
             [header],
         )
 
     def search_by_concept(self, concept: str) -> list[KBItemRecord]:
         return self._search_items(
-            "instr(',' || lower(coalesce(rsm.concepts, '')) || ',', ',' || lower(?) || ',') > 0",
+            "instr(',' || lower(coalesce(fts.concepts, '')) || ',', ',' || lower(?) || ',') > 0",
             [concept],
         )
 
     def search_by_source_type(self, source_type: str) -> list[KBItemRecord]:
-        return self._search_items("lower(src.source_type) = lower(?)", [source_type])
+        return self._search_items("lower(fts.source_type) = lower(?)", [source_type])
 
     def search_by_keywords(self, terms: list[str], *, limit: int | None = None) -> list[KBItemRecord]:
         normalized = [term.strip() for term in terms if term.strip()]
         if not normalized:
             return []
-        source_language_clause, source_language_params = self._source_language_clause("src")
+        source_language_clause, source_language_params = self._source_language_clause("ref_item_search")
         query = " OR ".join(_escape_fts_phrase(term) for term in dict.fromkeys(normalized))
         sql = (
-            "SELECT ri.id, ri.section_id, ri.item_key, ri.item_type, ri.start_line, ri.end_line, "
-            "ri.content, ri.confidence, ri.label, ri.needs_review, ri.curation_status, "
-            "ri.curated_by, ri.curated_at, ri.ordering, "
-            "rs.section_key, rs.title AS section_title, rs.section_path, rs.section_type, "
-            "src.name AS source_name, src.source_type, src.source_language, "
-            "rsm.domain, rsm.concepts, rsm.c_standard, rsm.header, rsm.related_functions, "
-            "bm25(ref_item_search, 8.0, 1.0, 3.0, 1.5, 1.0, 1.5, 1.5, 1.0, 0.5, 1.0, 2.0, 2.0, 0.5) AS fts_rank "
-            "FROM ref_item_search "
-            "JOIN ref_items ri ON ri.id = ref_item_search.rowid "
-            "JOIN ref_sections rs ON rs.id = ri.section_id "
-            "JOIN ref_sources src ON src.id = rs.source_id "
-            "LEFT JOIN ref_section_metadata rsm ON rsm.section_id = rs.id "
-            f"WHERE {_runtime_ready_item_where('ri')} AND ref_item_search MATCH ?{source_language_clause} "
-            "ORDER BY fts_rank, src.name, rs.ordering, ri.ordering "
+            f"SELECT {_RUNTIME_ITEM_COLUMNS.format(search_alias='ref_item_search')}, "
+            "bm25(ref_item_search) AS fts_rank "
+            "FROM ref_items ri "
+            f"{_runtime_item_policy_joins(item_alias='ri', search_alias='ref_item_search')} "
+            f"WHERE {_runtime_item_policy_where(item_alias='ri')} AND ref_item_search MATCH ?{source_language_clause} "
+            "ORDER BY fts_rank, "
+            "CASE COALESCE(sar.authority_band, sp.default_authority_band) "
+            "WHEN 'primary' THEN 0 WHEN 'secondary' THEN 1 "
+            "WHEN 'supplementary' THEN 2 ELSE 3 END, "
+            "CASE COALESCE(oci.overlap_role, 'canonical') "
+            "WHEN 'canonical' THEN 0 WHEN 'complementary' THEN 1 ELSE 2 END, "
+            "COALESCE(sar.priority_rank, sp.default_priority_rank), "
+            "ref_item_search.source_name, ri.provenance_path, ri.ordering, ri.item_key "
         )
         params: list[object] = [query, *source_language_params]
         if limit is not None:
@@ -224,47 +277,48 @@ class KBAccess:
         section_id: int,
         *,
         item_ids: list[int] | None = None,
-    ) -> list[RefItem]:
+    ) -> list[KBItemRecord]:
         if item_ids is None:
-            source_language_clause, source_language_params = self._source_language_clause("src")
+            source_language_clause, source_language_params = self._source_language_clause("fts")
             rows = self._conn.execute(
-                "SELECT ref_items.* FROM ref_items "
-                "JOIN ref_sections rs ON rs.id = ref_items.section_id "
-                "JOIN ref_sources src ON src.id = rs.source_id "
-                f"WHERE ref_items.section_id = ? AND {_runtime_ready_item_where('ref_items')}{source_language_clause} "
-                "ORDER BY ref_items.ordering",
+                f"SELECT {_RUNTIME_ITEM_COLUMNS.format(search_alias='fts')} "
+                "FROM ref_items ri "
+                f"{_runtime_item_policy_joins(item_alias='ri', search_alias='fts')} "
+                f"WHERE {_runtime_item_policy_where(item_alias='ri')} "
+                f"AND ri.section_id = ?{source_language_clause} "
+                "ORDER BY ri.ordering",
                 [section_id, *source_language_params],
             ).fetchall()
-            return [_row_to_ref_item(row) for row in rows]
+            return [_row_to_kb_item(row) for row in rows]
 
         if not item_ids:
             return []
 
         placeholders = ",".join("?" * len(item_ids))
-        source_language_clause, source_language_params = self._source_language_clause("src")
+        source_language_clause, source_language_params = self._source_language_clause("fts")
         rows = self._conn.execute(
-            "SELECT ref_items.* FROM ref_items "
-            "JOIN ref_sections rs ON rs.id = ref_items.section_id "
-            "JOIN ref_sources src ON src.id = rs.source_id "
-            f"WHERE ref_items.section_id = ? AND {_runtime_ready_item_where('ref_items')} "
-            f"AND ref_items.id IN ({placeholders}){source_language_clause}",
+            f"SELECT {_RUNTIME_ITEM_COLUMNS.format(search_alias='fts')} "
+            "FROM ref_items ri "
+            f"{_runtime_item_policy_joins(item_alias='ri', search_alias='fts')} "
+            f"WHERE {_runtime_item_policy_where(item_alias='ri')} "
+            f"AND ri.section_id = ? AND ri.id IN ({placeholders}){source_language_clause}",
             [section_id, *item_ids, *source_language_params],
         ).fetchall()
-        rows_by_id = {row["id"]: _row_to_ref_item(row) for row in rows}
+        rows_by_id = {row["id"]: _row_to_kb_item(row) for row in rows}
         return [rows_by_id[item_id] for item_id in item_ids if item_id in rows_by_id]
 
-    def get_items_by_keys(self, item_keys: list[str]) -> list[RefItem]:
+    def get_items_by_keys(self, item_keys: list[str]) -> list[KBItemRecord]:
         if not item_keys:
             return []
         placeholders = ",".join("?" * len(item_keys))
-        source_language_clause, source_language_params = self._source_language_clause("src")
+        source_language_clause, source_language_params = self._source_language_clause("fts")
         rows = self._conn.execute(
-            "SELECT ref_items.* FROM ref_items "
-            "JOIN ref_sections rs ON rs.id = ref_items.section_id "
-            "JOIN ref_sources src ON src.id = rs.source_id "
-            f"WHERE {_runtime_ready_item_where('ref_items')} AND ref_items.item_key IN ({placeholders})"
-            f"{source_language_clause}",
+            f"SELECT {_RUNTIME_ITEM_COLUMNS.format(search_alias='fts')} "
+            "FROM ref_items ri "
+            f"{_runtime_item_policy_joins(item_alias='ri', search_alias='fts')} "
+            f"WHERE {_runtime_item_policy_where(item_alias='ri')} "
+            f"AND ri.item_key IN ({placeholders}){source_language_clause}",
             [*item_keys, *source_language_params],
         ).fetchall()
-        rows_by_key = {row["item_key"]: _row_to_ref_item(row) for row in rows}
+        rows_by_key = {row["item_key"]: _row_to_kb_item(row) for row in rows}
         return [rows_by_key[item_key] for item_key in item_keys if item_key in rows_by_key]

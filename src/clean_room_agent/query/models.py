@@ -70,6 +70,8 @@ class FileMetadata:
 class RefItem:
     id: int
     section_id: int
+    source_id: int
+    section_key: str
     item_key: str
     item_type: str
     start_line: int
@@ -82,6 +84,12 @@ class RefItem:
     curated_by: str | None = None
     curated_at: str | None = None
     ordering: int = 0
+    domain: str = ""
+    knowledge_role: str = ""
+    topic_key: str = ""
+    provenance_title: str = ""
+    provenance_path: str = ""
+    runtime_ready: int = 0
 
 
 @dataclass
@@ -103,6 +111,11 @@ class KBManifest:
     source_catalog_json: str
     extractor_versions_json: str
     built_at: str
+    authority_policy_version: str | None = None
+    authority_manifest_hash: str | None = None
+    overlap_curation_version: str | None = None
+    topic_taxonomy_version: str | None = None
+    topic_taxonomy_hash: str | None = None
 
 
 @dataclass
@@ -135,6 +148,8 @@ class KBSection:
 class KBItemRecord:
     id: int
     section_id: int
+    source_id: int
+    section_key: str
     item_key: str
     item_type: str
     start_line: int
@@ -147,14 +162,24 @@ class KBItemRecord:
     curated_by: str | None = None
     curated_at: str | None = None
     ordering: int = 0
-    section_key: str = ""
-    section_title: str = ""
-    section_path: str = ""
+    domain: str = ""
+    knowledge_role: str = ""
+    topic_key: str = ""
+    provenance_title: str = ""
+    provenance_path: str = ""
+    runtime_ready: int = 0
+    authority_band: str = ""
+    priority_rank: int = 0
+    max_items_per_query: int = 0
+    max_items_per_topic: int = 0
+    overlap_role: str = "canonical"
+    cluster_key: str | None = None
+    preferred_item_key: str | None = None
+    preferred_source_id: int | None = None
     section_type: str = ""
     source_name: str | None = None
     source_type: str | None = None
     source_language: str | None = None
-    domain: str | None = None
     concepts: str | None = None
     c_standard: str | None = None
     header: str | None = None

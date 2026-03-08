@@ -12,6 +12,16 @@ class TestGetConnection:
         monkeypatch.setenv("CRA_KB_DATABASE", str((tmp_repo / ".clean_room" / "kb.sqlite").resolve()))
         conn = get_connection("kb", repo_path=tmp_repo)
         assert (tmp_repo / ".clean_room" / "kb.sqlite").exists()
+        tables = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
+            ).fetchall()
+        }
+        assert "kb_source_profiles" in tables
+        assert "kb_source_authority_rules" in tables
+        assert "kb_overlap_clusters" in tables
+        assert "kb_overlap_cluster_items" in tables
         conn.close()
 
     def test_curated_creates_file(self, tmp_repo):

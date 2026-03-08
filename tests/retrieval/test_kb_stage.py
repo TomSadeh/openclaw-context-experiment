@@ -10,6 +10,7 @@ from clean_room_agent.db.kb_queries import (
     insert_ref_section,
     insert_ref_section_metadata,
     refresh_kb_manifest,
+    upsert_kb_source_profile,
     upsert_ref_source,
 )
 from clean_room_agent.db.queries import upsert_repo
@@ -55,6 +56,15 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
         source_language="c",
         path="/tmp/cpp",
         format_="html",
+    )
+    upsert_kb_source_profile(
+        kb_conn,
+        source_id=source_id,
+        default_authority_band="primary",
+        default_priority_rank=10,
+        usage_mode="reference",
+        max_items_per_query=8,
+        max_items_per_topic=2,
     )
 
     parent_key = make_section_key("cppreference", "memory")
@@ -138,6 +148,9 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
         label="memory overview",
         curation_status="curated",
         curated_by="gemini-test",
+        knowledge_role="background",
+        topic_key="c.memory_management.overview",
+        runtime_ready=True,
     )
     insert_ref_item(
         kb_conn,
@@ -152,6 +165,9 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
         label="malloc example",
         curation_status="curated",
         curated_by="gemini-test",
+        knowledge_role="example",
+        topic_key="c.stdlib.malloc",
+        runtime_ready=True,
     )
     insert_ref_item(
         kb_conn,
@@ -166,6 +182,9 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
         label="malloc semantics",
         curation_status="curated",
         curated_by="gemini-test",
+        knowledge_role="api_fact",
+        topic_key="c.stdlib.malloc",
+        runtime_ready=True,
     )
     insert_ref_item(
         kb_conn,
@@ -181,6 +200,9 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
         needs_review=True,
         curation_status="flagged",
         curated_by="gemini-test",
+        knowledge_role="background",
+        topic_key="c.stdlib.malloc",
+        runtime_ready=False,
     )
     insert_ref_item(
         kb_conn,
@@ -195,6 +217,9 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
         label="free example",
         curation_status="curated",
         curated_by="gemini-test",
+        knowledge_role="example",
+        topic_key="c.stdlib.free",
+        runtime_ready=True,
     )
     refresh_kb_manifest(kb_conn, extractor_versions={"kb_test_fixture": "v1"})
     kb_conn.commit()

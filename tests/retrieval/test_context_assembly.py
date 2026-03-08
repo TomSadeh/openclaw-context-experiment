@@ -201,16 +201,6 @@ class TestAssembleContext:
         ]
 
         kb_access = MagicMock()
-        kb_access.get_section_context_batch.return_value = {
-            10: {
-                "section_id": 10,
-                "source_name": "knr2",
-                "source_type": "book",
-                "domain": "stdio",
-                "header": "<stdio.h>",
-                "related_functions": "printf",
-            },
-        }
         kb_access.get_items_by_keys.return_value = [
             SimpleNamespace(
                 id=101,
@@ -220,6 +210,14 @@ class TestAssembleContext:
                 start_line=1,
                 end_line=4,
                 content='#include <stdio.h>\nprintf("hello");',
+                source_name="knr2",
+                source_type="book",
+                source_language="c",
+                domain="stdio",
+                knowledge_role="example",
+                topic_key="c.io.printf",
+                header="<stdio.h>",
+                related_functions="printf",
             ),
             SimpleNamespace(
                 id=102,
@@ -229,6 +227,14 @@ class TestAssembleContext:
                 start_line=5,
                 end_line=8,
                 content="printf writes formatted output.",
+                source_name="knr2",
+                source_type="book",
+                source_language="c",
+                domain="stdio",
+                knowledge_role="background",
+                topic_key="c.io.printf",
+                header="<stdio.h>",
+                related_functions="printf",
             ),
         ]
 
@@ -243,6 +249,7 @@ class TestAssembleContext:
         kb_access.get_items_by_keys.assert_called_once_with(
             ["knr2:ch1#item:0", "knr2:ch1#item:1"]
         )
+        kb_access.get_section_context_batch.assert_not_called()
 
     def test_kb_file_without_selected_items_default_denied(self, task, source_files):
         budget = BudgetConfig(context_window=32768, reserved_tokens=4096)
@@ -262,13 +269,6 @@ class TestAssembleContext:
         ]
 
         kb_access = MagicMock()
-        kb_access.get_section_context_batch.return_value = {
-            10: {
-                "section_id": 10,
-                "source_name": "knr2",
-                "source_type": "book",
-            },
-        }
         kb_access.get_items_by_keys.return_value = []
 
         pkg = assemble_context(ctx, budget, source_files, kb_access=kb_access)
