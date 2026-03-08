@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import time
+from pathlib import Path
 
 from clean_room_agent.knowledge_base.item_extractor import ExtractedItem
 from clean_room_agent.knowledge_base.taxonomy import (
@@ -664,3 +665,79 @@ def _load_section_domains(
     ).fetchall()
     conn.close()
     return {r["section_path"]: r["domain"] for r in rows}
+
+
+# ---------------------------------------------------------------------------
+# Authority rules
+# ---------------------------------------------------------------------------
+
+_AUTHORITY_YAML_PATH = Path(__file__).resolve().parents[3] / "knowledge_base" / "kb_source_authority.yaml"
+
+
+def load_authority_config(path: Path | None = None) -> dict:
+    """Load the authority rules YAML. Returns the parsed dict."""
+    import yaml  # noqa: PLC0415
+
+    p = path or _AUTHORITY_YAML_PATH
+    if not p.exists():
+        raise FileNotFoundError(f"Authority config not found: {p}")
+    with open(p, encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+    if not isinstance(data, dict):
+        raise ValueError(f"Authority config must be a YAML mapping, got {type(data).__name__}")
+    if "rules" not in data:
+        raise ValueError("Authority config missing required 'rules' key")
+    return data
+
+
+def apply_authority_rules(
+    repo_path: str | None = None,
+    *,
+    authority_path: Path | None = None,
+    sources: list[str] | None = None,
+) -> dict[str, int]:
+    """Load authority YAML and apply rules to the KB database.
+
+    Returns dict mapping source_name → number of rules applied.
+    """
+    from pathlib import Path as _Path
+
+    from clean_room_agent.db.connection import get_connection
+    from clean_room_agent.db.kb_queries import upsert_kb_source_authority_rule
+
+    config = load_authority_config(authority_path)
+    rules_by_source = config["rules"]
+
+    rp = _Path(repo_path) if repo_path else _Path(".")
+    conn = get_connection("kb", repo_path=rp)
+
+    # Get source IDs
+    source_rows = conn.execute("SELECT id, name FROM ref_sources").fetchall()
+    source_id_map = {r["name"]: r["id"] for r in source_rows}
+
+    result: dict[str, int] = {}
+    for source_name, rules in rules_by_source.items():
+        if sources is not None and source_name not in sources:
+            continue
+        source_id = source_id_map.get(source_name)
+        if source_id is None:
+            logger.info("Source %s not in DB — skipping authority rules", source_name)
+            continue
+
+        count = 0
+        for rule in rules:
+            upsert_kb_source_authority_rule(
+                conn,
+                source_id=source_id,
+                domain=rule["domain"],
+                knowledge_role=rule["role"],
+                authority_band=rule["band"],
+                priority_rank=rule["rank"],
+            )
+            count += 1
+        result[source_name] = count
+
+    conn.commit()
+    conn.close()
+    logger.info("Applied authority rules: %s", result)
+    return result
