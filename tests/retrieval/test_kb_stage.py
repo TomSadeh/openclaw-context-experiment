@@ -63,8 +63,6 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
         default_authority_band="primary",
         default_priority_rank=10,
         usage_mode="reference",
-        max_items_per_query=8,
-        max_items_per_topic=2,
     )
 
     parent_key = make_section_key("cppreference", "memory")

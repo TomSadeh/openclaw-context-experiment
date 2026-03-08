@@ -2,7 +2,7 @@
 
 import sqlite3
 
-KB_SCHEMA_VERSION = 4
+KB_SCHEMA_VERSION = 5
 
 _REQUIRED_KB_COLUMNS = {
     "kb_manifest": {
@@ -32,8 +32,6 @@ _REQUIRED_KB_COLUMNS = {
         "default_authority_band",
         "default_priority_rank",
         "usage_mode",
-        "max_items_per_query",
-        "max_items_per_topic",
         "notes",
     },
     "kb_source_authority_rules": {
@@ -43,8 +41,6 @@ _REQUIRED_KB_COLUMNS = {
         "knowledge_role",
         "authority_band",
         "priority_rank",
-        "max_items_per_query",
-        "max_items_per_topic",
         "note",
     },
     "ref_sections": {
@@ -149,8 +145,6 @@ def create_kb_schema(conn: sqlite3.Connection) -> None:
             default_authority_band TEXT NOT NULL,
             default_priority_rank INTEGER NOT NULL,
             usage_mode TEXT NOT NULL,
-            max_items_per_query INTEGER NOT NULL,
-            max_items_per_topic INTEGER NOT NULL,
             notes TEXT,
             CHECK (default_authority_band IN ('primary', 'secondary', 'supplementary', 'exclude')),
             CHECK (usage_mode IN ('reference', 'tutorial', 'safety_rules', 'implementation_book'))
@@ -163,8 +157,6 @@ def create_kb_schema(conn: sqlite3.Connection) -> None:
             knowledge_role TEXT NOT NULL,
             authority_band TEXT NOT NULL,
             priority_rank INTEGER NOT NULL,
-            max_items_per_query INTEGER NOT NULL,
-            max_items_per_topic INTEGER NOT NULL,
             note TEXT,
             UNIQUE (source_id, domain, knowledge_role),
             CHECK (authority_band IN ('primary', 'secondary', 'supplementary', 'exclude'))

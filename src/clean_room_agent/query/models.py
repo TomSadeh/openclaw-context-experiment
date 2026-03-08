@@ -170,8 +170,6 @@ class KBItemRecord:
     runtime_ready: int = 0
     authority_band: str = ""
     priority_rank: int = 0
-    max_items_per_query: int = 0
-    max_items_per_topic: int = 0
     overlap_role: str = "canonical"
     cluster_key: str | None = None
     preferred_item_key: str | None = None

@@ -74,8 +74,6 @@ class TestKBSourceAuthorityQueries:
             default_authority_band="primary",
             default_priority_rank=10,
             usage_mode="reference",
-            max_items_per_query=4,
-            max_items_per_topic=2,
             notes="initial",
         )
         upsert_kb_source_profile(
@@ -84,8 +82,6 @@ class TestKBSourceAuthorityQueries:
             default_authority_band="secondary",
             default_priority_rank=20,
             usage_mode="reference",
-            max_items_per_query=3,
-            max_items_per_topic=1,
             notes="updated",
         )
         kb_conn.commit()
@@ -97,7 +93,6 @@ class TestKBSourceAuthorityQueries:
         assert row is not None
         assert row["default_authority_band"] == "secondary"
         assert row["default_priority_rank"] == 20
-        assert row["max_items_per_query"] == 3
         assert row["notes"] == "updated"
 
     def test_upsert_source_authority_rule_insert_and_update(self, kb_conn, kb_section):
@@ -109,8 +104,6 @@ class TestKBSourceAuthorityQueries:
             knowledge_role="api_fact",
             authority_band="primary",
             priority_rank=5,
-            max_items_per_query=2,
-            max_items_per_topic=1,
             note="canonical api facts",
         )
         rule_id_2 = upsert_kb_source_authority_rule(
@@ -120,8 +113,6 @@ class TestKBSourceAuthorityQueries:
             knowledge_role="api_fact",
             authority_band="secondary",
             priority_rank=15,
-            max_items_per_query=1,
-            max_items_per_topic=1,
             note="updated",
         )
         kb_conn.commit()

@@ -416,8 +416,6 @@ def kb_refs(tmp_repo, monkeypatch):
         default_authority_band="primary",
         default_priority_rank=10,
         usage_mode="reference",
-        max_items_per_query=8,
-        max_items_per_topic=2,
     )
     parent_key = make_section_key("cppreference", "library/memory")
     child_key = make_section_key("cppreference", "library/memory/malloc")
@@ -545,8 +543,6 @@ def kb_refs(tmp_repo, monkeypatch):
         default_authority_band="secondary",
         default_priority_rank=20,
         usage_mode="tutorial",
-        max_items_per_query=4,
-        max_items_per_topic=1,
     )
     knr_key = make_section_key("knr2", "ch5")
     knr_section_id = insert_ref_section(

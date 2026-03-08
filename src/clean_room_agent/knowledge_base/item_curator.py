@@ -239,16 +239,21 @@ def _apply_curation(
 
     for idx, item in enumerate(items):
         if idx in merge_indices:
+            # Get the Gemini label for the merged item (for fallback)
+            merge_upd = updates[idx] if idx < len(updates) else {}
+            merge_label = merge_upd.get("label")
+
             # Merge this item's content into the previous or next explanation
             if curated and curated[-1].item_type == "explanation":
-                # Merge into previous explanation
+                # Merge into previous explanation — keep target label, fall back to merge source
+                merged_label = curated[-1].label or merge_label
                 curated[-1] = ExtractedItem(
                     item_type="explanation",
                     start_line=curated[-1].start_line,
                     end_line=item.end_line,
                     content=curated[-1].content + "\n" + item.content,
                     confidence="gemini",
-                    label=curated[-1].label,
+                    label=merged_label,
                     curation_status="curated",
                     knowledge_role=curated[-1].knowledge_role,
                     topic_key=curated[-1].topic_key,
@@ -261,7 +266,7 @@ def _apply_curation(
                     end_line=item.end_line,
                     content=item.content,
                     confidence="gemini",
-                    label=item.label,
+                    label=merge_label or item.label,
                     curation_status="curated",
                     knowledge_role=item.knowledge_role,
                     topic_key=item.topic_key,
@@ -272,6 +277,11 @@ def _apply_curation(
         upd = updates[idx] if idx < len(updates) else {}
         new_type = upd.get("revised_type") or item.item_type
         label = upd.get("label") or item.label
+        if not label:
+            logger.warning(
+                "Gemini did not return a label for item %d — using item_type", idx,
+            )
+            label = f"{new_type} (unlabeled)"
         flagged = upd.get("flagged", False)
         confidence = item.confidence
         if item.confidence == "needs_review" and not flagged:
@@ -472,6 +482,15 @@ def curate_source(
 # Persistence
 # ---------------------------------------------------------------------------
 
+# Source type → profile defaults.  Determines authority ordering, not filtering.
+_SOURCE_TYPE_PROFILES: dict[str, dict] = {
+    "api_reference": {"band": "primary", "rank": 1, "usage": "reference"},
+    "coding_standard": {"band": "primary", "rank": 5, "usage": "safety_rules"},
+    "book": {"band": "primary", "rank": 10, "usage": "tutorial"},
+    "guide": {"band": "secondary", "rank": 20, "usage": "tutorial"},
+}
+
+
 def _save_items_to_db(
     source_name: str,
     results: dict[str, list[ExtractedItem]],
@@ -487,6 +506,7 @@ def _save_items_to_db(
         delete_ref_items_for_section,
         insert_ref_item,
         refresh_kb_manifest,
+        upsert_kb_source_profile,
     )
     from clean_room_agent.knowledge_base.models import make_item_key
 
@@ -496,6 +516,26 @@ def _save_items_to_db(
 
     rp = Path(repo_path) if repo_path else Path(".")
     conn = get_connection("kb", repo_path=rp)
+
+    # Auto-create source profile from source_type
+    source_row = conn.execute(
+        "SELECT id, source_type FROM ref_sources WHERE name = ?",
+        (source_name,),
+    ).fetchone()
+    if source_row is not None:
+        profile = _SOURCE_TYPE_PROFILES.get(source_row["source_type"])
+        if profile is None:
+            raise ValueError(
+                f"No profile mapping for source_type {source_row['source_type']!r}. "
+                f"Add it to _SOURCE_TYPE_PROFILES."
+            )
+        upsert_kb_source_profile(
+            conn,
+            source_id=source_row["id"],
+            default_authority_band=profile["band"],
+            default_priority_rank=profile["rank"],
+            usage_mode=profile["usage"],
+        )
 
     # Look up section IDs
     section_rows = conn.execute(

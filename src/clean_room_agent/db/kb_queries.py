@@ -50,8 +50,6 @@ def upsert_kb_source_profile(
     default_authority_band: str,
     default_priority_rank: int,
     usage_mode: str,
-    max_items_per_query: int,
-    max_items_per_topic: int,
     notes: str | None = None,
 ) -> None:
     """Insert or update the default runtime authority profile for a KB source."""
@@ -67,23 +65,18 @@ def upsert_kb_source_profile(
         )
     conn.execute(
         "INSERT INTO kb_source_profiles "
-        "(source_id, default_authority_band, default_priority_rank, usage_mode, "
-        "max_items_per_query, max_items_per_topic, notes) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?) "
+        "(source_id, default_authority_band, default_priority_rank, usage_mode, notes) "
+        "VALUES (?, ?, ?, ?, ?) "
         "ON CONFLICT(source_id) DO UPDATE SET "
         "default_authority_band = excluded.default_authority_band, "
         "default_priority_rank = excluded.default_priority_rank, "
         "usage_mode = excluded.usage_mode, "
-        "max_items_per_query = excluded.max_items_per_query, "
-        "max_items_per_topic = excluded.max_items_per_topic, "
         "notes = excluded.notes",
         (
             source_id,
             default_authority_band,
             default_priority_rank,
             usage_mode,
-            max_items_per_query,
-            max_items_per_topic,
             notes,
         ),
     )
@@ -97,8 +90,6 @@ def upsert_kb_source_authority_rule(
     knowledge_role: str,
     authority_band: str,
     priority_rank: int,
-    max_items_per_query: int,
-    max_items_per_topic: int,
     note: str | None = None,
 ) -> int:
     """Insert or update a domain-and-role-specific authority rule for a KB source."""
@@ -115,14 +106,11 @@ def upsert_kb_source_authority_rule(
     if row:
         conn.execute(
             "UPDATE kb_source_authority_rules SET "
-            "authority_band = ?, priority_rank = ?, max_items_per_query = ?, "
-            "max_items_per_topic = ?, note = ? "
+            "authority_band = ?, priority_rank = ?, note = ? "
             "WHERE id = ?",
             (
                 authority_band,
                 priority_rank,
-                max_items_per_query,
-                max_items_per_topic,
                 note,
                 row["id"],
             ),
@@ -137,8 +125,6 @@ def upsert_kb_source_authority_rule(
             "knowledge_role",
             "authority_band",
             "priority_rank",
-            "max_items_per_query",
-            "max_items_per_topic",
             "note",
         ],
         [
@@ -147,8 +133,6 @@ def upsert_kb_source_authority_rule(
             knowledge_role,
             authority_band,
             priority_rank,
-            max_items_per_query,
-            max_items_per_topic,
             note,
         ],
     )

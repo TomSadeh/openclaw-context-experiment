@@ -26,8 +26,6 @@ _RUNTIME_ITEM_COLUMNS = (
     "{search_alias}.related_functions AS related_functions, "
     "COALESCE(sar.authority_band, sp.default_authority_band) AS authority_band, "
     "COALESCE(sar.priority_rank, sp.default_priority_rank) AS priority_rank, "
-    "COALESCE(sar.max_items_per_query, sp.max_items_per_query) AS max_items_per_query, "
-    "COALESCE(sar.max_items_per_topic, sp.max_items_per_topic) AS max_items_per_topic, "
     "COALESCE(oci.overlap_role, 'canonical') AS overlap_role, "
     "oc.cluster_key AS cluster_key, "
     "oc.preferred_item_key AS preferred_item_key, "
