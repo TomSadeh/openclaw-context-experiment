@@ -10,7 +10,8 @@ __pycache__/
 .claude/settings.local.json
 .clean_room/
 .ck/
-knowledge_base/
+/knowledge_base/*
+!/knowledge_base/topic_taxonomy_draft.yaml
 .pytest_temp*/
 .pytest_tmp*/
 ptmp_*/
