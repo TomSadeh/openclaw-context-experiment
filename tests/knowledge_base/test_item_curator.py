@@ -319,6 +319,7 @@ class TestAuthorityConfig:
 
         config = load_authority_config()
         assert "rules" in config
+        assert "descriptions" in config
         assert "version" in config
 
     def test_has_knr2_rules(self):
@@ -331,6 +332,7 @@ class TestAuthorityConfig:
         roles = {r["role"] for r in rules}
         assert "example" in roles
         assert "api_fact" in roles
+        assert config["descriptions"]["knr2"]
 
     def test_missing_file_raises(self, tmp_path):
         from clean_room_agent.knowledge_base.item_curator import load_authority_config

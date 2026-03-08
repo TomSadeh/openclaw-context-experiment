@@ -11,8 +11,8 @@ __pycache__/
 .clean_room/
 .ck/
 /knowledge_base/*
-!/knowledge_base/topic_taxonomy_draft.yaml
-!/knowledge_base/kb_source_authority.yaml
+!/knowledge_base/topic_taxonomy_draft.toml
+!/knowledge_base/kb_source_authority.toml
 .pytest_temp*/
 .pytest_tmp*/
 ptmp_*/

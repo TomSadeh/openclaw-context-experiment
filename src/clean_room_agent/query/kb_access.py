@@ -6,7 +6,7 @@ import dataclasses
 import sqlite3
 from typing import Callable, TypeVar
 
-from clean_room_agent.query.models import KBItemRecord, KBManifest, KBSection
+from clean_room_agent.query.models import KBItemRecord, KBManifest, KBSection, KBSourceProfile
 
 _T = TypeVar("_T")
 _IN_CHUNK_SIZE = 900
@@ -44,6 +44,7 @@ def _make_row_converter(dc_type: type[_T]) -> Callable[[sqlite3.Row], _T]:
 
 _row_to_manifest = _make_row_converter(KBManifest)
 _row_to_kb_item = _make_row_converter(KBItemRecord)
+_row_to_kb_source = _make_row_converter(KBSourceProfile)
 
 
 def _escape_like(value: str) -> str:
@@ -128,6 +129,46 @@ class KBAccess:
             )
         return _row_to_manifest(row)
 
+    def get_runtime_source_profiles(self) -> dict[int, KBSourceProfile]:
+        """Return runtime-visible source profiles keyed by source_id."""
+        source_language_clause, source_language_params = self._source_language_clause("src")
+        rows = self._conn.execute(
+            "SELECT src.id AS source_id, src.name AS source_name, src.source_type, "
+            "src.source_language, sp_outer.default_authority_band, "
+            "sp_outer.default_priority_rank, sp_outer.usage_mode, sp_outer.notes "
+            "FROM ref_sources src "
+            "JOIN kb_source_profiles sp_outer ON sp_outer.source_id = src.id "
+            f"WHERE EXISTS ("
+            "SELECT 1 FROM ref_items ri "
+            f"{_runtime_item_policy_joins(item_alias='ri', search_alias='fts')} "
+            f"WHERE {_runtime_item_policy_where(item_alias='ri')} AND ri.source_id = src.id"
+            f"){source_language_clause} "
+            "ORDER BY src.name",
+            source_language_params,
+        ).fetchall()
+        return {
+            row["source_id"]: _row_to_kb_source(row)
+            for row in rows
+        }
+
+    def get_topic_coverage(self) -> dict[str, dict[int, int]]:
+        """Return {topic_key: {source_id: item_count}} for runtime-visible items."""
+        source_language_clause, source_language_params = self._source_language_clause("fts")
+        rows = self._conn.execute(
+            "SELECT ri.topic_key, ri.source_id, COUNT(*) AS item_count "
+            "FROM ref_items ri "
+            f"{_runtime_item_policy_joins(item_alias='ri', search_alias='fts')} "
+            f"WHERE {_runtime_item_policy_where(item_alias='ri')} "
+            f"AND ri.topic_key != ''{source_language_clause} "
+            "GROUP BY ri.topic_key, ri.source_id "
+            "ORDER BY ri.topic_key, ri.source_id",
+            source_language_params,
+        ).fetchall()
+        coverage: dict[str, dict[int, int]] = {}
+        for row in rows:
+            coverage.setdefault(row["topic_key"], {})[row["source_id"]] = row["item_count"]
+        return coverage
+
     def _search_sections(
         self,
         where_clause: str,
@@ -199,6 +240,50 @@ class KBAccess:
 
     def search_by_source_type(self, source_type: str) -> list[KBItemRecord]:
         return self._search_items("lower(fts.source_type) = lower(?)", [source_type])
+
+    def get_items_by_topic_keys(
+        self,
+        topic_keys: list[str],
+        *,
+        roles: list[str] | None = None,
+        source_ids: list[int] | None = None,
+    ) -> list[KBItemRecord]:
+        """Retrieve runtime-visible items matching topic keys."""
+        normalized_topics = [topic_key for topic_key in topic_keys if topic_key]
+        if not normalized_topics:
+            return []
+        unique_topics = list(dict.fromkeys(normalized_topics))
+        clauses = [f"ri.topic_key IN ({','.join('?' * len(unique_topics))})"]
+        params: list[object] = list(unique_topics)
+        if roles is not None:
+            normalized_roles = [role for role in roles if role]
+            if not normalized_roles:
+                return []
+            clauses.append(
+                f"lower(ri.knowledge_role) IN ({','.join('?' * len(normalized_roles))})"
+            )
+            params.extend(role.lower() for role in normalized_roles)
+        if source_ids is not None:
+            normalized_source_ids = list(dict.fromkeys(source_ids))
+            if not normalized_source_ids:
+                return []
+            clauses.append(
+                f"ri.source_id IN ({','.join('?' * len(normalized_source_ids))})"
+            )
+            params.extend(normalized_source_ids)
+        return self._search_items(
+            " AND ".join(clauses),
+            params,
+            order_by=(
+                "CASE COALESCE(sar.authority_band, sp.default_authority_band) "
+                "WHEN 'primary' THEN 0 WHEN 'secondary' THEN 1 "
+                "WHEN 'supplementary' THEN 2 ELSE 3 END, "
+                "CASE COALESCE(oci.overlap_role, 'canonical') "
+                "WHEN 'canonical' THEN 0 WHEN 'complementary' THEN 1 ELSE 2 END, "
+                "COALESCE(sar.priority_rank, sp.default_priority_rank), "
+                "ri.topic_key, fts.source_name, ri.provenance_path, ri.ordering, ri.item_key"
+            ),
+        )
 
     def search_by_keywords(self, terms: list[str], *, limit: int | None = None) -> list[KBItemRecord]:
         normalized = [term.strip() for term in terms if term.strip()]

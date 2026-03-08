@@ -238,7 +238,16 @@ def kb_stage_fixture(tmp_repo, monkeypatch):
 class TestKBRetrievalStage:
     def test_stage_includes_relevant_kb_items_grouped_by_section(self, kb_stage_fixture):
         kb, kb_access, repo_id, ids = kb_stage_fixture
-        llm = _mock_binary_llm({"malloc example": "yes", "free example": "yes"})
+        llm = _mock_binary_llm(
+            {
+                "Category: stdlib": "yes",
+                "Category: memory": "no",
+                "Topic: c.stdlib.malloc": "yes",
+                "Topic: c.stdlib.free": "yes",
+                "malloc example": "yes",
+                "free example": "yes",
+            }
+        )
         task = TaskQuery(
             raw_task="Implement allocator wrappers using malloc and free from <stdlib.h>",
             task_id="kb-1",
@@ -255,6 +264,9 @@ class TestKBRetrievalStage:
         assert ids["malloc_key"] in section_keys
         assert ids["free_key"] in section_keys
         assert out.kb_build_id
+        assert ctx.kb_selected_source_ids
+        assert ctx.kb_selected_categories == ["c:stdlib"]
+        assert ctx.kb_selected_topic_keys == ["c.stdlib.malloc", "c.stdlib.free"]
 
         malloc_selection = next(selection for selection in out.kb_selections if selection.section_key == ids["malloc_key"])
         free_selection = next(selection for selection in out.kb_selections if selection.section_key == ids["free_key"])
@@ -264,7 +276,15 @@ class TestKBRetrievalStage:
 
     def test_stage_does_not_auto_include_parent_sections(self, kb_stage_fixture):
         kb, kb_access, repo_id, ids = kb_stage_fixture
-        llm = _mock_binary_llm({"malloc example": "yes", "memory overview": "no"})
+        llm = _mock_binary_llm(
+            {
+                "Category: stdlib": "yes",
+                "Category: memory": "no",
+                "Topic: c.stdlib.malloc": "yes",
+                "malloc example": "yes",
+                "memory overview": "no",
+            }
+        )
         task = TaskQuery(
             raw_task="Use malloc safely",
             task_id="kb-2",
@@ -283,7 +303,18 @@ class TestKBRetrievalStage:
 
     def test_candidate_cap_logs_dropped_items(self, kb_stage_fixture, caplog):
         kb, kb_access, repo_id, ids = kb_stage_fixture
-        llm = _mock_binary_llm({"malloc example": "yes", "free example": "yes", "memory overview": "yes"})
+        llm = _mock_binary_llm(
+            {
+                "Category: stdlib": "yes",
+                "Category: memory": "yes",
+                "Topic: c.stdlib.malloc": "yes",
+                "Topic: c.stdlib.free": "yes",
+                "Topic: c.memory_management.overview": "yes",
+                "malloc example": "yes",
+                "free example": "yes",
+                "memory overview": "yes",
+            }
+        )
         task = TaskQuery(
             raw_task="malloc free memory allocation chapter",
             task_id="kb-3",

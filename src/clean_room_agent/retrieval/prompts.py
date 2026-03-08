@@ -58,3 +58,21 @@ KB_BINARY_SYSTEM = (
     "curated knowledge-base item, answer whether this item is needed to complete the task. "
     "Respond with ONLY \"yes\" or \"no\"."
 )
+
+KB_SOURCE_BINARY_SYSTEM = (
+    "You are Jane, a knowledge-base source relevance classifier. Given a coding task and one "
+    "reference source description, answer whether this source is relevant to solving the task. "
+    "Respond with ONLY \"yes\" or \"no\"."
+)
+
+KB_CATEGORY_BINARY_SYSTEM = (
+    "You are Jane, a knowledge-base topic-category relevance classifier. Given a coding task and one "
+    "topic category with its subtopics, answer whether this category is relevant to solving the task. "
+    "Respond with ONLY \"yes\" or \"no\"."
+)
+
+KB_TOPIC_BINARY_SYSTEM = (
+    "You are Jane, a knowledge-base topic relevance classifier. Given a coding task and one "
+    "specific topic key, answer whether this topic is relevant to solving the task. "
+    "Respond with ONLY \"yes\" or \"no\"."
+)

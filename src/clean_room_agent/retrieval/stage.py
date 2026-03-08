@@ -74,6 +74,9 @@ class StageContext:
     classified_symbols: list[ClassifiedSymbol] = field(default_factory=list)
     kb_build_id: str = ""
     kb_selections: list[KBSectionSelection] = field(default_factory=list)
+    kb_selected_source_ids: list[int] | None = None
+    kb_selected_categories: list[str] | None = None
+    kb_selected_topic_keys: list[str] | None = None
     tokens_used: int = 0
     stage_timings: dict[str, int] = field(default_factory=dict)
     # Ephemeral per-run config; NOT serialized to session DB.
@@ -125,6 +128,9 @@ class StageContext:
             "kb_selections": [
                 selection.to_dict() for selection in self.kb_selections
             ],
+            "kb_selected_source_ids": None if self.kb_selected_source_ids is None else list(self.kb_selected_source_ids),
+            "kb_selected_categories": None if self.kb_selected_categories is None else list(self.kb_selected_categories),
+            "kb_selected_topic_keys": None if self.kb_selected_topic_keys is None else list(self.kb_selected_topic_keys),
             "tokens_used": self.tokens_used,
             "stage_timings": self.stage_timings,
         }
@@ -134,9 +140,9 @@ class StageContext:
         """Deserialize from dict (session DB recovery).
 
         Required keys: repo_id, repo_path, scoped_files, included_file_ids,
-        classified_symbols, kb_build_id, kb_selections, tokens_used,
-        stage_timings.
-        Missing required keys raise KeyError.
+        classified_symbols, kb_build_id, kb_selections, tokens_used, stage_timings.
+        KB topic-cache fields are optional for backward compatibility with
+        older archived session payloads.
         """
         from clean_room_agent.retrieval.dataclasses import ClassifiedSymbol, ScopedFile
 
@@ -155,6 +161,12 @@ class StageContext:
             KBSectionSelection.from_dict(selection)
             for selection in data["kb_selections"]
         ]
+        selected_source_ids = data.get("kb_selected_source_ids")
+        ctx.kb_selected_source_ids = None if selected_source_ids is None else list(selected_source_ids)
+        selected_categories = data.get("kb_selected_categories")
+        ctx.kb_selected_categories = None if selected_categories is None else list(selected_categories)
+        selected_topic_keys = data.get("kb_selected_topic_keys")
+        ctx.kb_selected_topic_keys = None if selected_topic_keys is None else list(selected_topic_keys)
         ctx.tokens_used = data["tokens_used"]
         ctx.stage_timings = data["stage_timings"]
         return ctx
@@ -234,7 +246,6 @@ _RETRIEVAL_DEFAULTS: dict[str, int | float] = {
     "min_composite_score": 0.3,
     "max_group_size": 8,
     "max_kb_candidates": 30,
-    "max_kb_domains": 4,
     "max_kb_functions": 8,
     "max_kb_headers": 4,
     "max_kb_keywords": 8,

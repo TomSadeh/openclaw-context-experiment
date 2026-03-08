@@ -119,6 +119,18 @@ class KBManifest:
 
 
 @dataclass
+class KBSourceProfile:
+    source_id: int
+    source_name: str
+    source_type: str
+    source_language: str
+    default_authority_band: str
+    default_priority_rank: int
+    usage_mode: str
+    notes: str | None = None
+
+
+@dataclass
 class KBSection:
     id: int
     source_id: int

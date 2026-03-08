@@ -1,4 +1,4 @@
-"""Knowledge-base retrieval stage: curated-item search plus binary judgment."""
+﻿"""Knowledge-base retrieval stage: hierarchical topic selection plus per-item judgment."""
 
 from __future__ import annotations
 
@@ -6,14 +6,21 @@ import logging
 import re
 from dataclasses import dataclass
 
-from clean_room_agent.knowledge_base.metadata import _DOMAIN_KEYWORDS, _STDLIB_FUNCTIONS
+from clean_room_agent.knowledge_base.authority import get_source_descriptions, load_authority_config
+from clean_room_agent.knowledge_base.metadata import _STDLIB_FUNCTIONS
+from clean_room_agent.knowledge_base.taxonomy import get_category_hierarchy, load_taxonomy
 from clean_room_agent.llm.client import LLMClient
 from clean_room_agent.query.api import KnowledgeBase
 from clean_room_agent.query.kb_access import KBAccess
-from clean_room_agent.query.models import KBItemRecord
+from clean_room_agent.query.models import KBItemRecord, KBSourceProfile
 from clean_room_agent.retrieval.batch_judgment import run_binary_judgment
 from clean_room_agent.retrieval.dataclasses import TaskQuery
-from clean_room_agent.retrieval.prompts import KB_BINARY_SYSTEM
+from clean_room_agent.retrieval.prompts import (
+    KB_BINARY_SYSTEM,
+    KB_CATEGORY_BINARY_SYSTEM,
+    KB_SOURCE_BINARY_SYSTEM,
+    KB_TOPIC_BINARY_SYSTEM,
+)
 from clean_room_agent.retrieval.stage import (
     KBSectionSelection,
     StageContext,
@@ -25,7 +32,6 @@ from clean_room_agent.token_estimation import validate_prompt_budget
 logger = logging.getLogger(__name__)
 
 MAX_KB_CANDIDATES = 30
-MAX_KB_DOMAINS = 4
 MAX_KB_FUNCTIONS = 8
 MAX_KB_HEADERS = 4
 MAX_KB_KEYWORDS = 8
@@ -36,6 +42,32 @@ _HEADER_RE = re.compile(r"<([a-zA-Z0-9_.-]+\.h)>")
 _FUNC_CALL_RE = re.compile(r"\b([a-z_][a-z0-9_]*)\s*\(", re.IGNORECASE)
 _WORD_RE = re.compile(r"\b[a-z_][a-z0-9_]{2,}\b", re.IGNORECASE)
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
+
+
+@dataclass(frozen=True)
+class KBSourceCandidate:
+    profile: KBSourceProfile
+    description: str
+
+    @property
+    def source_id(self) -> int:
+        return self.profile.source_id
+
+
+@dataclass(frozen=True)
+class KBTopicCategory:
+    language: str
+    name: str
+    topic_keys: tuple[str, ...]
+
+    @property
+    def cache_key(self) -> str:
+        return f"{self.language}:{self.name}"
+
+
+@dataclass(frozen=True)
+class KBTopicCandidate:
+    topic_key: str
 
 
 @dataclass(frozen=True)
@@ -72,6 +104,13 @@ class KBItemCandidate:
     @property
     def reason(self) -> str:
         return "; ".join(self.reasons)
+
+
+def invalidate_kb_topic_cache(context: StageContext) -> None:
+    """Clear cached KB topic selection, forcing recomputation."""
+    context.kb_selected_source_ids = None
+    context.kb_selected_categories = None
+    context.kb_selected_topic_keys = None
 
 
 def _source_type_boost(task_type: str, source_type: str | None) -> int:
@@ -129,17 +168,6 @@ def _task_contains_keyword(text: str, tokens: set[str], keyword: str) -> bool:
     return normalized in tokens
 
 
-def _extract_domain_signals(task: TaskQuery, *, max_domains: int) -> list[str]:
-    text, tokens = _normalized_task_text(task)
-    scored: list[tuple[str, int]] = []
-    for domain, keywords in _DOMAIN_KEYWORDS.items():
-        score = sum(1 for keyword in keywords if _task_contains_keyword(text, tokens, keyword))
-        if score > 0:
-            scored.append((domain, score))
-    scored.sort(key=lambda item: (-item[1], item[0]))
-    return [domain for domain, _score in scored[:max_domains]]
-
-
 def _extract_function_signals(task: TaskQuery, *, max_functions: int) -> list[str]:
     text = task.raw_task.lower()
     called = {match.group(1).lower() for match in _FUNC_CALL_RE.finditer(text)}
@@ -157,46 +185,274 @@ def _extract_keyword_signals(task: TaskQuery, *, max_keywords: int) -> list[str]
     return sorted(task.keywords, key=len, reverse=True)[:max_keywords]
 
 
-def _find_kb_candidates(
+def _csv_contains(field: str | None, value: str) -> bool:
+    if not field:
+        return False
+    normalized_value = value.strip().lower()
+    return normalized_value in {
+        part.strip().lower()
+        for part in field.split(",")
+        if part.strip()
+    }
+
+
+def _normalized_item_text(item: KBItemRecord) -> tuple[str, set[str]]:
+    text_parts = [
+        item.label or "",
+        item.content,
+        item.provenance_title,
+        item.topic_key,
+        item.concepts or "",
+        item.related_functions or "",
+        item.header or "",
+    ]
+    text = "\n".join(text_parts).lower()
+    return text, set(_TOKEN_RE.findall(text))
+
+
+def _item_matches_query_terms(item: KBItemRecord, terms: list[str]) -> bool:
+    text, tokens = _normalized_item_text(item)
+    return any(_task_contains_keyword(text, tokens, term) for term in terms)
+
+
+def _topic_has_coverage(coverage: dict[str, dict[int, int]], topic_key: str, source_ids: list[int]) -> bool:
+    topic_coverage = coverage.get(topic_key, {})
+    return any(topic_coverage.get(source_id, 0) > 0 for source_id in source_ids)
+
+
+def _format_source_candidate(candidate: KBSourceCandidate) -> str:
+    profile = candidate.profile
+    return (
+        f"Source: {profile.source_name}\n"
+        f"Type: {profile.source_type}\n"
+        f"Language: {profile.source_language}\n"
+        f"Usage mode: {profile.usage_mode}\n"
+        f"Default authority: {profile.default_authority_band} (rank {profile.default_priority_rank})\n"
+        f"Description: {candidate.description}"
+    )
+
+
+def _format_category_candidate(candidate: KBTopicCategory) -> str:
+    topic_names = ", ".join(topic_key.split(".")[-1] for topic_key in candidate.topic_keys)
+    return (
+        f"Language: {candidate.language}\n"
+        f"Category: {candidate.name}\n"
+        f"Subtopics: {topic_names}"
+    )
+
+
+def _format_topic_candidate(candidate: KBTopicCandidate) -> str:
+    return f"Topic: {candidate.topic_key}"
+
+
+def _select_relevant_sources(
     task: TaskQuery,
+    source_descriptions: dict[str, str],
+    source_profiles: dict[int, KBSourceProfile],
+    llm: LLMClient,
+) -> list[int]:
+    if not source_profiles:
+        return []
+    if len(source_profiles) <= 1:
+        return sorted(source_profiles)
+
+    candidates: list[KBSourceCandidate] = []
+    for profile in sorted(source_profiles.values(), key=lambda item: item.source_name):
+        description = source_descriptions.get(profile.source_name)
+        if description is None:
+            raise RuntimeError(
+                f"KB authority config is missing a description for runtime-visible source {profile.source_name!r}."
+            )
+        candidates.append(KBSourceCandidate(profile=profile, description=description))
+
+    task_header = f"Task: {task.raw_task}\nIntent: {task.intent_summary}\n\n"
+    verdict_map, omitted = run_binary_judgment(
+        candidates,
+        system_prompt=KB_SOURCE_BINARY_SYSTEM,
+        task_context=task_header,
+        llm=llm,
+        format_item=_format_source_candidate,
+        stage_name="kb_source_selection",
+        item_key=lambda candidate: candidate.source_id,
+        default_action="irrelevant",
+        sub_stage="kb_source_selection",
+    )
+    if omitted:
+        logger.info(
+            "KB source selection default-denied %d/%d sources after parse failures: %s",
+            len(omitted),
+            len(candidates),
+            sorted(omitted),
+        )
+    return [candidate.source_id for candidate in candidates if verdict_map[candidate.source_id]]
+
+
+def _build_category_candidates(
+    taxonomy: dict,
+    source_profiles: dict[int, KBSourceProfile],
+    coverage: dict[str, dict[int, int]],
+) -> list[KBTopicCategory]:
+    coverage_languages = {topic_key.split(".", 1)[0] for topic_key in coverage}
+    source_languages = {profile.source_language.lower() for profile in source_profiles.values()}
+    active_languages = sorted(source_languages | coverage_languages)
+
+    candidates: list[KBTopicCategory] = []
+    for language in active_languages:
+        hierarchy = get_category_hierarchy(taxonomy, language)
+        if not hierarchy:
+            if language in coverage_languages:
+                raise RuntimeError(
+                    f"Topic taxonomy has no category hierarchy for runtime-visible language {language!r}."
+                )
+            continue
+        for category_name, topic_keys in sorted(hierarchy.items()):
+            candidates.append(
+                KBTopicCategory(
+                    language=language,
+                    name=category_name,
+                    topic_keys=tuple(topic_keys),
+                )
+            )
+    return candidates
+
+
+def _select_relevant_categories(
+    task: TaskQuery,
+    category_candidates: list[KBTopicCategory],
+    coverage: dict[str, dict[int, int]],
+    surviving_source_ids: list[int],
+    llm: LLMClient,
+) -> list[KBTopicCategory]:
+    gated = [
+        candidate
+        for candidate in category_candidates
+        if any(_topic_has_coverage(coverage, topic_key, surviving_source_ids) for topic_key in candidate.topic_keys)
+    ]
+    if not gated:
+        return []
+
+    task_header = f"Task: {task.raw_task}\nIntent: {task.intent_summary}\n\n"
+    verdict_map, omitted = run_binary_judgment(
+        gated,
+        system_prompt=KB_CATEGORY_BINARY_SYSTEM,
+        task_context=task_header,
+        llm=llm,
+        format_item=_format_category_candidate,
+        stage_name="kb_category_selection",
+        item_key=lambda candidate: candidate.cache_key,
+        default_action="irrelevant",
+        sub_stage="kb_category_selection",
+    )
+    if omitted:
+        logger.info(
+            "KB category selection default-denied %d/%d categories after parse failures: %s",
+            len(omitted),
+            len(gated),
+            sorted(omitted),
+        )
+    return [candidate for candidate in gated if verdict_map[candidate.cache_key]]
+
+
+def _select_relevant_subtopics(
+    task: TaskQuery,
+    surviving_categories: list[KBTopicCategory],
+    coverage: dict[str, dict[int, int]],
+    surviving_source_ids: list[int],
+    llm: LLMClient,
+) -> list[str]:
+    gated = [
+        KBTopicCandidate(topic_key=topic_key)
+        for category in surviving_categories
+        for topic_key in category.topic_keys
+        if _topic_has_coverage(coverage, topic_key, surviving_source_ids)
+    ]
+    if not gated:
+        return []
+
+    task_header = f"Task: {task.raw_task}\nIntent: {task.intent_summary}\n\n"
+    verdict_map, omitted = run_binary_judgment(
+        gated,
+        system_prompt=KB_TOPIC_BINARY_SYSTEM,
+        task_context=task_header,
+        llm=llm,
+        format_item=_format_topic_candidate,
+        stage_name="kb_topic_selection",
+        item_key=lambda candidate: candidate.topic_key,
+        default_action="irrelevant",
+        sub_stage="kb_topic_selection",
+    )
+    if omitted:
+        logger.info(
+            "KB topic selection default-denied %d/%d topics after parse failures: %s",
+            len(omitted),
+            len(gated),
+            sorted(omitted),
+        )
+    return [candidate.topic_key for candidate in gated if verdict_map[candidate.topic_key]]
+
+
+def _materialize_topic_items(
+    context: StageContext,
     kb_access: KBAccess,
     *,
+    roles: list[str] | None = None,
+) -> list[KBItemRecord]:
+    topic_keys = context.kb_selected_topic_keys
+    if topic_keys is None:
+        raise RuntimeError("KB topic materialization requires cached topic keys.")
+    if not topic_keys:
+        return []
+    source_ids = context.kb_selected_source_ids
+    if source_ids is None:
+        raise RuntimeError("KB topic materialization requires cached source ids.")
+    return kb_access.get_items_by_topic_keys(topic_keys, roles=roles, source_ids=source_ids)
+
+
+def _find_kb_candidates(
+    task: TaskQuery,
+    topic_items: list[KBItemRecord],
+    *,
     max_candidates: int,
-    max_domains: int,
     max_functions: int,
     max_headers: int,
     max_keywords: int,
 ) -> list[KBItemCandidate]:
-    domains = _extract_domain_signals(task, max_domains=max_domains)
+    if not topic_items:
+        return []
+
     functions = _extract_function_signals(task, max_functions=max_functions)
     headers = _extract_header_signals(task, max_headers=max_headers)
     keywords = _extract_keyword_signals(task, max_keywords=max_keywords)
+    query_terms = keywords + functions + [header.strip("<>") for header in headers]
 
     candidates: list[KBItemCandidate] = []
-
-    for domain in domains:
-        for item in kb_access.search_by_domain(domain):
-            candidates.append(KBItemCandidate(item=item, score=60, reasons=(f"domain={domain}",)))
-
-    for function_name in functions:
-        for item in kb_access.search_by_function(function_name):
-            candidates.append(KBItemCandidate(item=item, score=120, reasons=(f"related_function={function_name}",)))
-
-    for header in headers:
-        for item in kb_access.search_by_header(header):
-            candidates.append(KBItemCandidate(item=item, score=110, reasons=(f"header={header}",)))
-
-    for keyword in keywords:
-        for item in kb_access.search_by_concept(keyword):
-            candidates.append(KBItemCandidate(item=item, score=85, reasons=(f"concept={keyword}",)))
-
-    if keywords:
-        query_terms = keywords + functions + [header.strip("<>") for header in headers]
-        for item in kb_access.search_by_keywords(query_terms, limit=None):
-            candidates.append(KBItemCandidate(item=item, score=45, reasons=("text_match",)))
-
-    if not candidates:
-        return []
+    for item in topic_items:
+        candidates.append(
+            KBItemCandidate(item=item, score=80, reasons=(f"topic={item.topic_key}",))
+        )
+        for function_name in functions:
+            if _csv_contains(item.related_functions, function_name):
+                candidates.append(
+                    KBItemCandidate(
+                        item=item,
+                        score=120,
+                        reasons=(f"related_function={function_name}",),
+                    )
+                )
+        for header in headers:
+            if _csv_contains(item.header, header):
+                candidates.append(
+                    KBItemCandidate(item=item, score=110, reasons=(f"header={header}",))
+                )
+        for keyword in keywords:
+            if _csv_contains(item.concepts, keyword):
+                candidates.append(
+                    KBItemCandidate(item=item, score=85, reasons=(f"concept={keyword}",))
+                )
+        if query_terms and _item_matches_query_terms(item, query_terms):
+            candidates.append(
+                KBItemCandidate(item=item, score=45, reasons=("text_match",))
+            )
 
     ranked = _merge_ranked_candidates(candidates)
     boosted = [
@@ -296,47 +552,6 @@ def _judge_kb_candidates(
     return [candidate for candidate in budget_kept if verdict_map[candidate.item_key]]
 
 
-def _merge_kb_selections(
-    existing: list[KBSectionSelection],
-    additions: list[KBSectionSelection],
-) -> list[KBSectionSelection]:
-    merged: dict[str, KBSectionSelection] = {selection.section_key: selection for selection in existing}
-    for selection in additions:
-        previous = merged.get(selection.section_key)
-        if previous is None:
-            merged[selection.section_key] = selection
-            continue
-
-        item_pairs: dict[str, int] = {
-            item_key: item_id
-            for item_key, item_id in zip(previous.selected_item_keys, previous.selected_item_ids)
-        }
-        for item_key, item_id in zip(selection.selected_item_keys, selection.selected_item_ids):
-            item_pairs.setdefault(item_key, item_id)
-
-        if selection.tier < previous.tier:
-            reason = selection.reason
-            tier = selection.tier
-        else:
-            reason = previous.reason
-            tier = previous.tier
-
-        merged[selection.section_key] = KBSectionSelection(
-            section_id=selection.section_id,
-            section_key=selection.section_key,
-            source_name=selection.source_name,
-            section_path=selection.section_path,
-            display_path=selection.display_path,
-            tier=tier,
-            reason=reason,
-            parent_section_key=selection.parent_section_key or previous.parent_section_key,
-            selected_item_ids=list(item_pairs.values()),
-            selected_item_keys=list(item_pairs.keys()),
-        )
-
-    return sorted(merged.values(), key=lambda selection: (selection.tier, selection.display_path, selection.section_key))
-
-
 def _group_selected_items(candidates: list[KBItemCandidate]) -> list[KBSectionSelection]:
     grouped: dict[str, list[KBItemCandidate]] = {}
     for candidate in candidates:
@@ -346,29 +561,36 @@ def _group_selected_items(candidates: list[KBItemCandidate]) -> list[KBSectionSe
     for section_key, section_candidates in grouped.items():
         ordered_candidates = sorted(section_candidates, key=lambda candidate: candidate.item.ordering)
         first = ordered_candidates[0]
-        selections.append(KBSectionSelection(
-            section_id=first.section_id,
-            section_key=first.section_key,
-            source_name=first.source_name,
-            section_path=first.section_path,
-            display_path=first.display_path,
-            tier=4,
-            reason="kb_retrieval: " + "; ".join(
-                sorted({reason for candidate in ordered_candidates for reason in candidate.reasons})
-            ),
-            parent_section_key=None,
-            selected_item_ids=[candidate.item.id for candidate in ordered_candidates],
-            selected_item_keys=[candidate.item_key for candidate in ordered_candidates],
-        ))
+        selections.append(
+            KBSectionSelection(
+                section_id=first.section_id,
+                section_key=first.section_key,
+                source_name=first.source_name,
+                section_path=first.section_path,
+                display_path=first.display_path,
+                tier=4,
+                reason="kb_retrieval: " + "; ".join(
+                    sorted({reason for candidate in ordered_candidates for reason in candidate.reasons})
+                ),
+                parent_section_key=None,
+                selected_item_ids=[candidate.item.id for candidate in ordered_candidates],
+                selected_item_keys=[candidate.item_key for candidate in ordered_candidates],
+            )
+        )
 
-    return sorted(selections, key=lambda selection: (selection.tier, selection.display_path, selection.section_key))
+    return sorted(
+        selections,
+        key=lambda selection: (selection.tier, selection.display_path, selection.section_key),
+    )
 
 
-@register_stage("kb_retrieval", description=(
-    "Finds relevant knowledge-base items using deterministic signals "
-    "(domain, related functions, headers, concepts, text search), then performs "
-    "per-item binary relevance judgment."
-))
+@register_stage(
+    "kb_retrieval",
+    description=(
+        "Find relevant knowledge-base topics through hierarchical source/category/topic "
+        "selection, then judge curated items within the surviving topic pool."
+    ),
+)
 class KBRetrievalStage:
     @property
     def name(self) -> str:
@@ -391,25 +613,88 @@ class KBRetrievalStage:
             return context
 
         manifest = kb_access.get_manifest()
+        if context.kb_build_id and context.kb_build_id != manifest.kb_build_id:
+            logger.info(
+                "KB build changed within task (%s -> %s); invalidating cached topic selection.",
+                context.kb_build_id,
+                manifest.kb_build_id,
+            )
+            invalidate_kb_topic_cache(context)
+            context.kb_selections = []
         context.kb_build_id = manifest.kb_build_id
+
+        source_profiles = kb_access.get_runtime_source_profiles()
+        if not source_profiles:
+            invalidate_kb_topic_cache(context)
+            context.kb_selections = []
+            return context
+
+        if context.kb_selected_topic_keys is None:
+            taxonomy = load_taxonomy()
+            coverage = kb_access.get_topic_coverage()
+            authority_config = load_authority_config()
+            source_descriptions = get_source_descriptions(authority_config)
+
+            selected_source_ids = _select_relevant_sources(
+                task,
+                source_descriptions,
+                source_profiles,
+                llm,
+            )
+            context.kb_selected_source_ids = selected_source_ids
+            if not selected_source_ids:
+                context.kb_selected_categories = []
+                context.kb_selected_topic_keys = []
+                context.kb_selections = []
+                return context
+
+            category_candidates = _build_category_candidates(taxonomy, source_profiles, coverage)
+            selected_categories = _select_relevant_categories(
+                task,
+                category_candidates,
+                coverage,
+                selected_source_ids,
+                llm,
+            )
+            context.kb_selected_categories = [candidate.cache_key for candidate in selected_categories]
+            if not selected_categories:
+                context.kb_selected_topic_keys = []
+                context.kb_selections = []
+                return context
+
+            context.kb_selected_topic_keys = _select_relevant_subtopics(
+                task,
+                selected_categories,
+                coverage,
+                selected_source_ids,
+                llm,
+            )
+            if not context.kb_selected_topic_keys:
+                context.kb_selections = []
+                return context
+
+        topic_items = _materialize_topic_items(context, kb_access)
+        if not topic_items:
+            context.kb_selections = []
+            return context
 
         retrieval_params = context.retrieval_params
         candidates = _find_kb_candidates(
             task,
-            kb_access,
+            topic_items,
             max_candidates=int(resolve_retrieval_param(retrieval_params, "max_kb_candidates")),
-            max_domains=int(resolve_retrieval_param(retrieval_params, "max_kb_domains")),
             max_functions=int(resolve_retrieval_param(retrieval_params, "max_kb_functions")),
             max_headers=int(resolve_retrieval_param(retrieval_params, "max_kb_headers")),
             max_keywords=int(resolve_retrieval_param(retrieval_params, "max_kb_keywords")),
         )
         if not candidates:
+            context.kb_selections = []
             return context
 
         included = _judge_kb_candidates(candidates, task, llm)
         if not included:
+            context.kb_selections = []
             return context
 
-        selections = _group_selected_items(included)
-        context.kb_selections = _merge_kb_selections(context.kb_selections, selections)
+        context.kb_selections = _group_selected_items(included)
         return context

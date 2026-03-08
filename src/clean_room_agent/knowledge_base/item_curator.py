@@ -19,6 +19,7 @@ import os
 import time
 from pathlib import Path
 
+from clean_room_agent.knowledge_base.authority import load_authority_config as _shared_load_authority_config
 from clean_room_agent.knowledge_base.item_extractor import ExtractedItem
 from clean_room_agent.knowledge_base.taxonomy import (
     filter_topics_by_language,
@@ -667,27 +668,9 @@ def _load_section_domains(
     return {r["section_path"]: r["domain"] for r in rows}
 
 
-# ---------------------------------------------------------------------------
-# Authority rules
-# ---------------------------------------------------------------------------
-
-_AUTHORITY_YAML_PATH = Path(__file__).resolve().parents[3] / "knowledge_base" / "kb_source_authority.yaml"
-
-
 def load_authority_config(path: Path | None = None) -> dict:
-    """Load the authority rules YAML. Returns the parsed dict."""
-    import yaml  # noqa: PLC0415
-
-    p = path or _AUTHORITY_YAML_PATH
-    if not p.exists():
-        raise FileNotFoundError(f"Authority config not found: {p}")
-    with open(p, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    if not isinstance(data, dict):
-        raise ValueError(f"Authority config must be a YAML mapping, got {type(data).__name__}")
-    if "rules" not in data:
-        raise ValueError("Authority config missing required 'rules' key")
-    return data
+    """Load the authority rules config. Returns the parsed dict."""
+    return _shared_load_authority_config(path)
 
 
 def apply_authority_rules(
@@ -696,7 +679,7 @@ def apply_authority_rules(
     authority_path: Path | None = None,
     sources: list[str] | None = None,
 ) -> dict[str, int]:
-    """Load authority YAML and apply rules to the KB database.
+    """Load authority config and apply rules to the KB database.
 
     Returns dict mapping source_name → number of rules applied.
     """

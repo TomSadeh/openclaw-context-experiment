@@ -6,6 +6,7 @@ import pytest
 
 from clean_room_agent.knowledge_base.taxonomy import (
     filter_topics_by_language,
+    get_category_hierarchy,
     get_valid_knowledge_roles,
     get_valid_topic_keys,
     load_taxonomy,
@@ -23,6 +24,7 @@ class TestLoadTaxonomy:
     def test_loads_default_path(self, taxonomy):
         assert "topics" in taxonomy
         assert "knowledge_roles" in taxonomy
+        assert "categories" in taxonomy
         assert "version" in taxonomy
 
     def test_missing_file_raises(self, tmp_path):
@@ -32,19 +34,25 @@ class TestLoadTaxonomy:
     def test_invalid_format_raises(self, tmp_path):
         bad = tmp_path / "bad.yaml"
         bad.write_text("just a string")
-        with pytest.raises(ValueError, match="YAML mapping"):
+        with pytest.raises(ValueError, match="valid TOML"):
             load_taxonomy(bad)
 
     def test_missing_topics_raises(self, tmp_path):
         bad = tmp_path / "bad.yaml"
-        bad.write_text("knowledge_roles: [api_fact]\n")
+        bad.write_text('knowledge_roles = ["api_fact"]\ncategories = {}\n')
         with pytest.raises(ValueError, match="topics"):
             load_taxonomy(bad)
 
     def test_missing_roles_raises(self, tmp_path):
         bad = tmp_path / "bad.yaml"
-        bad.write_text("topics: [c.foo.bar]\n")
+        bad.write_text('topics = ["c.foo.bar"]\ncategories = {}\n')
         with pytest.raises(ValueError, match="knowledge_roles"):
+            load_taxonomy(bad)
+
+    def test_missing_categories_raises(self, tmp_path):
+        bad = tmp_path / "bad.yaml"
+        bad.write_text('topics = ["c.foo.bar"]\nknowledge_roles = ["api_fact"]\n')
+        with pytest.raises(ValueError, match="categories"):
             load_taxonomy(bad)
 
 
@@ -89,6 +97,21 @@ class TestFilterByLanguage:
         topics = get_valid_topic_keys(taxonomy)
         c_topics = filter_topics_by_language(topics, "c")
         assert c_topics == sorted(c_topics)
+
+
+class TestCategoryHierarchy:
+    def test_c_hierarchy(self, taxonomy):
+        hierarchy = get_category_hierarchy(taxonomy, "c")
+        assert "stdlib" in hierarchy
+        assert "c.stdlib.malloc" in hierarchy["stdlib"]
+
+    def test_python_hierarchy(self, taxonomy):
+        hierarchy = get_category_hierarchy(taxonomy, "python")
+        assert "typing" in hierarchy
+        assert "python.typing.protocol" in hierarchy["typing"]
+
+    def test_unknown_language_empty(self, taxonomy):
+        assert get_category_hierarchy(taxonomy, "rust") == {}
 
 
 class TestVersionAndHash:

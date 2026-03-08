@@ -1,0 +1,188 @@
+# KB Source Authority Rules
+#
+# Domain+role overrides for source authority. These override the source-profile
+# defaults applied at build time.
+#
+# Format: source_name -> list of {domain, role, band, rank} rules.
+# domain: "*" means all domains.
+# band: primary | secondary | supplementary | exclude
+# rank: lower = higher priority within same band.
+
+version = "2026-03-08"
+
+[descriptions]
+knr2 = "C programming textbook - fundamentals, functions, pointers, structures, I/O, Unix system interface"
+cert_c = "CERT C Coding Standard - secure coding rules, undefined behavior, common vulnerabilities"
+cppreference = "C standard library API reference - function signatures, return values, edge cases"
+crafting_interpreters = "Compiler/interpreter construction guide - scanning, parsing, bytecode, garbage collection"
+modern_c = "Modern C programming guide - C11/C17 idioms, type-generic programming"
+beej_c = "Beginner C programming guide - basics, structs, I/O, memory"
+beej_network = "Network programming guide - sockets, TCP/UDP, client-server, select/poll"
+
+[[rules.knr2]]
+domain = "*"
+role = "example"
+band = "primary"
+rank = 3
+
+[[rules.knr2]]
+domain = "*"
+role = "implementation_pattern"
+band = "primary"
+rank = 5
+
+[[rules.knr2]]
+domain = "*"
+role = "background"
+band = "primary"
+rank = 8
+
+[[rules.knr2]]
+domain = "*"
+role = "api_fact"
+band = "secondary"
+rank = 15
+
+[[rules.cert_c]]
+domain = "*"
+role = "safety_rule"
+band = "primary"
+rank = 1
+
+[[rules.cert_c]]
+domain = "*"
+role = "api_fact"
+band = "secondary"
+rank = 12
+
+[[rules.cert_c]]
+domain = "*"
+role = "example"
+band = "supplementary"
+rank = 25
+
+[[rules.cert_c]]
+domain = "*"
+role = "background"
+band = "supplementary"
+rank = 25
+
+[[rules.cppreference]]
+domain = "*"
+role = "api_fact"
+band = "primary"
+rank = 1
+
+[[rules.cppreference]]
+domain = "*"
+role = "safety_rule"
+band = "primary"
+rank = 4
+
+[[rules.cppreference]]
+domain = "*"
+role = "background"
+band = "supplementary"
+rank = 22
+
+[[rules.cppreference]]
+domain = "*"
+role = "example"
+band = "supplementary"
+rank = 22
+
+[[rules.crafting_interpreters]]
+domain = "*"
+role = "implementation_pattern"
+band = "primary"
+rank = 2
+
+[[rules.crafting_interpreters]]
+domain = "*"
+role = "example"
+band = "primary"
+rank = 6
+
+[[rules.crafting_interpreters]]
+domain = "*"
+role = "background"
+band = "secondary"
+rank = 14
+
+[[rules.crafting_interpreters]]
+domain = "*"
+role = "api_fact"
+band = "supplementary"
+rank = 24
+
+[[rules.modern_c]]
+domain = "*"
+role = "example"
+band = "primary"
+rank = 7
+
+[[rules.modern_c]]
+domain = "*"
+role = "background"
+band = "primary"
+rank = 9
+
+[[rules.modern_c]]
+domain = "*"
+role = "api_fact"
+band = "secondary"
+rank = 13
+
+[[rules.modern_c]]
+domain = "*"
+role = "implementation_pattern"
+band = "secondary"
+rank = 16
+
+[[rules.beej_c]]
+domain = "*"
+role = "example"
+band = "secondary"
+rank = 18
+
+[[rules.beej_c]]
+domain = "*"
+role = "background"
+band = "secondary"
+rank = 19
+
+[[rules.beej_c]]
+domain = "*"
+role = "api_fact"
+band = "supplementary"
+rank = 26
+
+[[rules.beej_network]]
+domain = "networking"
+role = "example"
+band = "primary"
+rank = 4
+
+[[rules.beej_network]]
+domain = "networking"
+role = "api_fact"
+band = "primary"
+rank = 3
+
+[[rules.beej_network]]
+domain = "networking"
+role = "background"
+band = "primary"
+rank = 6
+
+[[rules.beej_network]]
+domain = "*"
+role = "example"
+band = "supplementary"
+rank = 28
+
+[[rules.beej_network]]
+domain = "*"
+role = "api_fact"
+band = "supplementary"
+rank = 28

@@ -36,6 +36,9 @@ class TestStageContext:
         assert ctx.classified_symbols == []
         assert ctx.kb_build_id == ""
         assert ctx.kb_selections == []
+        assert ctx.kb_selected_source_ids is None
+        assert ctx.kb_selected_categories is None
+        assert ctx.kb_selected_topic_keys is None
         assert ctx.tokens_used == 0
 
     def test_get_relevant_file_ids(self, sample_task):
@@ -65,6 +68,9 @@ class TestStageContext:
             selected_item_ids=[7, 8],
             selected_item_keys=["knr2:ch1#item:0", "knr2:ch1#item:1"],
         ))
+        ctx.kb_selected_source_ids = [1]
+        ctx.kb_selected_categories = ["pointers"]
+        ctx.kb_selected_topic_keys = ["c.pointers.function_pointers"]
         ctx.tokens_used = 100
         ctx.stage_timings["scope"] = 500
         assert len(ctx.scoped_files) == 1
@@ -99,6 +105,9 @@ class TestStageContext:
                 ],
             ),
         ]
+        ctx.kb_selected_source_ids = [7]
+        ctx.kb_selected_categories = ["functions", "pointers"]
+        ctx.kb_selected_topic_keys = ["c.functions.basics", "c.pointers.function_pointers"]
         ctx.tokens_used = 200
 
         data = ctx.to_dict()
@@ -111,6 +120,9 @@ class TestStageContext:
         assert data["included_file_ids"] == [1]
         assert data["kb_build_id"] == "kb-build-42"
         assert data["kb_selections"][0]["section_key"] == "cppreference:memory/malloc"
+        assert data["kb_selected_source_ids"] == [7]
+        assert data["kb_selected_categories"] == ["functions", "pointers"]
+        assert data["kb_selected_topic_keys"] == ["c.functions.basics", "c.pointers.function_pointers"]
         assert data["tokens_used"] == 200
 
     def test_from_dict_round_trip(self, sample_task):
@@ -139,6 +151,9 @@ class TestStageContext:
                 selected_item_keys=["knr2:ch2#item:0", "knr2:ch2#item:1"],
             ),
         ]
+        ctx.kb_selected_source_ids = [2]
+        ctx.kb_selected_categories = ["arrays"]
+        ctx.kb_selected_topic_keys = ["c.basics.arrays"]
         ctx.tokens_used = 500
         ctx.stage_timings = {"scope": 100}
 
@@ -151,6 +166,9 @@ class TestStageContext:
         assert restored.included_file_ids == {5}
         assert restored.kb_build_id == "kb-build-99"
         assert restored.kb_selections[0].selected_item_ids == [200, 201]
+        assert restored.kb_selected_source_ids == [2]
+        assert restored.kb_selected_categories == ["arrays"]
+        assert restored.kb_selected_topic_keys == ["c.basics.arrays"]
         assert restored.tokens_used == 500
 
     def test_to_json(self, sample_task):
@@ -169,10 +187,31 @@ class TestStageContext:
                 selected_item_keys=["knr2:ch3#item:0"],
             ),
         ]
+        ctx.kb_selected_source_ids = [3]
+        ctx.kb_selected_categories = ["pointers"]
+        ctx.kb_selected_topic_keys = ["c.pointers.basics"]
         data = json.loads(ctx.to_json())
         assert data["repo_id"] == 1
         assert data["kb_build_id"] == "kb-build-json"
         assert data["kb_selections"][0]["selected_item_keys"] == ["knr2:ch3#item:0"]
+        assert data["kb_selected_topic_keys"] == ["c.pointers.basics"]
+
+    def test_from_dict_backward_compat_missing_kb_topic_cache(self, sample_task):
+        data = {
+            "repo_id": 1,
+            "repo_path": "/repo",
+            "scoped_files": [],
+            "included_file_ids": [],
+            "classified_symbols": [],
+            "kb_build_id": "",
+            "kb_selections": [],
+            "tokens_used": 0,
+            "stage_timings": {},
+        }
+        restored = StageContext.from_dict(data, sample_task)
+        assert restored.kb_selected_source_ids is None
+        assert restored.kb_selected_categories is None
+        assert restored.kb_selected_topic_keys is None
 
 
 class TestStageRegistry:
@@ -268,6 +307,11 @@ class TestFromDictMissingKeys:
             "repo_path": "/repo",
             "included_file_ids": [],
             "classified_symbols": [],
+            "kb_build_id": "",
+            "kb_selections": [],
+            "kb_selected_source_ids": None,
+            "kb_selected_categories": None,
+            "kb_selected_topic_keys": None,
             "tokens_used": 0,
             "stage_timings": {},
         }
@@ -281,6 +325,11 @@ class TestFromDictMissingKeys:
             "scoped_files": [],
             "included_file_ids": [],
             "classified_symbols": [],
+            "kb_build_id": "",
+            "kb_selections": [],
+            "kb_selected_source_ids": None,
+            "kb_selected_categories": None,
+            "kb_selected_topic_keys": None,
             "stage_timings": {},
         }
         with pytest.raises(KeyError):
@@ -293,6 +342,7 @@ class TestFromDictMissingKeys:
             "scoped_files": [],
             "included_file_ids": [],
             "classified_symbols": [],
+            "kb_build_id": "",
             "tokens_used": 0,
             "stage_timings": {},
         }

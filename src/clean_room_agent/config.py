@@ -310,7 +310,6 @@ def create_default_config(repo_path: Path) -> Path:
         '# min_composite_score = 0.3\n'
         '# max_group_size = 8\n'
         '# max_kb_candidates = 30\n'
-        '# max_kb_domains = 4\n'
         '# max_kb_functions = 8\n'
         '# max_kb_headers = 4\n'
         '# max_kb_keywords = 8\n'
